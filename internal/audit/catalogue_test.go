@@ -132,7 +132,7 @@ func TestEveryRecordValidatesAgainstTheCatalogueAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(table.Names(), " "); got != "back-channel-logout denied logout refresh sign-in token-exchange" {
+	if got := strings.Join(table.Names(), " "); got != "back-channel-logout denied logout refresh sign-in signing-key token-exchange" {
 		t.Fatalf("actions: %s", got)
 	}
 
@@ -153,6 +153,19 @@ func TestEveryRecordValidatesAgainstTheCatalogueAlone(t *testing.T) {
 		}
 		if err := table.Validate(rec); err != nil {
 			t.Errorf("%s: the catalogue refuses the record: %v", e.Kind, err)
+		}
+	}
+	for _, k := range []audit.KeyChange{
+		{Site: "docs", Purpose: "identity-header", Kid: "arn:aws:kms:eu-west-1:000000000000:key/k#ab", Change: "joined", State: "active",
+			Reason: "shortcut", Operation: "reconcile"},
+		{Site: "docs", Purpose: "client-assertion", Kid: "kid-1", Change: "revoked", State: "revoked", Operation: "revoke"},
+	} {
+		rec, err := a.KeyRecord(context.Background(), k)
+		if err != nil {
+			t.Fatalf("%s: %v", k.Change, err)
+		}
+		if err := table.Validate(rec); err != nil {
+			t.Errorf("%s: the catalogue refuses the record: %v", k.Change, err)
 		}
 	}
 }

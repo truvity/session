@@ -23,37 +23,44 @@ import (
 	"github.com/truvity/session/internal/signin"
 )
 
+// The key purposes of the signing keys are the slots of the rings (decision 0038).
+var (
+	caSlot = signin.Slot(signin.PurposeClientAssertion, signin.SlotA)
+	ihSlot = signin.Slot(signin.PurposeIdentityHeader, signin.SlotA)
+)
+
 func TestKeyChoicesNameADriverForEachPurpose(t *testing.T) {
 	got, err := atoomx.ParseKeyChoices([]string{
-		"client-assertion=awskms:arn:aws:kms:eu-west-1:111122223333:key/00000001-0000-4000-8000-000000000000",
-		"identity-header=awskms",
+		"client-assertion-a=awskms:arn:aws:kms:eu-west-1:111122223333:key/00000001-0000-4000-8000-000000000000",
+		"identity-header-a=awskms",
 	}, signin.Purposes())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c := got[signin.PurposeClientAssertion]; c.Driver != atoomx.DriverAWSKMS || c.Key != "arn:aws:kms:eu-west-1:111122223333:key/00000001-0000-4000-8000-000000000000" {
+	if c := got[caSlot]; c.Driver != atoomx.DriverAWSKMS || c.Key != "arn:aws:kms:eu-west-1:111122223333:key/00000001-0000-4000-8000-000000000000" {
 		t.Fatalf("client-assertion %+v", c)
 	}
-	if c := got[signin.PurposeIdentityHeader]; c.Driver != atoomx.DriverAWSKMS || c.Key != "" {
+	if c := got[ihSlot]; c.Driver != atoomx.DriverAWSKMS || c.Key != "" {
 		t.Fatalf("identity-header %+v", c)
 	}
 	// A purpose no value names is on the software driver.
-	got, err = atoomx.ParseKeyChoices([]string{"identity-header=awskms:alias/site/identity"}, signin.Purposes())
+	got, err = atoomx.ParseKeyChoices([]string{"identity-header-a=awskms:alias/site/identity"}, signin.Purposes())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got[signin.PurposeClientAssertion].Driver != atoomx.DriverSoftware || got[signin.PurposeIdentityHeader].Key != "alias/site/identity" {
+	if got[caSlot].Driver != atoomx.DriverSoftware || got[ihSlot].Key != "alias/site/identity" {
 		t.Fatalf("choices %+v", got)
 	}
 	for _, bad := range [][]string{
 		{"client-assertion"},
 		{"=awskms"},
-		{"client-assertion="},
+		{"client-assertion-a="},
 		{"session-record=awskms"},
-		{"client-assertion=vault"},
-		{"client-assertion=software:x"},
-		{"client-assertion=awskms:"},
-		{"client-assertion=awskms", "client-assertion=software"},
+		{"client-assertion-a=vault"},
+		{"client-assertion-a=software:x"},
+		{"client-assertion-a=awskms:"},
+		{"client-assertion-a=awskms", "client-assertion-a=software"},
+		{"client-assertion=awskms"}, // a ring purpose: its keys are in slots
 	} {
 		if _, err := atoomx.ParseKeyChoices(bad, signin.Purposes()); err == nil {
 			t.Errorf("%q: accepted", bad)
@@ -93,7 +100,7 @@ func open(t *testing.T, fake *kmstest.KMS, values []string, stateDir string) (*a
 // the start's.
 func signers(t *testing.T, ks *atoomx.KeySet) (client, identity signin.Signer, err error) {
 	t.Helper()
-	b, err := sealertest.Tokens(t, ks, signin.TokenPurposes())
+	b, err := sealertest.Tokens(t, ks, signin.TokenPurposes(nil))
 	if err != nil {
 		return signin.Signer{}, signin.Signer{}, err
 	}
@@ -120,13 +127,14 @@ func verify(t *testing.T, jws string, jwk jose.JSONWebKey) {
 // digest is signed in KMS (one Sign call each), and the key never leaves it.
 func TestBothPurposesOnAWSKMS(t *testing.T) {
 	fake := kmstest.New()
-	clientARN := fake.AddKey("alias/session/docs/client-assertion")
+	clientARN := fake.AddKey("alias/session/docs/client-assertion-a")
 	identityARN := fake.AddKey("")
-	ks, err := open(t, fake, []string{"client-assertion=awskms", "identity-header=awskms:" + identityARN}, "")
+	ks, err := open(t, fake, []string{"client-assertion-a=awskms", "identity-header-a=awskms:" + identityARN,
+		"client-assertion-b=awskms:" + fake.AddKey(""), "identity-header-b=awskms:" + fake.AddKey("")}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ks.Driver(signin.PurposeClientAssertion) != atoomx.DriverAWSKMS || ks.Driver(signin.PurposeIdentityHeader) != atoomx.DriverAWSKMS {
+	if ks.Driver(caSlot) != atoomx.DriverAWSKMS || ks.Driver(ihSlot) != atoomx.DriverAWSKMS {
 		t.Fatal("not on AWS KMS")
 	}
 	ctx := context.Background()
@@ -163,18 +171,18 @@ func TestBothPurposesOnAWSKMS(t *testing.T) {
 		}
 	}
 	// The digest goes to KMS, never the message, and the port refuses a digest of another length (atoom record 0016).
-	_, err = ks.For(signin.PurposeIdentityHeader).Sign(ctx, connect.NewRequest(&keyv1.SignRequest{
-		Purpose: signin.PurposeIdentityHeader, Algorithm: "ES256", Digest: []byte("not a digest")}))
+	_, err = ks.For(ihSlot).Sign(ctx, connect.NewRequest(&keyv1.SignRequest{
+		Purpose: ihSlot, Algorithm: "ES256", Digest: []byte("not a digest")}))
 	if connect.CodeOf(err) != connect.CodeInvalidArgument {
 		t.Fatalf("a short digest: %v", err)
 	}
 	d := sha256.Sum256([]byte("x"))
-	if _, err := ks.For(signin.PurposeIdentityHeader).Sign(ctx, connect.NewRequest(&keyv1.SignRequest{
-		Purpose: signin.PurposeIdentityHeader, Algorithm: "ES256", Digest: d[:]})); err != nil {
+	if _, err := ks.For(ihSlot).Sign(ctx, connect.NewRequest(&keyv1.SignRequest{
+		Purpose: ihSlot, Algorithm: "ES256", Digest: d[:]})); err != nil {
 		t.Fatal(err)
 	}
 	// The KMS driver serves only the purposes it holds.
-	if _, err := ks.For(signin.PurposeIdentityHeader).PublicKey(ctx, connect.NewRequest(&keyv1.PublicKeyRequest{Purpose: "session-record"})); err == nil {
+	if _, err := ks.For(ihSlot).PublicKey(ctx, connect.NewRequest(&keyv1.PublicKeyRequest{Purpose: "session-record"})); err == nil {
 		t.Fatal("an undeclared purpose was served")
 	}
 }
@@ -183,8 +191,8 @@ func TestBothPurposesOnAWSKMS(t *testing.T) {
 // purpose, so neither serves the other's.
 func TestAPurposeOnEachDriver(t *testing.T) {
 	fake := kmstest.New()
-	fake.AddKey("alias/session/docs/identity-header")
-	ks, err := open(t, fake, []string{"identity-header=awskms"}, keyDir(t))
+	fake.AddKey("alias/session/docs/identity-header-a")
+	ks, err := open(t, fake, []string{"identity-header-a=awskms"}, keyDir(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +221,7 @@ func TestAPurposeOnEachDriver(t *testing.T) {
 	if fake.Signs.Load() != before {
 		t.Fatal("the software purpose signed on KMS")
 	}
-	for p, c := range map[string]string{signin.PurposeClientAssertion: signin.PurposeIdentityHeader, signin.PurposeIdentityHeader: signin.PurposeClientAssertion} {
+	for p, c := range map[string]string{caSlot: ihSlot, ihSlot: caSlot} {
 		if _, err := ks.For(p).PublicKey(ctx, connect.NewRequest(&keyv1.PublicKeyRequest{Purpose: c})); err == nil {
 			t.Errorf("the driver of %s served %s", p, c)
 		}
@@ -232,26 +240,26 @@ func TestTheStartRefusesAKMSKeyItCannotUse(t *testing.T) {
 		return err
 	}
 	fake := kmstest.New()
-	if err := start(fake, "client-assertion=awskms"); connect.CodeOf(err) != connect.CodeNotFound {
+	if err := start(fake, "client-assertion-a=awskms"); connect.CodeOf(err) != connect.CodeNotFound {
 		t.Fatalf("no key under the alias: %v", err)
 	}
-	if err := start(fake, "client-assertion=awskms:alias/nowhere"); err == nil {
+	if err := start(fake, "client-assertion-a=awskms:alias/nowhere"); err == nil {
 		t.Fatal("started without the named key")
 	}
-	fake.AddKeyP384("alias/session/docs/client-assertion")
-	if err := start(fake, "client-assertion=awskms"); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+	fake.AddKeyP384("alias/session/docs/client-assertion-a")
+	if err := start(fake, "client-assertion-a=awskms"); connect.CodeOf(err) != connect.CodeFailedPrecondition {
 		t.Fatalf("a P-384 key for an ES256 purpose: %v", err)
 	}
 	arn := fake.AddKey("")
 	fake.Disable(arn)
-	if err := start(fake, "identity-header=awskms:"+arn); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+	if err := start(fake, "identity-header-a=awskms:"+arn); connect.CodeOf(err) != connect.CodeFailedPrecondition {
 		t.Fatalf("a disabled key: %v", err)
 	}
 	fake.Down.Store(true)
-	if err := start(fake, "identity-header=awskms:"+fake.AddKey("")); connect.CodeOf(err) != connect.CodeUnavailable {
+	if err := start(fake, "identity-header-a=awskms:"+fake.AddKey("")); connect.CodeOf(err) != connect.CodeUnavailable {
 		t.Fatalf("KMS down: %v", err)
 	}
-	if _, err := open(t, kmstest.New(), []string{"identity-header=awskms"}, ""); err == nil || !strings.Contains(err.Error(), "--key-dir") {
+	if _, err := open(t, kmstest.New(), []string{"identity-header-a=awskms"}, ""); err == nil || !strings.Contains(err.Error(), "--key-dir") {
 		t.Fatalf("software without --key-dir: %v", err)
 	}
 	if err := start(nil); err != nil {
@@ -262,8 +270,8 @@ func TestTheStartRefusesAKMSKeyItCannotUse(t *testing.T) {
 // A JWS of the KMS signer is ES256 in the raw r||s form of RFC 7518, not KMS's DER.
 func TestTheKMSSignatureIsRawRS(t *testing.T) {
 	fake := kmstest.New()
-	fake.AddKey("alias/session/docs/identity-header")
-	ks, err := open(t, fake, []string{"identity-header=awskms"}, keyDir(t))
+	fake.AddKey("alias/session/docs/identity-header-a")
+	ks, err := open(t, fake, []string{"identity-header-a=awskms"}, keyDir(t))
 	if err != nil {
 		t.Fatal(err)
 	}

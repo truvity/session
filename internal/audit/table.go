@@ -23,6 +23,9 @@ const (
 	ActionDenied            = "denied"
 	ActionTokenExchange     = "token-exchange"
 	ActionRefresh           = "refresh"
+	// ActionSigningKey is a change of a signing key's ring (decision 0038): a key joined, became active, retired, was dropped,
+	// forgotten, revoked or confirmed.
+	ActionSigningKey = "signing-key"
 )
 
 // The OCSF 1.9.0 classes and activities of the table, by audit's class mapping ("Action table and catalogue").
@@ -41,6 +44,13 @@ const (
 	fieldIssuer   = "issuer"   // the issuer of the session or of the sign-in
 	fieldRoute    = "route"    // the route a denial refused: its name, by default its match
 	fieldAudience = "audience" // the API audience of a token exchange
+	// The members of a signing-key record (decision 0038): the ring's purpose, the key's kid, what happened to it, the state it is
+	// in after it, and why, when the key skipped its lead (shortcut).
+	fieldPurpose = "purpose"
+	fieldKid     = "kid"
+	fieldChange  = "change"
+	fieldState   = "state"
+	fieldReason  = "reason"
 )
 
 // row is one action of session's table: the emitter's row and what the generated schema holds the record to.
@@ -68,7 +78,7 @@ var (
 )
 
 // rows is session's action table (decision 0023): one row for each kind of core.Event, a kind and its failure folded into one
-// action.
+// action, and the row of the token block's ring changes (decision 0038). Within a major version the table only grows.
 var rows = []row{
 	{Row: emitter.Row{Name: ActionSignIn, Component: Component, Class: classAuthentication,
 		Activities: []emitter.Activity{{ID: activityLogon}}, Outcomes: []emitter.Status{success, failure}},
@@ -88,6 +98,10 @@ var rows = []row{
 	{Row: emitter.Row{Name: ActionRefresh, Component: Component, Class: classAuthentication,
 		Activities: []emitter.Activity{{ID: activityOther, Name: "Refresh"}}, Outcomes: []emitter.Status{failure}},
 		subject: required, fields: map[string]bool{fieldSite: true, fieldIssuer: false}},
+	{Row: emitter.Row{Name: ActionSigningKey, Component: Component, Class: classAPIActivity,
+		Activities: []emitter.Activity{{ID: activityOther, Name: "Key Ring"}}, Outcomes: []emitter.Status{success}},
+		subject: never, fields: map[string]bool{fieldSite: true, fieldPurpose: true, fieldKid: true, fieldChange: true, fieldState: true,
+			fieldReason: false}},
 }
 
 // defs are the shared definitions: the value types of audit's table format that session uses, and the note of lost facts.

@@ -8,6 +8,7 @@ import (
 	"context"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/truvity/atoom/blocks/token"
 	"github.com/truvity/atoom/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
@@ -66,15 +67,45 @@ func Tokens(t testing.TB, keys KeyClients, purposes []token.Purpose) (*sealer.Bl
 	t.Helper()
 	items, stop := storetest.New(nil).Client()
 	t.Cleanup(stop)
-	byPurpose := map[string]keyv1alpha1connect.KeyStoreServiceClient{sealer.WrappingPurpose: wrapping(t)}
-	for _, p := range purposes {
-		byPurpose[p.Name] = keys.For(p.Name)
+	return TokensOn(t, Options{Keys: keys, Purposes: purposes, Items: items, Wrapping: wrapping(t)})
+}
+
+// Options are what TokensOn needs: a test that runs two instances of one node gives both the same store and wrapping key.
+type Options struct {
+	Keys     KeyClients
+	Purposes []token.Purpose
+	Items    storev1alpha1connect.ItemServiceClient
+	// Wrapping is the client of the wrapping key's driver (Wrapping); a fresh one when nil.
+	Wrapping keyv1alpha1connect.KeyStoreServiceClient
+	Observe  func(context.Context, token.Event)
+	Clock    func() time.Time
+}
+
+// Wrapping is a fresh wrapping key on key/software in a temporary directory, for TokensOn.
+func Wrapping(t testing.TB) keyv1alpha1connect.KeyStoreServiceClient { return wrapping(t) }
+
+// TokensOn runs the seal and token blocks as Tokens does, on the given store, wrapping key, observer and clock: the rings are in
+// that store, under token-ring/, for the node session/test.
+func TokensOn(t testing.TB, o Options) (*sealer.Block, error) {
+	t.Helper()
+	w := o.Wrapping
+	if w == nil {
+		w = wrapping(t)
+	}
+	byPurpose := map[string]keyv1alpha1connect.KeyStoreServiceClient{sealer.WrappingPurpose: w}
+	sp, err := token.SealPurposes(o.Purposes)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range sp {
+		byPurpose[p.Name] = o.Keys.For(p.Name)
 	}
 	routed, err := route.New(byPurpose)
 	if err != nil {
 		return nil, err
 	}
-	b, err := sealer.Open(context.Background(), sealer.Options{Keys: routed, Items: items, Installation: "session/test", Tokens: purposes})
+	b, err := sealer.Open(context.Background(), sealer.Options{Keys: routed, Items: o.Items, Installation: "session/test", Tokens: o.Purposes,
+		Observe: o.Observe, Clock: o.Clock})
 	if err != nil {
 		return nil, err
 	}
