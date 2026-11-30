@@ -1,6 +1,6 @@
 # 0038. Signing-key rotation on the token block's ring: which purposes, the figures, the switches, and the issuer with an inline key
 
-Status: proposed, 2026-11-30 (owner decision Q11 A: session adopts atoom's rotation ring next, before its first site relies on a rotation; the choices R1 to R8 below wait for the owner)
+Status: accepted, 2026-11-30 (owner decision Q11 A: session adopts atoom's rotation ring next; the owner's answers to R1 to R8 (Q15): R1 A, R2 B, R3 and R4 as proposed, R5 A, R6 A, R7 A, R8 B)
 Date: 2026-11-30
 
 Carries out what [0019](0019-signing-keys-on-aws-kms.md) decided and [0025](0025-first-version-for-the-first-sites.md) timed: before the first site that rotates a signing key, the JWKS also publishes the previous key of a purpose for a while. [0022](0022-atoom-token-block.md) and [0032](0032-atoom-0.8.0-transports-and-the-appconfig-source.md) left it to atoom's rotation ring of the `token` block (atoom's step B8b). It closes design section 17, question 6. It is written against atoom 0.12.0, which session runs since [0037](0037-atoom-0.12.0.md), and changes no code.
@@ -35,7 +35,7 @@ Two facts outside atoom bound the choices:
 - **An asymmetric KMS key cannot be rotated in place.** AWS KMS's automatic and on-demand rotation are for symmetric encryption keys only. atoom's key port has no versions either (atoom record 0024, roads not taken). So every rotation is **a new KMS key**, with a new ARN and a new kid. The only question is how the deployment names it.
 - **`key/awskms` reads a key once, by its ARN.** A re-pointed alias reaches a replica only at its restart, so every rotation is also a restart. What the ring adds is that the restart no longer drops the previous key from the JWKS, and, with two slots, that the new key is published before it signs.
 
-## Decision (proposed)
+## Decision
 
 Each choice has the recommendation in bold. The sections after the table say what each one means for the code and the deployment.
 
