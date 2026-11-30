@@ -21,22 +21,22 @@ require (
 	github.com/envoyproxy/go-control-plane/envoy v1.40.0
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/nats-io/nats.go v1.55.0
-	github.com/truvity/atoom/blocks/seal v0.9.0
-	github.com/truvity/atoom/blocks/token v0.9.0
-	github.com/truvity/atoom/common v0.9.0
-	github.com/truvity/atoom/key v0.9.0
-	github.com/truvity/atoom/key/awskms v0.9.0
-	github.com/truvity/atoom/key/software v0.9.0
-	github.com/truvity/atoom/policy v0.9.0
-	github.com/truvity/atoom/socket v0.9.0
-	github.com/truvity/atoom/source v0.9.0
-	github.com/truvity/atoom/source/appconfig v0.9.0
-	github.com/truvity/atoom/source/file v0.9.0
-	github.com/truvity/atoom/store v0.9.0
-	github.com/truvity/atoom/store/dynamodb v0.9.0
-	github.com/truvity/atoom/transport v0.9.0
-	github.com/truvity/atoom/transport/nats v0.9.0
-	github.com/truvity/atoom/transport/sqs v0.9.0
+	github.com/truvity/atoom/blocks/seal v0.12.0
+	github.com/truvity/atoom/blocks/token v0.12.0
+	github.com/truvity/atoom/common v0.12.0
+	github.com/truvity/atoom/key v0.12.0
+	github.com/truvity/atoom/key/awskms v0.12.0
+	github.com/truvity/atoom/key/software v0.12.0
+	github.com/truvity/atoom/policy v0.12.0
+	github.com/truvity/atoom/socket v0.12.0
+	github.com/truvity/atoom/source v0.12.0
+	github.com/truvity/atoom/source/appconfig v0.12.0
+	github.com/truvity/atoom/source/file v0.12.0
+	github.com/truvity/atoom/store v0.12.0
+	github.com/truvity/atoom/store/dynamodb v0.12.0
+	github.com/truvity/atoom/transport v0.12.0
+	github.com/truvity/atoom/transport/nats v0.12.0
+	github.com/truvity/atoom/transport/sqs v0.12.0
 	github.com/truvity/audit/emitter v0.21.0
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/oauth2 v0.38.0
