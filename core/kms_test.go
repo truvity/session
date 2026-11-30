@@ -21,8 +21,9 @@ import (
 // published key. A KMS that cannot be reached is a 503 once a new signature is needed.
 func TestTheIdentityHeaderOnAWSKMSSignsAboutTwiceAMinute(t *testing.T) {
 	fake := kmstest.New()
-	fake.AddKey("alias/session/docs/identity-header")
-	choices, err := atoomx.ParseKeyChoices([]string{"client-assertion=awskms:" + fake.AddKey(""), "identity-header=awskms"}, signin.Purposes())
+	fake.AddKey("alias/session/docs/identity-header-a")
+	choices, err := atoomx.ParseKeyChoices([]string{"client-assertion-a=awskms:" + fake.AddKey(""), "identity-header-a=awskms",
+		"client-assertion-b=awskms:" + fake.AddKey(""), "identity-header-b=awskms:" + fake.AddKey("")}, signin.Purposes())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +34,7 @@ func TestTheIdentityHeaderOnAWSKMSSignsAboutTwiceAMinute(t *testing.T) {
 	}
 	t.Cleanup(ks.Stop)
 	ctx := context.Background()
-	b, err := sealertest.Tokens(t, ks, signin.TokenPurposes())
+	b, err := sealertest.Tokens(t, ks, signin.TokenPurposes(nil))
 	if err != nil {
 		t.Fatal(err)
 	}
