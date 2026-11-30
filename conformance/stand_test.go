@@ -21,11 +21,14 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
 	authv3 "github.com/envoyproxy/go-control-plane/envoy/service/auth/v3"
-	"github.com/go-jose/go-jose/v4"
 	"google.golang.org/grpc"
 
+	tokenv1 "github.com/truvity/atoom/blocks/token/gen/atoom/token/v1alpha1"
 	"github.com/truvity/atoom/key/awskms"
+	"github.com/truvity/atoom/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
+	"github.com/truvity/atoom/store/gen/atoom/store/v1alpha1/storev1alpha1connect"
 
 	"github.com/truvity/session/conformance/echo"
 	"github.com/truvity/session/core"
@@ -77,6 +80,35 @@ type stand struct {
 	proxy   string       // http://127.0.0.1:PORT, the host proxy's plain listener
 	ports   map[string]int
 	audit   *records // the security-audit records, written by the emitter of truvity/audit through the driver of JSON lines
+	// The rings of the signing keys (decision 0038): the keys of the slots, the wrapping key, the store client, and how far the
+	// rings' clock runs ahead of the wall clock, so that a scenario can restart onto the spare slots and move the rings on.
+	keys      *atoomx.KeySet
+	wrapping  keyv1alpha1connect.KeyStoreServiceClient
+	ringItems storev1alpha1connect.ItemServiceClient
+	ringAhead atomic.Int64
+}
+
+func (st *stand) ringNow() time.Time { return time.Now().Add(time.Duration(st.ringAhead.Load())) }
+
+// rotate rotates both signing purposes to their b slots, as a deployment does: a replica restarts with the spare slots current,
+// the new keys are published for Lead, then sign; the old keys retire after Overlap and stay in the JWKS for Retain.
+func (st *stand) rotate(t *testing.T) {
+	t.Helper()
+	b, err := sealertest.TokensOn(t, sealertest.Options{Keys: st.keys, Items: st.ringItems, Wrapping: st.wrapping, Clock: st.ringNow,
+		Purposes: signin.TokenPurposes(signin.CurrentSlots{signin.PurposeClientAssertion: signin.SlotB, signin.PurposeIdentityHeader: signin.SlotB})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reconcile := func() {
+		if _, err := b.Tokens.Reconcile(context.Background(), connect.NewRequest(&tokenv1.ReconcileRequest{})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lead := max(signin.FiguresOf(signin.PurposeClientAssertion).Lead, signin.FiguresOf(signin.PurposeIdentityHeader).Lead)
+	st.ringAhead.Add(int64(lead))
+	reconcile()
+	st.ringAhead.Add(int64(signin.FiguresOf(signin.PurposeIdentityHeader).Overlap))
+	reconcile()
 }
 
 // records is the writer of the driver of JSON lines: what the stand's emitter delivered, one record a line.
@@ -216,7 +248,9 @@ func newStand(t *testing.T, kc *kctest.Keycloak, cfgs ...standConfig) *stand {
 		t.Fatal(err)
 	}
 	t.Cleanup(keys.Stop)
-	blocks, err := sealertest.Tokens(t, keys, signin.TokenPurposes(nil))
+	st.keys, st.wrapping, st.ringItems = keys, sealertest.Wrapping(t), items
+	blocks, err := sealertest.TokensOn(t, sealertest.Options{Keys: keys, Purposes: signin.TokenPurposes(nil), Items: items, Wrapping: st.wrapping,
+		Clock: st.ringNow})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,11 +259,6 @@ func newStand(t *testing.T, kc *kctest.Keycloak, cfgs ...standConfig) *stand {
 	if err != nil {
 		t.Fatal(err)
 	}
-	jwk, err := signer.JWK(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jwks, _ := json.Marshal(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{jwk}})
 
 	st.issuers = []standIssuer{{id: "corp", label: "Example Corp",
 		person: kctest.Person{Username: "alice", Password: kctest.Password(), Email: "alice@example.test", Groups: []string{"admins"}}}}
@@ -237,7 +266,9 @@ func newStand(t *testing.T, kc *kctest.Keycloak, cfgs ...standConfig) *stand {
 		st.issuers = append(st.issuers, standIssuer{id: "partner", label: "Example Partner",
 			person: kctest.Person{Username: "bob", Password: kctest.Password(), Email: "bob@partner.example.test", Groups: []string{"staff"}}})
 	}
-	// Each issuer is a realm of its own, with the same client id and the same client key: the site has one key for every issuer.
+	// Each issuer is a realm of its own, with the same client id and the same client keys: the site has one ring for every issuer.
+	// Keycloak reads them from the site's /_session/jwks by URL, through the proxy's plain port, as a deployment declares the
+	// client (decision 0038).
 	exchanges := map[string]core.Issuer{}
 	var issuerURLs []core.SiteIssuer
 	var signIns []signin.Issuer
@@ -247,7 +278,7 @@ func newStand(t *testing.T, kc *kctest.Keycloak, cfgs ...standConfig) *stand {
 		is.issuer = kc.Realm(t, kctest.RealmSpec{
 			Realm: is.realm, ClientID: "session-docs",
 			RedirectURI: st.origin + core.PathCallback, PostLogoutURI: st.origin + "/",
-			BackChannelURL: st.proxy + core.PathBackChannel, JWKS: string(jwks),
+			BackChannelURL: st.proxy + core.PathBackChannel, JWKSURL: st.proxy + core.PathJWKS,
 			People: []kctest.Person{is.person}, Audiences: []string{"billing"},
 		})
 		ex, err := exchange.New(ctx, exchange.Options{Issuer: is.issuer, ClientID: "session-docs", Asserter: signer})
@@ -281,7 +312,7 @@ func newStand(t *testing.T, kc *kctest.Keycloak, cfgs ...standConfig) *stand {
 		t.Fatal(err)
 	}
 	st.core = c
-	h, err := signin.New(ctx, signin.Options{Core: c, Issuers: signIns, Signer: signer, Identity: &identity})
+	h, err := signin.New(ctx, signin.Options{Core: c, Issuers: signIns, Signer: signer, Identity: &identity, Now: st.ringNow})
 	if err != nil {
 		t.Fatal(err)
 	}

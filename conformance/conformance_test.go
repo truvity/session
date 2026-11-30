@@ -347,6 +347,61 @@ var scenarios = []scenario{
 		}
 	}},
 
+	{name: "key rotation: both signing purposes rotate between two sign-ins, and a header signed before verifies after", where: localOnly,
+		why: "local only: the remote runner cannot restart a deployed site; the rotation there is an operator's (decision 0038, R8 B)",
+		run: func(t *testing.T, x *target, b *tab) {
+			identityHeader := func(path string) (string, string) {
+				t.Helper()
+				r := b.fetch(t, "GET", path, nil)
+				id := decodeSeen(t, r.Body).Headers["X-Session-Identity"]
+				if r.Status != http.StatusOK || len(id) != 1 {
+					t.Fatalf("identity route: %d %q", r.Status, id)
+				}
+				sig, err := jose.ParseSignedCompact(id[0], []jose.SignatureAlgorithm{jose.ES256})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return id[0], sig.Signatures[0].Protected.KeyID
+			}
+			before, oldKid := identityHeader("/legacy/before-rotation")
+			x.st.rotate(t)
+			// Keycloak reads the client's JWKS again on an unknown kid at most once every 10 seconds.
+			time.Sleep(11 * time.Second)
+			// The second sign-in: the client assertions of PAR and of the code's redemption are signed by the new key.
+			b.open(t, x.origin+core.LoginURL("/app/after-rotation"))
+			b.waitFor(t, "the return to the site or Keycloak's form", func() bool {
+				return x.leftToSignIn(t, b) || strings.HasPrefix(b.location(t), x.origin+"/app/after-rotation")
+			})
+			if x.leftToSignIn(t, b) {
+				x.signIn(t, b)
+			}
+			if loc := b.location(t); loc != x.origin+"/app/after-rotation" {
+				t.Fatalf("the sign-in after the rotation landed at %s", loc)
+			}
+			after, newKid := identityHeader("/legacy/after-rotation")
+			if newKid == oldKid {
+				t.Fatal("the identity header is signed by the old key after the rotation")
+			}
+			jr := b.fetch(t, "GET", core.PathJWKS, nil)
+			var set jose.JSONWebKeySet
+			if jr.Status != http.StatusOK || json.Unmarshal([]byte(jr.Body), &set) != nil {
+				t.Fatalf("jwks: %+v", jr)
+			}
+			for _, h := range []string{before, after} {
+				sig, _ := jose.ParseSignedCompact(h, []jose.SignatureAlgorithm{jose.ES256})
+				keys := set.Key(sig.Signatures[0].Protected.KeyID)
+				if len(keys) != 1 {
+					t.Fatalf("the JWKS after the rotation lacks the kid %q", sig.Signatures[0].Protected.KeyID)
+				}
+				if _, err := sig.Verify(keys[0]); err != nil {
+					t.Fatalf("a header does not verify against the JWKS after the rotation: %v", err)
+				}
+			}
+			if r := b.fetch(t, "GET", "/api/billing/after-rotation", nil); r.Status != http.StatusOK {
+				t.Fatalf("the exchange after the rotation: %+v", r)
+			}
+		}},
+
 	{name: "store outage: 503, never an allow", where: localOnly,
 		why: "local only: a deployed site's store cannot be taken down from the test", run: func(t *testing.T, x *target, b *tab) {
 			x.st.mem.Down.Store(true)

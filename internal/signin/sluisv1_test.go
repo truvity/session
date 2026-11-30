@@ -15,7 +15,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-jose/go-jose/v4"
+
 	"github.com/truvity/session/core"
+	"github.com/truvity/session/internal/signin"
 )
 
 // The sign-in handler against a real sluis v1 (decision 0033): the issuer with no PAR and with private_key_jwt. It runs when
@@ -24,15 +27,18 @@ import (
 // sluis's configuration and policy itself, because the policy carries the public key of the client assertion, which the test
 // makes: one confidential client, session-docs, with token_endpoint_auth_method private_key_jwt, pkce required, the site's
 // exact callback, signed-out page and back-channel logout address. No person signs in: what runs is everything session asks of
-// sluis before and after the person's page.
+// sluis before and after the person's page. The client's inline jwks holds the keys of both client-assertion slots (decision
+// 0038, R5 A), so a rotation to the spare slot needs no change at sluis; a key sluis does not hold is refused.
 func TestTheSignInAgainstSluisV1(t *testing.T) {
 	image, bin := os.Getenv("SESSION_TEST_SLUIS_V1_IMAGE"), os.Getenv("SESSION_TEST_SLUIS_V1_BIN")
 	if image == "" && bin == "" {
 		t.Skip("set SESSION_TEST_SLUIS_V1_IMAGE or SESSION_TEST_SLUIS_V1_BIN (just test-sluis-v1)")
 	}
 	ctx := context.Background()
-	keys := newTestSigners(t)
-	issuerURL := startSluisV1(t, image, bin, keys)
+	r := newRingStand(t)
+	first := r.start(nil)
+	keys := testSigners{client: first.client, identity: first.identity, sealer: first.blocks.Sealer}
+	issuerURL := startSluisV1(t, image, bin, r.slotJWK(signin.PurposeClientAssertion, signin.SlotA), r.slotJWK(signin.PurposeClientAssertion, signin.SlotB))
 
 	// The setting must match the discovery: required is refused at an issuer with no PAR.
 	if _, _, err := newSignInAt(t, issuerURL, false, keys); err == nil || !strings.Contains(err.Error(), "client.par: unavailable") {
@@ -71,10 +77,15 @@ func TestTheSignInAgainstSluisV1(t *testing.T) {
 	}
 
 	// The client assertion session signs is one sluis accepts, once (RFC 7009 answers 200 for a token it does not know).
-	assertion, err := keys.client.ClientAssertion(ctx, "session-docs", issuerURL, time.Now())
-	if err != nil {
-		t.Fatal(err)
+	var assertion string
+	sign := func(s signin.Signer) {
+		t.Helper()
+		var err error
+		if assertion, err = s.ClientAssertion(ctx, "session-docs", issuerURL, time.Now()); err != nil {
+			t.Fatal(err)
+		}
 	}
+	sign(keys.client)
 	revoke := func() int {
 		form := url.Values{"token": {"not-a-token"}, "token_type_hint": {"refresh_token"}, "client_id": {"session-docs"},
 			"client_assertion_type": {"urn:ietf:params:oauth:client-assertion-type:jwt-bearer"}, "client_assertion": {assertion}}
@@ -92,6 +103,27 @@ func TestTheSignInAgainstSluisV1(t *testing.T) {
 		t.Errorf("the same assertion again: %d, want a refusal", got)
 	}
 
+	// A rotation to the spare slot (decision 0038): after Lead and Overlap the new key signs, and sluis, which holds both slots'
+	// keys inline, takes its assertion.
+	spare := r.start(signin.CurrentSlots{signin.PurposeClientAssertion: signin.SlotB})
+	f := signin.FiguresOf(signin.PurposeClientAssertion)
+	r.advance(f.Lead)
+	reconcile(t, spare)
+	r.advance(f.Overlap)
+	reconcile(t, spare)
+	if signedKid(t, keys.client) != r.slotKid(signin.PurposeClientAssertion, signin.SlotB) {
+		t.Fatal("the spare slot's key does not sign after the rotation")
+	}
+	sign(keys.client)
+	if got := revoke(); got != http.StatusOK {
+		t.Errorf("revoke with the new key's assertion: %d, want 200", got)
+	}
+	// A slot made current whose key sluis does not hold is refused at its token endpoints: what R5 A's procedure prevents.
+	sign(newTestSigners(t).client)
+	if got := revoke(); got < 400 {
+		t.Errorf("an assertion of a key sluis does not hold: %d, want a refusal", got)
+	}
+
 	// The person's logout goes to sluis's end-session with the site's client and signed-out page.
 	_, to := (&logoutSite{core: c, handler: h}).logout(t, "")
 	if !strings.HasPrefix(to, issuerURL+"/end_session?") || !strings.Contains(to, "client_id=session-docs") {
@@ -99,18 +131,19 @@ func TestTheSignInAgainstSluisV1(t *testing.T) {
 	}
 }
 
-// startSluisV1 writes the configuration and the policy, starts sluis on a free loopback port, and returns its issuer URL once
+// startSluisV1 writes the configuration and the policy, with the client's inline keys jwks, starts sluis on a free loopback port, and returns its issuer URL once
 // its discovery answers.
-func startSluisV1(t *testing.T, image, bin string, keys testSigners) string {
+func startSluisV1(t *testing.T, image, bin string, jwks ...jose.JSONWebKey) string {
 	t.Helper()
-	jwk, err := keys.client.JWK(context.Background())
-	if err != nil {
-		t.Fatal(err)
+	var list []string
+	for _, k := range jwks {
+		b, err := json.Marshal(k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		list = append(list, string(b))
 	}
-	raw, err := json.Marshal(jwk)
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := strings.Join(list, ", ")
 	port, probes := freePort(t), freePort(t)
 	issuerURL := fmt.Sprintf("http://127.0.0.1:%d", port)
 	dir := t.TempDir()
@@ -129,7 +162,7 @@ clients:
   session-docs:
     kind: confidential
     token_endpoint_auth_method: private_key_jwt
-    jwks: { keys: [` + string(raw) + `] }
+    jwks: { keys: [` + raw + `] }
     pkce: required
     redirects: [https://docs.example.test/_session/callback]
     signed_out: [https://docs.example.test/]

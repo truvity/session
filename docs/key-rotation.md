@@ -1,0 +1,100 @@
+# Signing keys: slots, rotation and revocation
+
+For operators of a deployment. What session needs for its signing keys, how a deployment moves a running site onto the rotation ring, how it rotates a key, and how it revokes one. The reasoning is in decision record [0038](decisions/0038-signing-key-rotation-on-the-token-blocks-ring.md); the design is in [design.md](design.md#keys-and-sealing).
+
+## What the deployment provides per site
+
+session signs two kinds of token, each with its own keys: the `private_key_jwt` client assertion it sends to the issuer (`client-assertion`), and the identity header it sends to apps (`identity-header`). Each of them has a rotation ring with two key slots, `a` and `b`. session never makes a key: the deployment makes them, holds their key policy and gives session's role the right to use them.
+
+| KMS key (alias) | Key spec and usage | session's role needs |
+| --- | --- | --- |
+| `alias/<prefix>/client-assertion-a` | `ECC_NIST_P256`, `SIGN_VERIFY` | `kms:DescribeKey`, `kms:GetPublicKey`, `kms:Sign` |
+| `alias/<prefix>/client-assertion-b` | `ECC_NIST_P256`, `SIGN_VERIFY` | `kms:DescribeKey`, `kms:GetPublicKey`, `kms:Sign` |
+| `alias/<prefix>/identity-header-a` | `ECC_NIST_P256`, `SIGN_VERIFY` | `kms:DescribeKey`, `kms:GetPublicKey`, `kms:Sign` |
+| `alias/<prefix>/identity-header-b` | `ECC_NIST_P256`, `SIGN_VERIFY` | `kms:DescribeKey`, `kms:GetPublicKey`, `kms:Sign` |
+| `alias/<prefix>/wrapping` (when the wrapping key is on KMS) | `ECC_NIST_P384`, `KEY_AGREEMENT` | `kms:DescribeKey`, `kms:GetPublicKey`, `kms:DeriveSharedSecret` |
+
+`<prefix>` is `--kms-alias-prefix`, `session/<site>` by default. A slot may name its key instead of using the alias: `--key client-assertion-b=awskms:<key ID, key ARN or alias name>`. Every slot is bound at every start, so all four signing keys must exist and be enabled, or the start fails. The wrapping key has no ring.
+
+The rings are items of session's own store, `token-ring/client-assertion` and `token-ring/identity-header`, beside the sessions and the seal block's wraps. The store driver's existing rights cover them.
+
+### The flags
+
+```text
+session serve ... \
+  --key client-assertion-a=awskms --key client-assertion-b=awskms \
+  --key identity-header-a=awskms --key identity-header-b=awskms \
+  --key wrapping=awskms \
+  --signing-slot client-assertion=a --signing-slot identity-header=a
+```
+
+- `--key SLOT=DRIVER[:KEY]` names a slot (`client-assertion-a`, `client-assertion-b`, `identity-header-a`, `identity-header-b`) or `wrapping`. The bare purpose names `client-assertion` and `identity-header` are refused at start, with a message that names their slots. A slot not named is on the key file in `--key-dir` (local runs and tests).
+- `--signing-slot PURPOSE=a|b` names the current slot of a ring: the slot whose key is to sign. A purpose not named is on `a`.
+- The same flags are given to every replica of the site, to the Lambda authorizer, and to `session ring`.
+
+The Lambda authorizer reads and moves the rings at its calls but runs no loop: a frozen function has no clock. `session serve` runs the loop.
+
+## The figures
+
+Constants in session's code, not settings. A key is published for `Lead` before it signs, keeps signing for `Overlap` after a newer key of the site became active (the replicas of a rolling restart that have not restarted yet), and stays in `/_session/jwks` for `Retain` after it stops signing.
+
+| Figure | `client-assertion` | `identity-header` |
+| --- | --- | --- |
+| `Lead` (published before it signs) | 10 minutes | 15 minutes |
+| `Overlap` (the old key still signs) | 10 minutes | 10 minutes |
+| `Retain` (published after it stops signing) | 10 minutes | 10 minutes |
+| `CacheMaxAge` (the longest a reader's copy of the JWKS may live) | 6 minutes | 11 minutes |
+| `TokenLifetime` (with the skew) | 2 minutes | 2 minutes |
+
+`/_session/jwks` keeps `Cache-Control: max-age=300`. session serves it from a copy at most 10 seconds old, and runs the rules of the rings every 60 seconds (with up to 10 seconds of jitter) as well as at every signature.
+
+## Moving a running site onto the ring
+
+Done once, with no gap: no reader meets a kid it does not know, and nothing is signed by a key a reader has not seen. The kid is made from the key ARN, not the alias, so the existing keys keep their kids.
+
+1. **Before the release with rings is deployed**, with the running release untouched:
+   1. Add the alias `alias/<prefix>/<purpose>-a` to each existing signing key (`client-assertion` and `identity-header`). A KMS key may have several aliases.
+   2. Make the keys of the `b` slots, `alias/<prefix>/client-assertion-b` and `alias/<prefix>/identity-header-b`, and grant session's role the three actions on them.
+   3. At an issuer that holds the client assertion's key inline (sluis v1), add the public key of `client-assertion-b` to the client's `jwks` beside the existing key, and let the issuer take the new policy. An issuer that reads `/_session/jwks` by URL (Keycloak) needs nothing.
+2. **Deploy the release with rings** with `--key <slot>=awskms` for the four slots and slot `a` current. The first replica that signs finds no ring in the store; its current key, the same KMS key as before, becomes active at once (the shortcut), with the kid issuers and apps already hold. Replicas of the old release keep signing with the same key during the rolling restart.
+3. **After the rollout**, the bare purpose aliases (`alias/<prefix>/<purpose>`) may be removed.
+4. Check with `session ring show` (below): each ring has one key, slot `a`, `active`, signed with by this node.
+
+## A scheduled rotation
+
+A rotation is the deployment's act: a new key in the spare slot and a restart with that slot current. session never makes a key and never rotates by itself. The first scheduled rotation runs on the development environment before the first site relies on one, with the remote conformance run (`just test-remote`) before and after it; after that, once a year and on need.
+
+Say slot `a` is current and `b` is the spare.
+
+1. **Bind the spare slot to a new key.** Make a new KMS key and point `alias/<prefix>/<purpose>-b` at it (or name it in `--key <purpose>-b=awskms:KEY`). Grant session's role the three actions on it. The key it replaces, if any, was dropped from the ring at the previous rotation.
+2. **At an inline-key issuer, register the new key first** (client assertion only). Add the new public key of `client-assertion-b` to the client's inline `jwks` and let the issuer take the policy **before** the next step. The issuer then holds both slots' keys. A slot made current before the issuer holds its key fails every sign-in, refresh and revocation at that issuer until it does: session does not check this step.
+3. **Restart with the spare slot current**: `--signing-slot <purpose>=b`, a rolling restart. The new key joins the ring `pre_published` and appears in `/_session/jwks`; the old key still signs.
+4. **Wait.** After `Lead` the new key becomes active and signs; the old key keeps signing on replicas that have not restarted for at most `Overlap`, then retires; it leaves `/_session/jwks` after `Retain`. For the identity header that is about 35 minutes from the restart, for the client assertion about 30. `session ring show` shows each step.
+5. **After the old key is dropped** (its state is `dropped` in `session ring show`):
+   - at an inline-key issuer, remove the old key of `client-assertion` from the client's `jwks`;
+   - disable the old KMS key, then schedule it for deletion.
+   Slot `a` is now the spare for the next rotation.
+
+Both purposes may rotate in the same restart, or one at a time. A restart with no key change (a crash, a deploy, a scale-up) changes nothing in the rings.
+
+## A compromise
+
+1. Restart with the spare slot current (`--signing-slot <purpose>=b`). The spare key is already registered at an inline-key issuer (step 2 above was done when the slot was bound), so it can sign at once.
+2. Revoke the compromised kid: `session ring revoke --purpose <purpose> --kid <kid>`. No key of the ring is active then, so the spare key becomes active at once at the next signature or `Reconcile`, without waiting for `Lead`. There is no gap.
+
+Revoking first and restarting second also works, with a gap until the restart in which nothing of that purpose signs: the identity header and the sign-in answer 503.
+
+A revocation is final: the key is out of signing at once on every replica (the ring is read at every signature) and out of the served `/_session/jwks` within 10 seconds. Readers' copies of the JWKS may hold it for up to `max-age` (300 seconds). Afterwards, bind a new key to the revoked key's slot, as in a scheduled rotation, and remove the revoked key from an inline-key issuer.
+
+## `session ring`
+
+Run it where `session serve` runs, with the same image, role and flags (the site source, the store, `--key`, `--signing-slot`, the audit switch): in the session container, or as a one-off job of the same image and service account. It needs no listener and no new right. The serve-only flags (`--listen`, `--check-grpc`, `--check-http`, `--check-nginx`, `--admin`) are accepted and ignored. Give it the same `--signing-slot` as the running service: its start brings the rings in line with this node's slots, as a replica's start does.
+
+- `session ring show [flags]` prints each ring: the purpose, the slot, the state, since when (UTC), whether this node signs with the key, and the kid. A ring whose node holds no active key says so: nothing of that purpose signs.
+- `session ring revoke --purpose PURPOSE --kid KID [flags]` revokes one key, at once and for good. It refuses a purpose without a ring and a kid that is not one. A kid the ring does not hold yet is recorded too, so that key never joins.
+
+Each change of a ring, whichever instance or command made it, is one security-audit record of the action `signing-key` (API Activity, activity "Key Ring"): the site, the purpose, the kid, the change (`joined`, `activated`, `retired`, `dropped`, `forgotten`, `revoked`), the state after it, and `reason: shortcut` when a key skipped its lead. `session ring revoke` sends its record through the audit switch before it exits.
+
+## Local runs
+
+On the key file driver (`--key-dir`) the slots are files of their own, `client-assertion-a`, `client-assertion-b` and so on, made at the first start. A key directory of an earlier release keeps its keys under the purpose names, which the release with rings does not read: it makes new keys for the slots.
