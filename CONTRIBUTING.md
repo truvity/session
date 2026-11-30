@@ -1,0 +1,63 @@
+# Contributing
+
+Thank you for helping. People and AI agents follow the same rules. [AGENTS.md](AGENTS.md) is their short form.
+
+## Before you start
+
+- Look for an existing issue or pull request first.
+- For a bug, open an issue with the steps to reproduce it.
+- For a feature or a change of design, open an issue that describes the problem before the solution. A change of design gets a decision record before the code that carries it out.
+
+## How the repository is organised
+
+The [README](README.md#layout) lists the packages. The [design](docs/design.md) puts the parts together; its section 16 is the plan and section 17 the open questions. The [decision records](docs/decisions/README.md) are the source of truth for the design.
+
+## Writing a decision
+
+- A record stands alone: Status and date, Context, Decision, Consequences, Roads not taken. It has the next free number.
+- Do not rewrite an accepted record, except to fix a typo or a broken link. To change a decision, write a new record that supersedes it, and move the old one to `docs/decisions/archive/` with a pointer to its successor. When a new record supersedes only part of an old one, the old record stays and its Status line says so.
+- Say what is built and what is planned. Where something is open, write `Open:` and name the question. Do not invent a decision.
+
+## Writing documentation
+
+- Plain English, short sentences, the same word for the same thing.
+- Links inside the repository are relative. Links to other repositories are absolute GitHub URLs on the default branch.
+- This repository is public. Do not write the hostnames, account ids, emails, people's names or private repository names of any installation. Use example names.
+
+## Pull requests
+
+- One change per branch, against `master`. The repository merges by rebase only: do not merge `master` into a branch; rebase it when it must catch up.
+- A pull request that changes code, flags or the build adds its entry under `Unreleased` in [CHANGELOG.md](CHANGELOG.md); a pull request of documents only does not. A breaking change says so in bold and says how a deployment migrates.
+- Every pull request runs the `check` job of [ci.yaml](.github/workflows/ci.yaml). It passes when every other job passed: the lints and the catalogue check, the build and the unit tests, the tests in containers, the conformance suite and the known vulnerabilities. Run it all locally with `devbox run -- just check`.
+
+## Changes that need the deployment's review
+
+session runs in deployments that are kept elsewhere: their charts, start-up flags, KMS keys, issuer clients and image pins follow what this repository publishes. The files below are that contract. A pull request that changes one of them:
+
+1. needs a review by the deployment's maintainers before it merges, and
+2. says in its body, under a heading such as "What the deployment must change", what a deployment has to do: a flag to add, rename or drop, a key or alias to make, a site file or policy bundle to rewrite, a catalogue to publish, a pin to move. Write "nothing" when a reviewer could think otherwise, and say why.
+
+A pull request that touches none of them needs no such review.
+
+| Contract | Files and paths | Why the deployment cares |
+| --- | --- | --- |
+| The site file | `internal/site/` (the schema and its strict loader), `examples/site.yaml`, [design section 10](docs/design.md#10-site-configuration) | Every deployed site file is decoded strictly: a key renamed, removed or made required stops a running site at its next start. |
+| The start-up flags and commands | `cmd/session/main.go` (`commonFlags`, `serve`, `authorizer`, the commands in the package comment), `cmd/session/ring.go` | The deployment's charts and Lambda definitions pass these flags; a flag renamed or refused fails the start. |
+| The audit catalogue | `deploy/audit/audit-catalogue.json` and the action table it is made from, `internal/audit/table.go` (`just catalogue`, `just check-catalogue`) | The deployment signs and publishes the catalogue to the writer of each environment; a new action or field must be published before a release that emits it. |
+| The images | `.github/workflows/image.yaml` (the names `ghcr.io/truvity/session` and `ghcr.io/truvity/session-echo`, the tags `master-<commit>` and `X.Y.Z`), `deploy/image/Dockerfile`, `deploy/echo/Dockerfile` (entrypoint, user) | The deployment pins the images by name and digest and runs them as built. |
+| The identity header and the JWKS | `core/identity.go` (the header `X-Session-Identity`, its `typ` `session-identity+jwt`, its claims), `/_session/whoami` and `/_session/jwks` in `internal/signin/`, the `max-age` and key order in `internal/signin/assertion.go` | Apps verify the header against the JWKS and key a person by its claims; issuers fetch the JWKS for the client assertion. |
+| The paths and the host adapters | The prefix `/_session/` and its paths (`core/rules.go`, [design section 5.2](docs/design.md#52-paths)); the answers of `internal/envoy/` and `internal/nginx/`; the API Gateway authorizer's context keys in `internal/apigateway/` | The proxy's routes and the integration's parameter mapping are written against them. |
+| The keys | The key purposes and slot names (`client-assertion-a`, `client-assertion-b`, `identity-header-a`, `identity-header-b`, `wrapping`) and the KMS aliases `alias/<prefix>/<slot>` (`internal/signin/assertion.go`, `internal/atoomx/keys.go`, `internal/sealer/`); the rings' figures and their store items `token-ring/...`; [docs/key-rotation.md](docs/key-rotation.md) | The deployment makes the KMS keys and aliases, grants session's role on them, and registers the client assertion's keys at an issuer that holds them inline. |
+| The policy bundle | `internal/policy/` (the entities and their schema), `examples/policy-bundle.json`, [docs/policy.md](docs/policy.md) | The deployment writes and signs the bundles its sites load. |
+| The remote runner | `conformance/remote/` and the `test-remote` recipe in the `Justfile` | The deployment runs it against its sites to prove a release. |
+| The release flow | How a version is named and tagged (decisions [0025](docs/decisions/0025-first-version-for-the-first-sites.md) and [0028](docs/decisions/0028-the-image.md)), the release entry in `CHANGELOG.md`, `image.yaml` | The deployment moves its pins from release to release. |
+
+When unsure whether a change touches a contract, ask for the review.
+
+## Releasing
+
+A release is a pull request titled `chore: release vX.Y.Z` that turns the `Unreleased` section of `CHANGELOG.md` into `vX.Y.Z - <date>`. Before 1.0 a breaking change raises the minor version. After it merges, the tag `vX.Y.Z` goes on the merge commit with the maintainers' approval, and `image.yaml` publishes `ghcr.io/truvity/session:X.Y.Z`. A tag is never moved.
+
+## Licence
+
+By sending a contribution you agree that it is licensed under the [LICENSE](LICENSE) (MIT).
