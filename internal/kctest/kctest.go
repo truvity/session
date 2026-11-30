@@ -99,14 +99,17 @@ type RealmSpec struct {
 	PostLogoutURI  string
 	BackChannelURL string // empty: no back-channel logout
 	JWKS           string // the client's public keys, as a JWKS document
-	People         []Person
+	// JWKSURL, when set, declares the client with the URL of its JWKS instead (the site's /_session/jwks, decision 0038):
+	// Keycloak reads it, and reads it again when an assertion names a kid it does not hold (at most once every 10 seconds).
+	JWKSURL string
+	People  []Person
 	// Audiences are API clients that the client may exchange its access token for (Keycloak's standard token exchange): each
 	// is made as a client with no flow of its own, and the client's access tokens carry it and the client itself in aud.
 	Audiences []string
 }
 
 // Realm makes a realm with one confidential client that authenticates with private_key_jwt (ES256, the key given inline as
-// a JWKS), must use PAR and PKCE S256, and has a groups claim; and the people. It removes the realm at the end of the test.
+// a JWKS, or read from JWKSURL), must use PAR and PKCE S256, and has a groups claim; and the people. It removes the realm at the end of the test.
 // It returns the issuer.
 func (k *Keycloak) Realm(t *testing.T, s RealmSpec) string {
 	t.Helper()
@@ -143,6 +146,10 @@ func (k *Keycloak) Realm(t *testing.T, s RealmSpec) string {
 	}
 	if s.BackChannelURL != "" {
 		attrs["backchannel.logout.url"] = s.BackChannelURL
+	}
+	if s.JWKSURL != "" {
+		attrs["use.jwks.string"], attrs["use.jwks.url"], attrs["jwks.url"] = "false", "true", s.JWKSURL
+		delete(attrs, "jwks.string")
 	}
 	mappers := []map[string]any{{
 		"name": "groups", "protocol": "openid-connect", "protocolMapper": "oidc-group-membership-mapper",

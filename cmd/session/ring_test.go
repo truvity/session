@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -102,7 +103,8 @@ func TestTheRingCommands(t *testing.T) {
 	b, kr := ringBlocks(t, out)
 	ctx := context.Background()
 	kr.Wait()
-	if got := signingKeyRecords(t, out.String()); strings.Join(got, ",") != "client-assertion joined reconcile,identity-header joined reconcile" {
+	// The records go out in the background, in any order.
+	if got := signingKeyRecords(t, out.String()); strings.Join(slices.Sorted(slices.Values(got)), ",") != "client-assertion joined reconcile,identity-header joined reconcile" {
 		t.Fatalf("the start's records: %v", got)
 	}
 	var show bytes.Buffer
@@ -140,7 +142,7 @@ func TestTheRingCommands(t *testing.T) {
 	}
 	kr.Wait()
 	got := signingKeyRecords(t, out.String())
-	if len(got) != 3 || got[2] != "identity-header revoked revoke" {
+	if len(got) != 3 || !slices.Contains(got, "identity-header revoked revoke") {
 		t.Fatalf("records %v: one for the revocation, made by the command", got)
 	}
 	if err := ring(nil, &bytes.Buffer{}); err == nil {

@@ -13,7 +13,7 @@ Status: being built (step 3 of the [plan](docs/design.md#16-status-and-next-step
 | Path | Content |
 | --- | --- |
 | `core/` | The session core: records, cookie, idle and absolute expiry, logout pointers and tombstones, the exchange cache and lock, the identity header, the check |
-| `cmd/session` | The service: `session serve`, `session check --site FILE`, `session catalogue` (the payload of session's audit catalogue) |
+| `cmd/session` | The service: `session serve`, `session check --site FILE`, `session catalogue` (the payload of session's audit catalogue), `session ring show` and `session ring revoke` (the signing keys' rotation rings) |
 | `internal/signin` | The sign-in handler: the sign-in page of a site of several issuers, login (PAR, PKCE, `private_key_jwt` through the key port) at the issuer chosen, callback, logout, back-channel logout, whoami, jwks; the JWT signer over the key port |
 | `internal/audit` | truvity/audit's emitter over atoom's transport port: session's action table, the pseudonyms, the transport client and a local driver of JSON lines, and the catalogue made from the table |
 | `deploy/audit/audit-catalogue.json` | session's committed audit catalogue for the release 0.0.0; `just check-catalogue` holds it to the table (decision 0036) |
@@ -22,7 +22,7 @@ Status: being built (step 3 of the [plan](docs/design.md#16-status-and-next-step
 | `internal/nginx` | The nginx adapter: the check for `auth_request`, answering every refusal as a 401 with markers |
 | `internal/exchange` | The exchange client: the RFC 8693 token exchange and the refresh at the issuer's token endpoint, for the route mode `exchange` |
 | `examples/` | A site file and the payload of a policy bundle; `envoy/envoy.yaml` and `nginx/nginx.conf`, the Envoy and nginx configurations the tests run; `envoy-gateway/`, the same rules in Envoy Gateway's API (not run) |
-| `internal/atoomx` | atoom's drivers mounted in this process, called through their generated clients; the key driver of each purpose (`--key`: software or AWS KMS) |
+| `internal/atoomx` | atoom's drivers mounted in this process, called through their generated clients; the key driver of each key slot (`--key`: software or AWS KMS) |
 | `conformance/` | The conformance suite: the same scenarios in a headless browser through Envoy (gRPC and HTTP) and nginx, against Keycloak, and a site of two issuers (two realms) |
 | `internal/kmstest` | A test double of AWS KMS for atoom's `key/awskms` driver (atoom's own is internal to its module); no AWS is called |
 | `internal/sealer` | atoom's `seal` block in this process, as the core's `Sealer`: session's purposes and rules, the wrapping key on the key port |
@@ -40,6 +40,7 @@ atoom is pinned to its release 0.5.0 in `go.mod`, one version for every atoom mo
 
 - [Design](docs/design.md): purpose, behaviour contract, flows, the use of atoom, site file, repository contents, threat model, next steps and open questions.
 - [Decision records](docs/decisions/README.md): 32 records, one for each subject (0017 is reserved), with the table that maps the old numbers.
+- [Signing keys](docs/key-rotation.md): for operators, the KMS keys of a site, the move onto the rotation ring, a scheduled rotation, a compromise and `session ring`.
 - [Changelog](CHANGELOG.md).
 - [Fit spike](docs/spike-2026-11-22.md): the check core on atoom drivers in-process, authorizer events through the Lambda Web Adapter, and the script for the real-AWS checks.
 - [Archive](docs/archive/): the findings of the first spike and its run notes. Superseded records are in [docs/decisions/archive](docs/decisions/archive/).
