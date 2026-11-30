@@ -20,7 +20,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect"
@@ -65,6 +67,8 @@ type Options struct {
 	HTTP *http.Client
 	// Log is the operational log; nil is slog.Default().
 	Log *slog.Logger
+	// Now is the clock of the JWKS's copy; nil is time.Now. For tests.
+	Now func() time.Time
 }
 
 // issuer is one issuer as the handler uses it: its discovery, its verifiers and the site's client at it.
@@ -91,6 +95,19 @@ type Handler struct {
 	byURL   map[string]*issuer
 	page    *template.Template
 	log     *slog.Logger
+	jwks    jwksCopy
+}
+
+// JWKSCopyAge is how old the copy of /_session/jwks that the process serves may be (decision 0038, R6 A): the key set of a ring
+// is a linearizable read of each ring, so the public path keeps the bytes for at most this long. A revoked key then leaves the
+// served JWKS within this time, against JWKSMaxAge of every reader's copy.
+const JWKSCopyAge = 10 * time.Second
+
+// jwksCopy is the served JWKS and when it was read.
+type jwksCopy struct {
+	mu   sync.Mutex
+	body []byte
+	at   time.Time
 }
 
 // New reads each issuer's discovery document and returns the handler. Every issuer must offer PAR (S3), except one whose client
@@ -687,20 +704,41 @@ func (h *Handler) Whoami(w http.ResponseWriter, r *http.Request) {
 		"groups": groups, "expires_at": ends.UTC().Format(time.RFC3339)})
 }
 
-// JWKS publishes the service's public keys, the token block's key set: the key of the client assertion, which the issuer
-// reads, and the key of the identity header, which apps read. Each has its own kid; an app tells its key by the kid of the
-// header it verifies.
+// JWKS publishes the service's public keys, the token block's key set: the keys of the client assertion's ring, which the issuer
+// reads, and of the identity header's ring, which apps read, each key pre-published, active or retiring (decision 0038). Each has
+// its own kid; an app tells its key by the kid of the header it verifies. The bytes are read again when the copy is
+// JWKSCopyAge old; a key set that cannot be read is 503, never an older copy.
 func (h *Handler) JWKS(w http.ResponseWriter, r *http.Request) {
-	purposes := []string{h.o.Signer.Purpose}
-	if h.o.Identity != nil {
-		purposes = append(purposes, h.o.Identity.Purpose)
-	}
-	res, err := h.o.Signer.Tokens.KeySet(r.Context(), connect.NewRequest(&tokenv1.KeySetRequest{Purposes: purposes}))
+	body, err := h.keySet(r.Context())
 	if err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "unavailable"})
 		return
 	}
-	w.Header().Set("Cache-Control", "max-age=300")
+	w.Header().Set("Cache-Control", "max-age="+strconv.Itoa(int(JWKSMaxAge/time.Second)))
 	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write(append(res.Msg.GetJwksJson(), '\n'))
+	_, _ = w.Write(body)
+}
+
+// keySet is the served JWKS: the copy while it is younger than JWKSCopyAge, or else the key set read again.
+func (h *Handler) keySet(ctx context.Context) ([]byte, error) {
+	now := time.Now
+	if h.o.Now != nil {
+		now = h.o.Now
+	}
+	h.jwks.mu.Lock()
+	defer h.jwks.mu.Unlock()
+	t := now()
+	if h.jwks.body != nil && t.Sub(h.jwks.at) < JWKSCopyAge && !t.Before(h.jwks.at) {
+		return h.jwks.body, nil
+	}
+	purposes := []string{h.o.Signer.Purpose}
+	if h.o.Identity != nil {
+		purposes = append(purposes, h.o.Identity.Purpose)
+	}
+	res, err := h.o.Signer.Tokens.KeySet(ctx, connect.NewRequest(&tokenv1.KeySetRequest{Purposes: purposes}))
+	if err != nil {
+		return nil, err
+	}
+	h.jwks.body, h.jwks.at = append(res.Msg.GetJwksJson(), '\n'), t
+	return h.jwks.body, nil
 }

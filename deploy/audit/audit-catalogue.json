@@ -157,6 +157,45 @@
               "required": true
             }
           }
+        },
+        {
+          "name": "signing-key",
+          "actor": "session",
+          "class": 6003,
+          "activities": [
+            {
+              "id": 99,
+              "name": "Key Ring"
+            }
+          ],
+          "outcomes": [
+            "success"
+          ],
+          "fields": {
+            "change": {
+              "type": "text",
+              "required": true
+            },
+            "kid": {
+              "type": "text",
+              "required": true
+            },
+            "purpose": {
+              "type": "text",
+              "required": true
+            },
+            "reason": {
+              "type": "text"
+            },
+            "site": {
+              "type": "text",
+              "required": true
+            },
+            "state": {
+              "type": "text",
+              "required": true
+            }
+          }
         }
       ]
     },
@@ -184,6 +223,10 @@
       {
         "name": "sign-in.schema.json",
         "json": "{\n  \"$schema\": \"https://json-schema.org/draft/2020-12/schema\",\n  \"properties\": {\n    \"activity_id\": {\n      \"enum\": [\n        1\n      ]\n    },\n    \"class_uid\": {\n      \"const\": 3002\n    },\n    \"metadata\": {\n      \"properties\": {\n        \"event_code\": {\n          \"const\": \"sign-in\"\n        },\n        \"product\": {\n          \"properties\": {\n            \"name\": {\n              \"const\": \"session\"\n            },\n            \"version\": {\n              \"$ref\": \"defs.schema.json#/$defs/text\"\n            }\n          },\n          \"required\": [\n            \"name\",\n            \"version\"\n          ],\n          \"type\": \"object\"\n        }\n      },\n      \"required\": [\n        \"event_code\",\n        \"product\"\n      ],\n      \"type\": \"object\"\n    },\n    \"status_code\": {\n      \"$ref\": \"defs.schema.json#/$defs/reason\"\n    },\n    \"status_id\": {\n      \"enum\": [\n        1,\n        2\n      ]\n    },\n    \"unmapped\": {\n      \"additionalProperties\": false,\n      \"properties\": {\n        \"session\": {\n          \"additionalProperties\": false,\n          \"properties\": {\n            \"issuer\": {\n              \"$ref\": \"defs.schema.json#/$defs/text\"\n            },\n            \"lost\": {\n              \"$ref\": \"defs.schema.json#/$defs/lost\"\n            },\n            \"site\": {\n              \"$ref\": \"defs.schema.json#/$defs/text\"\n            }\n          },\n          \"required\": [\n            \"site\"\n          ],\n          \"type\": \"object\"\n        }\n      },\n      \"required\": [\n        \"session\"\n      ],\n      \"type\": \"object\"\n    },\n    \"user\": {\n      \"properties\": {\n        \"uid\": {\n          \"$ref\": \"defs.schema.json#/$defs/user_uid\"\n        }\n      },\n      \"required\": [\n        \"uid\"\n      ],\n      \"type\": \"object\"\n    }\n  },\n  \"required\": [\n    \"metadata\",\n    \"class_uid\",\n    \"activity_id\",\n    \"status_id\",\n    \"unmapped\",\n    \"user\"\n  ],\n  \"title\": \"session sign-in\",\n  \"type\": \"object\"\n}\n"
+      },
+      {
+        "name": "signing-key.schema.json",
+        "json": "{\n  \"$schema\": \"https://json-schema.org/draft/2020-12/schema\",\n  \"properties\": {\n    \"activity_id\": {\n      \"enum\": [\n        99\n      ]\n    },\n    \"class_uid\": {\n      \"const\": 6003\n    },\n    \"metadata\": {\n      \"properties\": {\n        \"event_code\": {\n          \"const\": \"signing-key\"\n        },\n        \"product\": {\n          \"properties\": {\n            \"name\": {\n              \"const\": \"session\"\n            },\n            \"version\": {\n              \"$ref\": \"defs.schema.json#/$defs/text\"\n            }\n          },\n          \"required\": [\n            \"name\",\n            \"version\"\n          ],\n          \"type\": \"object\"\n        }\n      },\n      \"required\": [\n        \"event_code\",\n        \"product\"\n      ],\n      \"type\": \"object\"\n    },\n    \"status_code\": {\n      \"$ref\": \"defs.schema.json#/$defs/reason\"\n    },\n    \"status_id\": {\n      \"enum\": [\n        1\n      ]\n    },\n    \"unmapped\": {\n      \"additionalProperties\": false,\n      \"properties\": {\n        \"session\": {\n          \"additionalProperties\": false,\n          \"properties\": {\n            \"change\": {\n              \"$ref\": \"defs.schema.json#/$defs/text\"\n            },\n            \"kid\": {\n              \"$ref\": \"defs.schema.json#/$defs/text\"\n            },\n            \"lost\": {\n              \"$ref\": \"defs.schema.json#/$defs/lost\"\n            },\n            \"purpose\": {\n              \"$ref\": \"defs.schema.json#/$defs/text\"\n            },\n            \"reason\": {\n              \"$ref\": \"defs.schema.json#/$defs/text\"\n            },\n            \"site\": {\n              \"$ref\": \"defs.schema.json#/$defs/text\"\n            },\n            \"state\": {\n              \"$ref\": \"defs.schema.json#/$defs/text\"\n            }\n          },\n          \"required\": [\n            \"change\",\n            \"kid\",\n            \"purpose\",\n            \"site\",\n            \"state\"\n          ],\n          \"type\": \"object\"\n        }\n      },\n      \"required\": [\n        \"session\"\n      ],\n      \"type\": \"object\"\n    }\n  },\n  \"required\": [\n    \"metadata\",\n    \"class_uid\",\n    \"activity_id\",\n    \"status_id\",\n    \"unmapped\"\n  ],\n  \"title\": \"session signing-key\",\n  \"type\": \"object\"\n}\n"
       },
       {
         "name": "token-exchange.schema.json",

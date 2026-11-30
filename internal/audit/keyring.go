@@ -1,0 +1,131 @@
+package audit
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync"
+
+	"github.com/truvity/atoom/blocks/token"
+	"github.com/truvity/audit/emitter"
+)
+
+// KeyChange is one change of a signing key's ring, as the token block reports it (token.EventRing), for the action signing-key
+// (decision 0038). It names no subject.
+type KeyChange struct {
+	Site    string
+	Purpose string
+	Kid     string
+	// Change is what happened to the key: joined, activated, retired, dropped, forgotten, revoked or confirmed.
+	Change string
+	// State is the state the key is in after it: pre_published, active, retiring, dropped or revoked.
+	State string
+	// Reason is shortcut when the key skipped its lead; empty otherwise.
+	Reason string
+	// Operation is the token block's call whose write made the change: sign, key_set, verify, reconcile, revoke or
+	// confirm_published.
+	Operation string
+}
+
+// The changes and states a ring reports (atoom's blocks/token).
+var (
+	keyChanges = []string{token.ChangeJoined, token.ChangeActivated, token.ChangeRetired, token.ChangeDropped, token.ChangeForgotten,
+		token.ChangeRevoked, token.ChangeConfirmed}
+	keyStates = []string{"pre_published", "active", "retiring", "dropped", "revoked"}
+)
+
+// KeyEvent maps a ring change to the emitter's event: API Activity, activity Other "Key Ring", outcome success. The caller is
+// session itself (the change is its own act, made by the instance whose write won), and the operation the token block's call.
+func (a *Auditor) KeyEvent(k KeyChange) (emitter.Event, error) {
+	if k.Site == "" || k.Purpose == "" || k.Kid == "" || !slices.Contains(keyChanges, k.Change) || !slices.Contains(keyStates, k.State) {
+		return emitter.Event{}, errors.New("audit: a ring change without its site, purpose, kid, change or state")
+	}
+	r := rowOf(ActionSigningKey)
+	obj := map[string]any{fieldSite: k.Site, fieldPurpose: k.Purpose, fieldKid: k.Kid, fieldChange: k.Change, fieldState: k.State}
+	if k.Reason != "" {
+		obj[fieldReason] = k.Reason
+	}
+	op := k.Operation
+	if op == "" {
+		op = string(token.OpReconcile)
+	}
+	return emitter.Event{
+		Action: emitter.Action{Name: r.Name, ClassUID: r.Class, ActivityID: r.Activities[0].ID, ActivityName: r.Activities[0].Name},
+		Status: emitter.StatusSuccess, ProductObject: obj, Caller: Component, Operation: op,
+	}, nil
+}
+
+// EmitKey sends one ring change, best effort: bounded by the timeout, and counted as lost when it fails.
+func (a *Auditor) EmitKey(ctx context.Context, k KeyChange) error {
+	ev, err := a.KeyEvent(k)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, a.timeout)
+	defer cancel()
+	return a.e.Emit(ctx, ev)
+}
+
+// KeyRecord builds the record of a ring change without sending it, for the tests.
+func (a *Auditor) KeyRecord(ctx context.Context, k KeyChange) ([]byte, error) {
+	ev, err := a.KeyEvent(k)
+	if err != nil {
+		return nil, err
+	}
+	rec, _, err := a.e.Record(ctx, ev)
+	return rec, err
+}
+
+// KeyRing is the token block's Observe for the action signing-key (decision 0038). The block reports each change of a ring once,
+// from the instance whose write made it, on the path of a signature: KeyRing hands the record to the emitter without waiting.
+// The block starts, and may change its rings, before the auditor exists (the auditor's pseudonyms are the seal block's), so the
+// changes before Attach are kept and sent at Attach.
+type KeyRing struct {
+	site string
+
+	mu      sync.Mutex
+	auditor *Auditor
+	pending []KeyChange
+	wg      sync.WaitGroup
+}
+
+// NewKeyRing returns the observer of the rings of a site.
+func NewKeyRing(site string) *KeyRing { return &KeyRing{site: site} }
+
+// Observe is token.Options.Observe: a ring change is sent in the background, every other fact is ignored.
+func (k *KeyRing) Observe(_ context.Context, e token.Event) {
+	if e.Action != token.EventRing {
+		return
+	}
+	c := KeyChange{Site: k.site, Purpose: e.Purpose, Kid: e.Kid, Change: e.Change, State: e.State, Reason: e.Reason, Operation: string(e.Op)}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.auditor == nil {
+		k.pending = append(k.pending, c)
+		return
+	}
+	k.send(k.auditor, c)
+}
+
+// send emits one change in the background; k.mu is held.
+func (k *KeyRing) send(a *Auditor, c KeyChange) {
+	k.wg.Add(1)
+	go func() {
+		defer k.wg.Done()
+		_ = a.EmitKey(context.Background(), c) // best effort: a failure is counted as lost, and the next record says so
+	}()
+}
+
+// Attach names the auditor and sends the changes kept until now.
+func (k *KeyRing) Attach(a *Auditor) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.auditor = a
+	for _, c := range k.pending {
+		k.send(a, c)
+	}
+	k.pending = nil
+}
+
+// Wait returns when every change handed to the emitter has been sent or lost: a command that exits waits for its records.
+func (k *KeyRing) Wait() { k.wg.Wait() }

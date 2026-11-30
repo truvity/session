@@ -129,8 +129,8 @@ func newStand(t *testing.T, opts ...func(*standConfig)) *stand {
 	}
 	var keyFlags []string
 	if cfg.kms != nil {
-		keyFlags = []string{"client-assertion=awskms", "identity-header=awskms:" + cfg.kms.AddKey("")}
-		cfg.kms.AddKey("alias/session/docs/client-assertion")
+		keyFlags = []string{"client-assertion-a=awskms", "identity-header-a=awskms:" + cfg.kms.AddKey("")}
+		cfg.kms.AddKey("alias/session/docs/client-assertion-a")
 	}
 	choices, err := atoomx.ParseKeyChoices(keyFlags, signin.Purposes())
 	if err != nil {
@@ -142,7 +142,7 @@ func newStand(t *testing.T, opts ...func(*standConfig)) *stand {
 		t.Fatal(err)
 	}
 	t.Cleanup(keys.Stop)
-	blocks, err := sealertest.Tokens(t, keys, signin.TokenPurposes())
+	blocks, err := sealertest.Tokens(t, keys, signin.TokenPurposes(nil))
 	if err != nil {
 		t.Fatal(err)
 	}
