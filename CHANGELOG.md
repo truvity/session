@@ -3,7 +3,9 @@
 What changed in session, newest first. Each entry names the pull request's step of the
 [plan](docs/design.md#16-status-and-next-steps).
 
-## Unreleased
+## v0.2.0 - 2026-11-30
+
+atoom 0.12.0 under every module and the audit catalogue's record accepted (0036, owner C1 A, C2 A, C3 A). No flag, site file, record or behaviour changes from v0.1.0. The image is `ghcr.io/truvity/session:0.2.0`.
 
 ### atoom 0.12.0
 
