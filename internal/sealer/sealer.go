@@ -5,7 +5,8 @@
 //
 // Over the same seal block it runs atoom's token block (blocks/token) when the host names token purposes (Options.Tokens): the
 // compact JWS of session's client assertion and identity header, signed by the seal block's Sign, and the key set of their keys
-// (decision 0022).
+// (decision 0022). Each token purpose has a rotation ring (decision 0038): its keys are in the seal block's signing purposes of
+// its slots, and the ring is an item of session's store under token-ring/, for the node session/<site>.
 //
 // session declares its purposes to the block (Purposes) and hands it its rules (Rules): session's own code is the block's one
 // caller, and it may seal, open and hash under its own purposes in the installation's own scope (the audit emitter's pseudonyms
@@ -17,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 	"unicode/utf8"
 
 	"connectrpc.com/connect"
@@ -71,7 +73,8 @@ func KeyPurposes() []purpose.Declaration {
 }
 
 // Rules are session's rules for the block: Seal, Open and Mac in the installation's own scope, making a missing data key on
-// first need; Sign and PublicKey under the signing purposes named, which only the token block calls. Rotate, Erase, Rewrap and
+// first need; Sign and PublicKey under the signing purposes named (the slots of the token purposes' rings), which only the token
+// block calls. Rotate, Erase, Rewrap and
 // MarkCompromised are not session's, and are refused on its client.
 func Rules(signing ...string) seal.Rules {
 	return seal.RulesFunc(func(_ context.Context, r seal.Request) (seal.Decision, error) {
@@ -92,18 +95,27 @@ func Rules(signing ...string) seal.Rules {
 	})
 }
 
+// RingPrefix is the prefix of the rings in session's store: atoom's default, beside s/, t/, x/, o/ and seal/ (decision 0038).
+const RingPrefix = token.DefaultRingPrefix
+
 // Options are what Open needs.
 type Options struct {
 	// Keys is the client of the key drivers that hold the wrapping key, started with KeyPurposes among its purposes, and the keys
 	// of the token purposes: one client, a key/route in front of the drivers when the purposes are on more than one
 	// (atoomx.KeySet.Route).
 	Keys keyv1alpha1connect.KeyStoreServiceClient
-	// Items is the client of the store where the wraps are kept: session's own store, under the prefix seal/.
+	// Items is the client of the store where the wraps are kept, under the prefix seal/, and the token purposes' rings, under
+	// token-ring/: session's own store.
 	Items storev1alpha1connect.ItemServiceClient
 	// Installation names the installation in every wrap's key derivation: session/<site>.
 	Installation string
 	// Tokens are the token block's purposes (internal/signin.TokenPurposes). None runs no token block.
 	Tokens []token.Purpose
+	// Observe receives the token block's facts, the changes of its rings among them (decision 0038, audit action signing-key). It
+	// is called on the path of a signature, so it must not wait. Nil observes nothing.
+	Observe func(context.Context, token.Event)
+	// Clock is the token block's time; nil is time.Now. For tests.
+	Clock func() time.Time
 }
 
 // Block is the mounted seal block and the core.Sealer over its client, and, with token purposes, the client of the token block
@@ -124,8 +136,13 @@ func Open(ctx context.Context, o Options) (*Block, error) {
 	if err != nil {
 		return nil, err
 	}
-	signing := make([]string, 0, len(o.Tokens))
-	for _, p := range o.Tokens {
+	// The token purposes' signing purposes: the slots of their rings, or their own names (token.SealPurposes).
+	sp, err := token.SealPurposes(o.Tokens)
+	if err != nil {
+		return nil, err
+	}
+	signing := make([]string, 0, len(sp))
+	for _, p := range sp {
 		signing = append(signing, p.Name)
 	}
 	b, err := seal.New(ctx, seal.Options{Keys: o.Keys, Items: o.Items, Purposes: purposes, Rules: Rules(signing...), Installation: o.Installation})
@@ -141,7 +158,10 @@ func Open(ctx context.Context, o Options) (*Block, error) {
 	}
 	// The token block's rules allow every call: its one caller is session's own code in this process, and the block refuses a
 	// type that is not its purpose's by itself. The seal block's rules above are what bound its signatures to the token purposes.
-	tb, err := token.New(ctx, token.Options{Seal: out.C, Purposes: o.Tokens, Rules: token.AllowAll()})
+	// The rings are items of session's own store, under atoom's default prefix token-ring/, and this instance is the node
+	// session/<site>, the installation: every replica of a site shares its keys, so the replicas are one node (decision 0038).
+	tb, err := token.New(ctx, token.Options{Seal: out.C, Purposes: o.Tokens, Rules: token.AllowAll(), Items: o.Items,
+		RingPrefix: RingPrefix, Node: o.Installation, Observe: o.Observe, Clock: o.Clock})
 	if err != nil {
 		out.Stop()
 		return nil, err

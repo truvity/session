@@ -114,7 +114,7 @@ func newTestSigners(t *testing.T) testSigners {
 		t.Fatal(err)
 	}
 	t.Cleanup(keys.Stop)
-	blocks, err := sealertest.Tokens(t, keys, signin.TokenPurposes())
+	blocks, err := sealertest.Tokens(t, keys, signin.TokenPurposes(nil))
 	if err != nil {
 		t.Fatal(err)
 	}

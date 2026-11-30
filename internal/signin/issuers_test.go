@@ -44,7 +44,7 @@ func newIssuersSite(t *testing.T, remember time.Duration, fakes ...*fakeIssuer) 
 		t.Fatal(err)
 	}
 	t.Cleanup(keys.Stop)
-	blocks, err := sealertest.Tokens(t, keys, signin.TokenPurposes())
+	blocks, err := sealertest.Tokens(t, keys, signin.TokenPurposes(nil))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,9 +3,11 @@
 // On AWS Lambda, the sign-in function is `session serve` behind the Lambda Web Adapter (decision 0012), and the API Gateway
 // authorizer is `session authorizer`, a native Go handler of the same check (decision 0014).
 //
-//	session serve --config-dir DIR|--source-appconfig APP/ENV/PROFILE --dynamodb-table NAME [--key-dir DIR] [--key PURPOSE=DRIVER[:KEY] ...]
-//	              --audit-socket PATH|--audit-nats URL ...|--audit-sqs QUEUE_URL|--audit-stdout [flags]
+//	session serve --config-dir DIR|--source-appconfig APP/ENV/PROFILE --dynamodb-table NAME [--key-dir DIR] [--key SLOT=DRIVER[:KEY] ...]
+//	              [--signing-slot PURPOSE=a|b ...] --audit-socket PATH|--audit-nats URL ...|--audit-sqs QUEUE_URL|--audit-stdout [flags]
 //	session authorizer --config-dir DIR|--source-appconfig APP/ENV/PROFILE --dynamodb-table NAME [...]   the API Gateway Lambda authorizer (a Lambda function only)
+//	session ring show [serve flags]                              the signing keys' rings (decision 0038)
+//	session ring revoke --purpose PURPOSE --kid KID [serve flags]  revoke one signing key, at once and for good
 //	session check --site FILE      validate a site file
 //	session catalogue [--release V]  the payload of session's AuditCatalogue, for the release V (this binary's by default)
 //	session version
@@ -37,6 +39,7 @@ import (
 	authv3 "github.com/envoyproxy/go-control-plane/envoy/service/auth/v3"
 	"google.golang.org/grpc"
 
+	"github.com/truvity/atoom/blocks/token/gen/atoom/token/v1alpha1/tokenv1alpha1connect"
 	"github.com/truvity/atoom/key/awskms"
 	sourcev1 "github.com/truvity/atoom/source/gen/atoom/source/v1alpha1"
 	"github.com/truvity/atoom/transport/gen/atoom/transport/v1alpha1/transportv1alpha1connect"
@@ -68,6 +71,8 @@ func main() {
 		err = serve(os.Args[2:])
 	case "authorizer":
 		err = authorizer(os.Args[2:])
+	case "ring":
+		err = ring(os.Args[2:], os.Stdout)
 	case "check":
 		err = check(os.Args[2:])
 	case "catalogue":
@@ -84,7 +89,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: session serve|authorizer|check|catalogue|version (session <command> -h for its flags)")
+	fmt.Fprintln(os.Stderr, "usage: session serve|authorizer|ring|check|catalogue|version (session <command> -h for its flags)")
 	os.Exit(2)
 }
 
@@ -127,7 +132,7 @@ type serveFlags struct {
 	listen, admin                    string
 	checkGRPC, checkHTTP, checkNginx string
 	storeTimeout, exchangeTimeout    time.Duration
-	keys                             listFlag
+	keys, signingSlots               listFlag
 	kmsAliasPrefix, kmsEndpoint      string
 	audit                            auditFlags
 }
@@ -154,10 +159,12 @@ func commonFlags(fs *flag.FlagSet, f *serveFlags) {
 		"from the application APP and its environment ENV; the site file is the configuration profile PROFILE, every other document the profile of its name; "+
 		"refused with --config-dir")
 	fs.StringVar(&f.keyDir, "key-dir", "", "the state directory of the software key driver (mode 0700); required when a key purpose is on it")
-	fs.Var(&f.keys, "key", "the key driver of a key purpose (client-assertion, identity-header, wrapping): PURPOSE=software, PURPOSE=awskms "+
-		"(the KMS key under the alias alias/<kms-alias-prefix>/PURPOSE) or PURPOSE=awskms:KEY (a KMS key ID, key ARN or alias name); "+
-		"repeatable; a purpose not named is on software")
-	fs.StringVar(&f.kmsAliasPrefix, "kms-alias-prefix", "", "the alias prefix of the KMS keys of --key PURPOSE=awskms; empty is session/<site>")
+	fs.Var(&f.keys, "key", "the key driver of a key slot or purpose (client-assertion-a, client-assertion-b, identity-header-a, identity-header-b, "+
+		"wrapping): SLOT=software, SLOT=awskms (the KMS key under the alias alias/<kms-alias-prefix>/SLOT) or SLOT=awskms:KEY (a KMS key ID, "+
+		"key ARN or alias name); repeatable; one not named is on software. The signing purposes have two slots each (decision 0038)")
+	fs.Var(&f.signingSlots, "signing-slot", "the current slot of a signing purpose's ring, whose key is to sign: PURPOSE=a or PURPOSE=b "+
+		"(client-assertion, identity-header); repeatable; a purpose not named is on a")
+	fs.StringVar(&f.kmsAliasPrefix, "kms-alias-prefix", "", "the alias prefix of the KMS keys of --key SLOT=awskms; empty is session/<site>")
 	fs.StringVar(&f.kmsEndpoint, "kms-endpoint", "", "an AWS KMS endpoint other than AWS's")
 	fs.StringVar(&f.audit.socket, "audit-socket", "", "the emit socket of atoom's transport port (a transport driver such as transport-spool: DIR/emit.sock), "+
 		"to the audit writer; exactly one of --audit-socket, --audit-nats, --audit-sqs and --audit-stdout")
@@ -238,6 +245,9 @@ func serve(args []string) error {
 		return err
 	}
 	defer app.close()
+	// The rings' Reconcile loop (decision 0038, R6 A): an idle site activates a pre-published key and drops a retired one on
+	// time. The authorizer runs none: a frozen function has no clock.
+	app.runners = append(app.runners, reconcileLoop(app.tokens, ReconcileEvery, ReconcileJitter))
 	if err := app.signIn(ctx); err != nil {
 		return err
 	}
@@ -276,8 +286,9 @@ type app struct {
 	site    *site.File
 	signer  signin.Signer
 	ident   signin.Signer
+	tokens  tokenv1alpha1connect.TokenServiceClient
 	closers []func()
-	// runners run beside the servers until the context ends: the policy loader's refresh.
+	// runners run beside the servers until the context ends: the policy loader's refresh, and in serve the rings' Reconcile.
 	runners []func(context.Context) error
 }
 
@@ -299,16 +310,7 @@ func build(ctx context.Context, f serveFlags) (*app, error) {
 	if err != nil {
 		return nil, err
 	}
-	src, err := openSource(f, cfg)
-	if err != nil {
-		return nil, err
-	}
-	a.closers = append(a.closers, src.Stop)
-	doc, err := src.Source.Read(ctx, connect.NewRequest(&sourcev1.ReadRequest{Name: atoomx.SiteDocument}))
-	if err != nil {
-		return nil, fmt.Errorf("site file: %w", err)
-	}
-	sf, err := site.Parse(doc.Msg.GetData())
+	src, sf, err := a.openSite(ctx, f, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -338,6 +340,70 @@ func build(ctx context.Context, f serveFlags) (*app, error) {
 		slog.Info("policy bundle", "digest", eng.Digest())
 		a.runners = append(a.runners, eng.Run)
 		pol = eng
+	}
+	sg, err := a.openSigning(ctx, f, cfg, sf)
+	if err != nil {
+		return nil, err
+	}
+	signer, identity, err := signin.Signers(sg.blocks.Tokens)
+	if err != nil {
+		return nil, err
+	}
+	// One exchange client for each issuer (decision 0034): a session's exchange and refresh go to its own issuer.
+	issuers := map[string]core.Issuer{}
+	for _, is := range sf.Issuers {
+		ex, err := exchange.New(ctx, exchange.Options{Issuer: is.Issuer, ClientID: is.Client.ID, Asserter: signer})
+		if err != nil {
+			return nil, fmt.Errorf("issuer %s: %w", is.ID, err)
+		}
+		issuers[is.Issuer] = ex
+	}
+	c, err := core.New(core.Options{Rules: rules, Items: sg.store.Items, Seal: sg.blocks.Sealer, Policy: pol, Issuers: issuers, Identity: identity,
+		Audit: sg.auditor})
+	if err != nil {
+		return nil, err
+	}
+	a.core, a.site, a.signer, a.ident, a.tokens = c, sf, signer, identity, sg.blocks.Tokens
+	ok = true
+	return a, nil
+}
+
+// openSite mounts the source port's driver and reads the site file.
+func (a *app) openSite(ctx context.Context, f serveFlags, cfg aws.Config) (*atoomx.Source, *site.File, error) {
+	src, err := openSource(f, cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	a.closers = append(a.closers, src.Stop)
+	doc, err := src.Source.Read(ctx, connect.NewRequest(&sourcev1.ReadRequest{Name: atoomx.SiteDocument}))
+	if err != nil {
+		return nil, nil, fmt.Errorf("site file: %w", err)
+	}
+	sf, err := site.Parse(doc.Msg.GetData())
+	if err != nil {
+		return nil, nil, err
+	}
+	return src, sf, nil
+}
+
+// signing is what openSigning mounts: the store, the seal and token blocks over the keys, and the audit emitter, which also
+// receives the changes of the rings.
+type signing struct {
+	store   *atoomx.Store
+	blocks  *sealer.Block
+	auditor *audit.Auditor
+	keyRing *audit.KeyRing
+}
+
+// openSigning mounts the store driver, the key drivers of every slot and of the wrapping key, the seal and token blocks over
+// them, and the audit emitter: what serve, the authorizer and `session ring` share.
+func (a *app) openSigning(ctx context.Context, f serveFlags, cfg aws.Config, sf *site.File) (*signing, error) {
+	if err := signin.CheckKeyFlags(f.keys); err != nil {
+		return nil, err
+	}
+	current, err := signin.ParseSigningSlots(f.signingSlots)
+	if err != nil {
+		return nil, err
 	}
 	db := awsdynamodb.NewFromConfig(cfg, func(o *awsdynamodb.Options) {
 		if f.endpoint != "" {
@@ -373,43 +439,34 @@ func build(ctx context.Context, f serveFlags) (*app, error) {
 	for _, p := range keyPurposes {
 		slog.Info("key", "purpose", p.Name, "driver", keys.Driver(p.Name))
 	}
+	tokens := signin.TokenPurposes(current)
+	for _, p := range tokens {
+		slog.Info("ring", "purpose", p.Name, "current", p.Ring.Current)
+	}
 	// One key client in front of the drivers (atoom's key/route): each purpose's calls go to the driver that holds it.
 	routed, err := keys.Route()
 	if err != nil {
 		return nil, err
 	}
 	// The seal block keeps its wraps in session's store, under seal/, and signs for the token block, which makes the client
-	// assertion and the identity header (decision 0022). Its start ensures every key.
-	sb, err := sealer.Open(ctx, sealer.Options{Keys: routed, Items: st.Items, Installation: "session/" + sf.Site, Tokens: signin.TokenPurposes()})
+	// assertion and the identity header (decision 0022) on the rings of decision 0038, kept in the same store under token-ring/.
+	// Its start ensures every key, and brings each ring in line with the slots' keys; the changes are audited once the emitter
+	// exists (audit.KeyRing).
+	kr := audit.NewKeyRing(sf.Site)
+	installation := "session/" + sf.Site
+	sb, err := sealer.Open(ctx, sealer.Options{Keys: routed, Items: st.Items, Installation: installation, Tokens: tokens, Observe: kr.Observe})
 	if err != nil {
 		return nil, err
 	}
 	a.closers = append(a.closers, sb.Stop)
-	signer, identity, err := signin.Signers(sb.Tokens)
-	if err != nil {
-		return nil, err
-	}
-	// One exchange client for each issuer (decision 0034): a session's exchange and refresh go to its own issuer.
-	issuers := map[string]core.Issuer{}
-	for _, is := range sf.Issuers {
-		ex, err := exchange.New(ctx, exchange.Options{Issuer: is.Issuer, ClientID: is.Client.ID, Asserter: signer})
-		if err != nil {
-			return nil, fmt.Errorf("issuer %s: %w", is.ID, err)
-		}
-		issuers[is.Issuer] = ex
-	}
 	auditor, err := openAudit(a, f, cfg, sf, sb.Sealer)
 	if err != nil {
 		return nil, err
 	}
-	c, err := core.New(core.Options{Rules: rules, Items: st.Items, Seal: sb.Sealer, Policy: pol, Issuers: issuers, Identity: identity,
-		Audit: auditor})
-	if err != nil {
-		return nil, err
-	}
-	a.core, a.site, a.signer, a.ident = c, sf, signer, identity
-	ok = true
-	return a, nil
+	kr.Attach(auditor)
+	// The records of the changes go out in the background: the closers wait for them before the transport stops.
+	a.closers = append(a.closers, kr.Wait)
+	return &signing{store: st, blocks: sb, auditor: auditor, keyRing: kr}, nil
 }
 
 // signIn makes the handler of the sign-in paths, which reads each issuer's discovery document.
