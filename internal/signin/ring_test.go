@@ -2,6 +2,7 @@ package signin_test
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -183,6 +184,21 @@ func (r *ringStand) slotKid(p, letter string) string {
 		r.t.Fatal(err)
 	}
 	return res.Msg.GetKeyId()
+}
+
+// slotJWK is the public key a slot holds, as a JWK with its kid: what a deployment registers at an inline-key issuer.
+func (r *ringStand) slotJWK(p, letter string) jose.JSONWebKey {
+	r.t.Helper()
+	sp := signin.Slot(p, letter)
+	res, err := r.keys.For(sp).PublicKey(context.Background(), connect.NewRequest(&keyv1.PublicKeyRequest{Purpose: sp}))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	pub, err := x509.ParsePKIXPublicKey(res.Msg.GetSpkiDer())
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return jose.JSONWebKey{Key: pub, KeyID: res.Msg.GetKeyId(), Algorithm: "ES256", Use: "sig"}
 }
 
 // signedKid signs with the signer and answers the kid of the header.
