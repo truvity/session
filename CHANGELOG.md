@@ -3,6 +3,15 @@
 What changed in session, newest first. Each entry names the pull request's step of the
 [plan](docs/design.md#16-status-and-next-steps).
 
+## v0.2.0 - 2026-11-30
+
+atoom 0.12.0 under every module and the audit catalogue's record accepted (0036, owner C1 A, C2 A, C3 A). No flag, site file, record or behaviour changes from v0.1.0. The image is `ghcr.io/truvity/session:0.2.0`.
+
+### atoom 0.12.0
+
+- **Every atoom module at 0.12.0** ([0037](docs/decisions/0037-atoom-0.12.0.md)). `go list -m all` lists one atoom version. `spike/` keeps its pins. atoom 0.10.0 to 0.12.0 have no breaking change for the modules session links, so no code, flag, record or catalogue changes. `truvity/audit/emitter` stays at 0.21.0, its newest release; the build selects atoom 0.12.0 for it.
+- `just test-sluis-v1` runs against sluis 1.88.3, pinned by its multi-arch index digest.
+
 ## v0.1.0 - 2026-11-27
 
 The first release: the version the first site runs. The demo site on devel (`session-demo.devel.truvity.xyz`, issuer Keycloak's `staff-truvity`) passes the remote conformance suite (`just test-remote`), which was the tag's done-line ([0025](docs/decisions/0025-first-version-for-the-first-sites.md), [0028](docs/decisions/0028-the-image.md), owner D80 A). The image is `ghcr.io/truvity/session:0.1.0`.

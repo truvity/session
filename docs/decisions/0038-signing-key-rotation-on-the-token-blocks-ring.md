@@ -3,7 +3,7 @@
 Status: proposed, 2026-11-30 (owner decision Q11 A: session adopts atoom's rotation ring next, before its first site relies on a rotation; the choices R1 to R8 below wait for the owner)
 Date: 2026-11-30
 
-Carries out what [0019](0019-signing-keys-on-aws-kms.md) decided and [0025](0025-first-version-for-the-first-sites.md) timed: before the first site that rotates a signing key, the JWKS also publishes the previous key of a purpose for a while. [0022](0022-atoom-token-block.md) and [0032](0032-atoom-0.8.0-transports-and-the-appconfig-source.md) left it to atoom's rotation ring of the `token` block (atoom's step B8b). It closes design section 17, question 6. The number 0037 is kept for the move to atoom 0.12.0, which is open at the same time; this record is written against atoom 0.12.0 and changes no code.
+Carries out what [0019](0019-signing-keys-on-aws-kms.md) decided and [0025](0025-first-version-for-the-first-sites.md) timed: before the first site that rotates a signing key, the JWKS also publishes the previous key of a purpose for a while. [0022](0022-atoom-token-block.md) and [0032](0032-atoom-0.8.0-transports-and-the-appconfig-source.md) left it to atoom's rotation ring of the `token` block (atoom's step B8b). It closes design section 17, question 6. It is written against atoom 0.12.0, which session runs since [0037](0037-atoom-0.12.0.md), and changes no code.
 
 ## Context
 
@@ -198,7 +198,7 @@ Nothing below is built by this record; it is the change the owner's answers star
 - **`cmd/session`.** `--key` takes slot names (`client-assertion-a`, ...), and refuses the bare purpose names with a message that names the slots (breaking, start-up). New: `--signing-slot PURPOSE=a|b` (default `a`), the `Reconcile` runner, the 10-second copy of the JWKS, and the subcommand `session ring`.
 - **`internal/audit`.** The action `signing-key`, and the committed catalogue made again.
 - **The core.** Unchanged: the identity header is signed through the same signer, and `/_session/jwks` is served by the sign-in handler.
-- **The version.** Before 1.0 a breaking change raises the minor version: the release with rings is 0.2.0 or later.
+- **The version.** Before 1.0 a breaking change raises the minor version: the release with rings is 0.3.0 or later.
 
 ### The migration, with no gap
 
