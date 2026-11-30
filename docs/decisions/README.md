@@ -41,6 +41,7 @@ Each record stands alone: status and date, context, decision, consequences and r
 | [0034](0034-several-issuers-per-site.md) | Several issuers per site: the sign-in page, a flow per issuer, and the session's own issuer for everything after |
 | [0035](0035-the-idp-claim.md) | The issuer's id in the identity header and in whoami: the claim `idp` |
 | [0036](0036-atoom-0.9.0-and-the-audit-catalogue.md) | atoom 0.9.0, audit 0.21.0, and session's AuditCatalogue: the form, the names and where it lives |
+| [0037](0037-atoom-0.12.0.md) | atoom 0.12.0, and sluis 1.88.3 for the sluis v1 test |
 
 ## How the records are kept
 
