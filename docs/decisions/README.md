@@ -43,6 +43,7 @@ Each record stands alone: status and date, context, decision, consequences and r
 | [0036](0036-atoom-0.9.0-and-the-audit-catalogue.md) | atoom 0.9.0, audit 0.21.0, and session's AuditCatalogue: the form, the names and where it lives |
 | [0037](0037-atoom-0.12.0.md) | atoom 0.12.0, and sluis 1.88.3 for the sluis v1 test |
 | [0038](0038-signing-key-rotation-on-the-token-blocks-ring.md) | Signing-key rotation on the token block's ring: the purposes, the figures, the switches and the issuer with an inline key |
+| [0039](0039-several-sites-as-tenants-of-one-installation.md) | Several sites as tenants of one installation: placement, how a request finds its site, and what each site keeps to itself (proposed) |
 
 ## How the records are kept
 
