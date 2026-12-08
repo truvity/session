@@ -132,7 +132,7 @@ func TestEveryRecordValidatesAgainstTheCatalogueAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(table.Names(), " "); got != "back-channel-logout bearer denied logout refresh sign-in signing-key token-exchange" {
+	if got := strings.Join(table.Names(), " "); got != "back-channel-logout bearer denied logout refresh sign-in signing-key site-erase token-exchange" {
 		t.Fatalf("actions: %s", got)
 	}
 
@@ -157,6 +157,13 @@ func TestEveryRecordValidatesAgainstTheCatalogueAlone(t *testing.T) {
 		if err := table.Validate(rec); err != nil {
 			t.Errorf("%s: the catalogue refuses the record: %v", e.Kind, err)
 		}
+	}
+	rec, err := a.SiteEraseRecord(context.Background(), audit.SiteErasure{Site: "docs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := table.Validate(rec); err != nil {
+		t.Errorf("site-erase: the catalogue refuses the record: %v", err)
 	}
 	for _, k := range []audit.KeyChange{
 		{Site: "docs", Purpose: "identity-header", Kid: "arn:aws:kms:eu-west-1:000000000000:key/k#ab", Change: "joined", State: "active",

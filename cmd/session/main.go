@@ -11,7 +11,8 @@
 //	session authorizer --config-dir DIR|--source-appconfig APP/ENV[/PROFILE] --dynamodb-table NAME [...]   the API Gateway Lambda authorizer (a Lambda function only)
 //	session ring show [--ring-site NAME] [serve flags]           the signing keys' rings (decisions 0038 and 0039)
 //	session ring revoke --purpose PURPOSE --kid KID [--ring-site NAME] [serve flags]  revoke one signing key, at once and for good
-//	session check --site FILE [--site FILE ...]  validate site files, and that no host or name is used twice
+//	session site erase --erase-site NAME [--confirm NAME] [serve flags]  offboard a site: a dry run, or with --confirm erase its seal scope and its store items (decision 0039, D9)
+//	session check --site FILE [--site FILE ...] [--site-publisher [SITE/]KID=FILE ...]  validate site files, and that no host or name is used twice
 //	session catalogue [--release V]  the payload of session's AuditCatalogue, for the release V (this binary's by default)
 //	session version
 package main
@@ -61,6 +62,8 @@ func main() {
 		err = authorizer(os.Args[2:])
 	case "ring":
 		err = ring(os.Args[2:], os.Stdout)
+	case "site":
+		err = siteCommand(os.Args[2:], os.Stdout)
 	case "check":
 		err = check(os.Args[2:])
 	case "catalogue":
@@ -77,7 +80,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: session serve|authorizer|ring|check|catalogue|version (session <command> -h for its flags)")
+	fmt.Fprintln(os.Stderr, "usage: session serve|authorizer|ring|site|check|catalogue|version (session <command> -h for its flags)")
 	os.Exit(2)
 }
 
@@ -86,18 +89,36 @@ func usage() {
 func check(args []string) error {
 	fs := flag.NewFlagSet("check", flag.ExitOnError)
 	var paths listFlag
+	var publishers listFlag
 	fs.Var(&paths, "site", "a site file to validate; repeatable: the files of one installation are checked together")
+	fs.Var(&publishers, "site-publisher", "[SITE/]KID=FILE, repeatable: as for session serve, the publisher whose signature a site file must carry; "+
+		"given, every file must be a signed document of the kind "+site.Kind+" that verifies, and what is validated is its payload")
 	_ = fs.Parse(args)
 	if len(paths) == 0 {
 		return errors.New("check: --site FILE is required")
 	}
-	var files []*site.File
+	// The files name their sites, which the keys of SITE/KID=FILE are pinned for: read them once to learn the names.
+	var texts [][]byte
+	var names []string
 	for _, p := range paths {
 		b, err := os.ReadFile(p) //nolint:gosec // G304: the file the operator names
 		if err != nil {
 			return err
 		}
-		f, err := site.Parse(b)
+		texts = append(texts, b)
+		names = append(names, site.NameOf(b))
+	}
+	pubs, err := readPublishers(publishers, names)
+	if err != nil {
+		return err
+	}
+	var files []*site.File
+	for i, p := range paths {
+		doc, err := site.Open(texts[i], names[i], pubs)
+		if err != nil {
+			return fmt.Errorf("%s: %w", p, err)
+		}
+		f, err := site.Parse(doc.Text)
 		if err != nil {
 			return fmt.Errorf("%s: %w", p, err)
 		}
@@ -135,6 +156,7 @@ type serveFlags struct {
 	// sites are the sites the installation serves (--site, decision 0039); none is the installation of one site, the document
 	// site. installation is its name (--installation); siteMaxInflight the cap of checks in flight of each site.
 	sites                            listFlag
+	sitePublishers                   listFlag
 	installation                     string
 	siteMaxInflight                  int
 	configDir, sourceAppConfig       string
@@ -166,6 +188,10 @@ func (l *listFlag) Set(v string) error { *l = append(*l, v); return nil }
 func commonFlags(fs *flag.FlagSet, f *serveFlags) {
 	fs.Var(&f.sites, "site", "a site of this installation (decision 0039), repeatable: its site file is the document site-NAME (site-NAME.jws under "+
 		"--config-dir). Without --site the installation is the one site of the document site, answering whatever host arrives")
+	fs.Var(&f.sitePublishers, "site-publisher", "[SITE/]KID=FILE, repeatable (decision 0039, T3 B): pin the publisher whose signature the site files must carry. FILE is a P-384 "+
+		"public key in PEM, KID the kid its signatures name. Once any is given, every site file must be a signed document of the kind SessionSite, "+
+		"verified under the keys pinned for its site (SITE/, else the keys without SITE/); an unsigned or wrongly signed file leaves that site unserved. "+
+		"Without the flag a site file is the YAML, as before")
 	fs.StringVar(&f.installation, "installation", "", "the installation's name: the seal block's installation is session/NAME and the wrapping key's "+
 		"alias alias/<kms-alias-prefix>/NAME/wrapping. Required with two or more sites; with one it is the site's name")
 	fs.IntVar(&f.siteMaxInflight, "site-max-inflight", 0, "the most checks in flight for one site; a site over it answers 503 for its own requests only. "+
@@ -243,6 +269,28 @@ func (f serveFlags) siteNames() ([]string, error) {
 		return nil, errors.New("--installation is required with two or more --site: the installation has a name of its own")
 	}
 	return slices.Clone(f.sites), nil
+}
+
+// publishers reads the keys of --site-publisher. names are the sites the installation serves; none is an installation without --site,
+// which takes the key without SITE/ only.
+func (f serveFlags) publishers(names []string) (*site.Publishers, error) {
+	return readPublishers(f.sitePublishers, names)
+}
+
+// readPublishers pins the keys of the values of --site-publisher; names nil takes the key without SITE/ only.
+func readPublishers(values []string, names []string) (*site.Publishers, error) {
+	var pins []site.Pin
+	for _, v := range values {
+		pin, err := site.ParsePin(v, func(path string) ([]byte, error) { return os.ReadFile(path) }) //nolint:gosec // G304: the file the operator names
+		if err != nil {
+			return nil, err
+		}
+		pins = append(pins, pin)
+	}
+	if len(names) == 0 {
+		names = nil
+	}
+	return site.NewPublishers(pins, names)
 }
 
 // siteDocument is the name of a site's site file in the source port: site for the one site of an installation without --site,

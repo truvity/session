@@ -85,7 +85,7 @@ func KeySlots() []atoomx.KeySlot {
 // Rules are session's rules for the block of one site: Seal, Open and Mac in the scope of the site and in no other, making a
 // missing data key on first need; Sign and PublicKey under the signing purposes named (the slots of the token purposes' rings),
 // which only the token block calls and which take no scope. Rotate, Erase, Rewrap and MarkCompromised are not session's, and are
-// refused on its client (decision 0039, D6: `session site erase` is the one that will call Erase).
+// refused on its client (decision 0039, D6: `session site erase` is the one that calls Erase, through EraseRules).
 func Rules(site string, signing ...string) seal.Rules {
 	return seal.RulesFunc(func(_ context.Context, r seal.Request) (seal.Decision, error) {
 		switch r.Op {
@@ -106,6 +106,56 @@ func Rules(site string, signing ...string) seal.Rules {
 		}
 		return seal.Decision{}, fmt.Errorf("sealer: %s is not session's", r.Op)
 	})
+}
+
+// EraseRules are the rules of the block `session site erase` mounts (decision 0039, D6 and D9): Erase of the one site's scope, and
+// nothing else. The block of a running site never allows Erase (Rules): only the offboarding command, which runs after the site is
+// no longer served, mounts this one.
+func EraseRules(site string) seal.Rules {
+	return seal.RulesFunc(func(_ context.Context, r seal.Request) (seal.Decision, error) {
+		if r.Op == seal.OpErase && r.Scope == site {
+			return seal.Decision{}, nil
+		}
+		return seal.Decision{}, fmt.Errorf("sealer: %s of the scope %q is not the offboarding of %q", r.Op, r.Scope, site)
+	})
+}
+
+// EraseOptions are what Erase needs: the key client that holds the installation's wrapping key, the store of the seal block's wraps,
+// the installation's name as the sites' blocks were made with it, and the site.
+type EraseOptions struct {
+	Keys         keyv1alpha1connect.KeyStoreServiceClient
+	Items        storev1alpha1connect.ItemServiceClient
+	Installation string
+	Site         string
+}
+
+// Erase deletes every wrap of the site's seal scope, every purpose, generation and recipient (the seal block's Erase): what the site
+// sealed, its sessions, sign-in transactions and cached tokens, no longer opens, whoever still holds a copy of the store. It returns
+// the number of wraps deleted. Another instance that still serves the site stops opening within the cache's life (15 minutes), which
+// is why the site must not be served any more; the command that calls it refuses a site that is.
+func Erase(ctx context.Context, o EraseOptions) (int, error) {
+	if !core.ValidSiteName(o.Site) {
+		return 0, fmt.Errorf("sealer: %q is not a site name", o.Site)
+	}
+	purposes, err := Purposes()
+	if err != nil {
+		return 0, err
+	}
+	b, err := seal.New(ctx, seal.Options{Keys: o.Keys, Items: o.Items, Purposes: purposes, Rules: EraseRules(o.Site), Installation: o.Installation,
+		KeyPrefix: SealPrefix(o.Site)})
+	if err != nil {
+		return 0, err
+	}
+	defer b.Close()
+	path, h := b.Handler()
+	hc, stop := atoomx.Mount(path, h)
+	defer stop()
+	client := sealv1alpha1connect.NewSealServiceClient(hc, "http://seal", call.ClientOptions()...)
+	res, err := client.Erase(ctx, connect.NewRequest(&sealv1.EraseRequest{Scope: o.Site}))
+	if err != nil {
+		return 0, err
+	}
+	return int(res.Msg.GetWraps()), nil
 }
 
 // SealPrefix is the start of every item the seal block of a site writes: <site>/seal/ (decision 0039, D6).

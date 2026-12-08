@@ -309,3 +309,25 @@ func TestTwoSitesShareTheWrappingKeyAndNothingElse(t *testing.T) {
 		t.Fatal("a site name that is not one")
 	}
 }
+
+// Decision 0039, D9: the rules of the offboarding allow Erase of the one site's scope, and nothing else.
+func TestTheEraseRulesAllowTheOneSitesEraseOnly(t *testing.T) {
+	ctx := context.Background()
+	r := sealer.EraseRules("docs")
+	if _, err := r.Decide(ctx, seal.Request{Op: seal.OpErase, Purpose: core.PurposeSessionRecord, Scope: "docs"}); err != nil {
+		t.Fatalf("erase of the site: %v", err)
+	}
+	for _, scope := range []string{"", "wiki", "docs-2"} {
+		if _, err := r.Decide(ctx, seal.Request{Op: seal.OpErase, Purpose: core.PurposeSessionRecord, Scope: scope}); err == nil {
+			t.Fatalf("erase of the scope %q", scope)
+		}
+	}
+	for _, op := range []seal.Op{seal.OpSeal, seal.OpOpen, seal.OpMac, seal.OpSign, seal.OpRotate, seal.OpMark} {
+		if _, err := r.Decide(ctx, seal.Request{Op: op, Purpose: core.PurposeSessionRecord, Scope: "docs"}); err == nil {
+			t.Fatalf("%s was allowed", op)
+		}
+	}
+	if _, err := sealer.Erase(ctx, sealer.EraseOptions{Site: "Docs"}); err == nil {
+		t.Fatal("a site name that is not one")
+	}
+}

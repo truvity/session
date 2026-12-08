@@ -41,6 +41,7 @@ atoom is pinned to its release 0.5.0 in `go.mod`, one version for every atoom mo
 
 - [Design](docs/design.md): purpose, behaviour contract, flows, the use of atoom, site file, repository contents, threat model, next steps and open questions.
 - [Decision records](docs/decisions/README.md): 32 records, one for each subject (0017 is reserved), with the table that maps the old numbers.
+- [Sites in an installation](docs/sites.md): for operators, the signed site file and its pins, adding a site, the migration of an installation of one site, offboarding a site with `session site erase`, and promoting a site to an installation of its own.
 - [Signing keys](docs/key-rotation.md): for operators, the KMS keys of a site, the move onto the rotation ring, a scheduled rotation, a compromise and `session ring`.
 - [Changelog](CHANGELOG.md).
 - [Contributing](CONTRIBUTING.md): the working rules, and the files that are a contract with the deployments, whose change needs the deployment's review ([AGENTS.md](AGENTS.md) is the short form).
