@@ -1,0 +1,55 @@
+# A site that mixes the oidc filter for people with the jwt filter for robots, on one Gateway (what record 0040 is for).
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: portal
+spec:
+  parentRefs:
+  - name: site-gateway
+  hostnames:
+  - portal.example.com
+  rules:
+  - matches:
+    - path: { type: PathPrefix, value: /api }
+    backendRefs:
+    - name: portal-api
+      port: 8080
+  - matches:
+    - path: { type: PathPrefix, value: / }
+    backendRefs:
+    - name: portal-web
+      port: 8080
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: portal-auth
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: portal
+  oidc:
+    provider:
+      issuer: https://issuer.example.com/realms/corp
+    clientID: portal-envoy
+    clientSecret:
+      name: portal-oidc-client
+    scopes: [profile, email, groups]
+    passThroughAuthHeader: true
+    forwardAccessToken: false
+  jwt:
+    providers:
+    - name: corp
+      issuer: https://issuer.example.com/realms/corp
+      audiences: [portal-api, https://api.example.com/]
+      remoteJWKS:
+        uri: https://issuer.example.com/realms/corp/protocol/openid-connect/certs
+        cacheDuration: 10m
+      claimToHeaders:
+      - claim: sub
+        header: x-user
+      extractFrom:
+        headers:
+        - name: Authorization
+          valuePrefix: "Bearer "

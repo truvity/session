@@ -1,0 +1,28 @@
+# Made by `session from-securitypolicy` from the SecurityPolicy "api-jwt" (record 0041, the level-1 drop-in). Read report.md with it: it
+# names every field of the policy that was not carried over, and why.
+# It replaces the SecurityPolicy of the same name: replace the object (kubectl replace), do not merge it into the old one, or oidc stays.
+# Without sec-fetch-mode every navigation becomes a 401; without x-requested-with every state-changing request is a CSRF refusal;
+# without authorization a bearer is never seen (record 0040), and the proxy's access log must not print it.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: api-jwt
+spec:
+  extAuth:
+    failOpen: false
+    grpc:
+      backendRefs:
+        - name: session
+          port: 9001
+    headersToExtAuth:
+      - cookie
+      - authorization
+      - accept
+      - sec-fetch-mode
+      - sec-fetch-site
+      - origin
+      - x-requested-with
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: api-gateway

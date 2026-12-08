@@ -54,8 +54,25 @@ type BearerRoute struct {
 	// Audience is what the token's aud must contain, exactly: a declared exchange client of the issuer, or the exact https
 	// resource URL. Never a sign-in client of the site.
 	Audience string
+	// Audiences is the list form (decision 0041, the small settings): the token's aud must contain one of them, exactly, each as
+	// Audience is. Exactly one of Audience and Audiences is set, and the list has at most MaxBearerAudiences entries.
+	Audiences []string
 	// MaxTTL is the cap on exp - iat. Zero is MaxBearerTTL; more than MaxBearerTTL is refused.
 	MaxTTL time.Duration
+}
+
+// MaxBearerAudiences bounds the list form of a route's bearer audience: the most Envoy Gateway's jwt provider takes.
+const MaxBearerAudiences = 8
+
+// IsZero says that no bearer setting is made.
+func (b BearerRoute) IsZero() bool { return b.Audience == "" && len(b.Audiences) == 0 && b.MaxTTL == 0 }
+
+// accepted is every audience the route takes: Audience, or the list.
+func (b BearerRoute) accepted() []string {
+	if b.Audience != "" {
+		return []string{b.Audience}
+	}
+	return b.Audiences
 }
 
 func (r Route) callers() Callers {
@@ -235,7 +252,7 @@ func (c *Core) verifyBearer(ctx context.Context, route Route, raw string) (t *be
 	t.subject = sub
 	t.client = firstString(m, bearerMaxClaim, "client_id", "azp")
 	t.jti = firstString(m, bearerMaxClaim, "jti")
-	if !audienceHas(m["aud"], route.Bearer.Audience) {
+	if !audienceHasAny(m["aud"], route.Bearer.accepted()) {
 		return t, bearerAudience, nil
 	}
 	exp, okE := numericDate(m["exp"])
@@ -292,6 +309,16 @@ func firstString(m map[string]json.RawMessage, limit int, names ...string) strin
 		}
 	}
 	return ""
+}
+
+// audienceHasAny says whether the aud claim contains one of want, exactly.
+func audienceHasAny(raw json.RawMessage, want []string) bool {
+	for _, w := range want {
+		if audienceHas(raw, w) {
+			return true
+		}
+	}
+	return false
 }
 
 // audienceHas says whether the aud claim, a string or a list of strings, contains want exactly.

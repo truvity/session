@@ -13,6 +13,7 @@
 //	session ring revoke --purpose PURPOSE --kid KID [--ring-site NAME] [serve flags]  revoke one signing key, at once and for good
 //	session site erase --erase-site NAME [--confirm NAME] [serve flags]  offboard a site: a dry run, or with --confirm erase its seal scope and its store items (decision 0039, D9)
 //	session check --site FILE [--site FILE ...] [--site-publisher [SITE/]KID=FILE ...]  validate site files, and that no host or name is used twice
+//	session from-securitypolicy [--out-dir DIR] FILE...          Envoy Gateway's oidc/jwt SecurityPolicy to a site file and its manifests (decision 0041)
 //	session catalogue [--release V]  the payload of session's AuditCatalogue, for the release V (this binary's by default)
 //	session version
 package main
@@ -68,6 +69,8 @@ func main() {
 		err = check(os.Args[2:])
 	case "catalogue":
 		err = catalogue(os.Args[2:], os.Stdout)
+	case "from-securitypolicy":
+		err = fromSecurityPolicy(os.Args[2:], os.Stdin, os.Stdout)
 	case "version", "--version":
 		fmt.Println(version)
 	default:
@@ -80,7 +83,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: session serve|authorizer|ring|site|check|catalogue|version (session <command> -h for its flags)")
+	fmt.Fprintln(os.Stderr, "usage: session serve|authorizer|ring|site|check|catalogue|from-securitypolicy|version (session <command> -h for its flags)")
 	os.Exit(2)
 }
 

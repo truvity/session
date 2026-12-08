@@ -176,7 +176,7 @@ func TestBearerCallers(t *testing.T) {
 		t.Fatalf("%+v %+v", got, r.Issuers)
 	}
 	// A route that does not ask has the default: browser, so a file without the keys changes nothing.
-	if r.Routes[1].Callers != "" || r.Routes[1].Bearer != (core.BearerRoute{}) {
+	if r.Routes[1].Callers != "" || !r.Routes[1].Bearer.IsZero() {
 		t.Fatalf("%+v", r.Routes[1])
 	}
 	// The defaults: callers bearer with no cap is the cap of 15 minutes; an issuer with no setting is at+jwt.
@@ -243,7 +243,7 @@ func TestAFileWithoutBearerKeysIsUnchanged(t *testing.T) {
 	}
 	r, _ := f.Rules()
 	for _, rt := range r.Routes {
-		if rt.Callers != "" || rt.Bearer != (core.BearerRoute{}) {
+		if rt.Callers != "" || !rt.Bearer.IsZero() {
 			t.Fatalf("%+v", rt)
 		}
 	}

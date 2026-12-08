@@ -53,6 +53,11 @@ type Issuer struct {
 	Scopes []string `yaml:"scopes"`
 	// Bearer holds what this issuer's access tokens look like to a route that takes a bearer (decision 0040).
 	Bearer IssuerBearer `yaml:"bearer"`
+	// Resources are the RFC 8707 resource indicators of the sign-in: each goes as resource= on the authorization request and on the
+	// redeeming of the code, for an issuer that binds the audience of the access token to the resource (decision 0041).
+	Resources []string `yaml:"resources"`
+	// Endpoints overrides endpoints of the issuer's discovery document (decision 0041).
+	Endpoints Endpoints `yaml:"endpoints"`
 }
 
 // IssuerBearer is the issuer's setting for bearer callers: the typ of its access tokens.
@@ -67,6 +72,9 @@ type SignIn struct {
 	// RememberChoice, when set, keeps the issuer a person signed in with in a cookie for that long, and the next sign-in that
 	// names no issuer goes to it without the page. Unset (the default) remembers nothing.
 	RememberChoice string `yaml:"remember_choice"`
+	// PostLogoutRedirect is where the issuer sends the browser after its end-session (decision 0041): a path of the site, an https
+	// URL, or "none" for no post_logout_redirect_uri. Unset is the site's root.
+	PostLogoutRedirect string `yaml:"post_logout_redirect"`
 }
 
 // Client is the site's client at the issuer. Its key is the key port's purpose client-assertion; which key driver holds it is a
@@ -127,6 +135,9 @@ type Route struct {
 	Callers string `yaml:"callers"`
 	// Bearer is what a bearer must be for this route; required with callers bearer or both, and refused without them.
 	Bearer *RouteBearer `yaml:"bearer"`
+	// DenyRedirect are header matchers: a request one of them matches gets the 401 where the route would send it to sign in
+	// (decision 0041).
+	DenyRedirect *DenyRedirect `yaml:"deny_redirect"`
 }
 
 // RouteBearer is a route's bearer settings (decision 0040).
@@ -134,6 +145,8 @@ type RouteBearer struct {
 	// Audience is what the token's aud must contain: a declared exchange client of the issuer, or the exact https resource URL.
 	// The site file is refused when it equals the client id of any of the site's issuers.
 	Audience string `yaml:"audience"`
+	// Audiences is the list form of Audience (decision 0041): the token's aud must contain one of them. Set one of the two.
+	Audiences []string `yaml:"audiences"`
 	// MaxTTL is the cap on the token's exp - iat: a duration of at most 15m, which is also the default.
 	MaxTTL string `yaml:"max_ttl"`
 }
@@ -227,6 +240,7 @@ func (f *File) checkIssuers() []error {
 		if !slices.Contains(is.Scopes, "openid") {
 			errs = append(errs, fmt.Errorf("%s.scopes: must include openid", at))
 		}
+		errs = append(errs, checkIssuerSettings(at, is)...)
 	}
 	return errs
 }
@@ -241,6 +255,9 @@ func (f *File) Rules() (core.Rules, error) {
 	_, err = duration("signin.remember_choice", f.SignIn.RememberChoice, 0)
 	errs = append(errs, err)
 	errs = append(errs, f.checkIssuers()...)
+	if err := f.checkPostLogoutRedirect(); err != nil {
+		errs = append(errs, err)
+	}
 	if f.Policy != nil && f.Policy.Bundle == "" {
 		errs = append(errs, errors.New("policy.bundle: the name of the bundle document"))
 	}
@@ -263,18 +280,21 @@ func (f *File) Rules() (core.Rules, error) {
 	for i, rt := range f.Routes {
 		route := core.Route{Name: rt.Name, Prefix: rt.Match.Prefix, Exact: rt.Match.Exact,
 			Mode: core.Mode(rt.Mode), Unauthenticated: core.Unauthenticated(rt.Unauthenticated), Audience: rt.Audience,
-			Callers: core.Callers(rt.Callers)}
+			Callers: core.Callers(rt.Callers), DenyRedirect: rt.DenyRedirect.matchers()}
 		if rt.Bearer != nil {
 			at := fmt.Sprintf("routes[%d]", i)
 			route.Bearer.Audience = rt.Bearer.Audience
+			route.Bearer.Audiences = rt.Bearer.Audiences
 			ttl, err := duration(at+".bearer.max_ttl", rt.Bearer.MaxTTL, 0)
 			errs = append(errs, err)
 			route.Bearer.MaxTTL = ttl
 			// A token whose audience is a sign-in client of the site is an ID token, or could pass for one: the route's audience is an
 			// exchange client, never the client that signs people in (decision 0040).
-			if rt.Bearer.Audience != "" && clients[rt.Bearer.Audience] {
-				errs = append(errs, fmt.Errorf("%s.bearer.audience %q: the client id of one of the site's issuers; "+
-					"a bearer's audience is an exchange client of the issuer, never a sign-in client (decision 0040)", at, rt.Bearer.Audience))
+			for _, a := range append([]string{rt.Bearer.Audience}, rt.Bearer.Audiences...) {
+				if a != "" && clients[a] {
+					errs = append(errs, fmt.Errorf("%s.bearer.audience %q: the client id of one of the site's issuers; "+
+						"a bearer's audience is an exchange client of the issuer, never a sign-in client (decision 0040)", at, a))
+				}
 			}
 		}
 		r.Routes = append(r.Routes, route)

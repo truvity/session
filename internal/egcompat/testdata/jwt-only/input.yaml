@@ -1,0 +1,55 @@
+# An API for callers with a token: the jwt filter alone, on the Gateway, two providers.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: api-gateway
+spec:
+  gatewayClassName: eg
+  listeners:
+  - name: https
+    protocol: HTTPS
+    port: 443
+    hostname: api.example.com
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: api
+spec:
+  parentRefs:
+  - name: api-gateway
+  hostnames:
+  - api.example.com
+  rules:
+  - matches:
+    - path: { type: PathPrefix, value: /v1 }
+    backendRefs:
+    - name: api
+      port: 8080
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: api-jwt
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: api-gateway
+  jwt:
+    providers:
+    - name: corp
+      issuer: https://issuer.example.com/realms/corp
+      audiences: [https://api.example.com/]
+      remoteJWKS:
+        uri: https://issuer.example.com/realms/corp/protocol/openid-connect/certs
+    - name: partner
+      issuer: https://partner.example.net
+      audiences: [https://api.example.com/, partner-api]
+      remoteJWKS:
+        uri: https://partner.example.net/jwks
+    - name: legacy
+      audiences: [legacy]
+      localJWKS:
+        type: Inline
+        inline: "{}"

@@ -73,6 +73,9 @@ type Route struct {
 	Callers Callers
 	// Bearer is what a bearer must be for this route; required for the callers bearer and both, and for no other.
 	Bearer BearerRoute
+	// DenyRedirect are header matchers (decision 0041): a request one of them matches is answered with a 401 where the route would
+	// send it to sign in. Empty is the navigation test alone.
+	DenyRedirect []HeaderMatch
 }
 
 func (r Route) matches(path string) bool {
@@ -168,6 +171,7 @@ func (r Rules) WithDefaults() Rules {
 		if r.Routes[i].acceptsBearer() && r.Routes[i].Bearer.MaxTTL == 0 {
 			r.Routes[i].Bearer.MaxTTL = MaxBearerTTL
 		}
+		r.Routes[i].DenyRedirect = r.Routes[i].compileDenyRedirect()
 		if r.Routes[i].Name == "" {
 			r.Routes[i].Name = r.Routes[i].Prefix + r.Routes[i].Exact
 		}
@@ -261,6 +265,7 @@ func (r Rules) Validate() error {
 			errs = append(errs, fmt.Errorf("%s: a public route needs no session, so it has no unauthenticated answer", at))
 		}
 		errs = append(errs, r.validateCallers(at, rt)...)
+		errs = append(errs, rt.validateDenyRedirect(at)...)
 		if names[rt.Name] {
 			errs = append(errs, fmt.Errorf("%s: the name %q is used twice", at, rt.Name))
 		}
@@ -296,7 +301,7 @@ func (r Rules) validateCallers(at string, rt Route) []error {
 	var errs []error
 	switch rt.callers() {
 	case CallersBrowser:
-		if rt.Bearer != (BearerRoute{}) {
+		if !rt.Bearer.IsZero() {
 			errs = append(errs, fmt.Errorf("%s: bearer settings on a route whose callers is browser: set callers to bearer or both, or remove them", at))
 		}
 		return errs
@@ -317,14 +322,27 @@ func (r Rules) validateCallers(at string, rt Route) []error {
 	if len(r.Issuers) == 0 {
 		errs = append(errs, fmt.Errorf("%s: a route that takes a bearer needs the site's issuers", at))
 	}
-	a := rt.Bearer.Audience
 	switch {
-	case a == "":
+	case rt.Bearer.Audience != "" && len(rt.Bearer.Audiences) > 0:
+		errs = append(errs, fmt.Errorf("%s: bearer.audience and bearer.audiences are two forms of one setting: set one of them", at))
+	case rt.Bearer.Audience == "" && len(rt.Bearer.Audiences) == 0:
 		errs = append(errs, fmt.Errorf("%s: bearer.audience: required when callers is %s", at, rt.callers()))
-	case len(a) > maxAudience || strings.ContainsAny(a, " \t\r\n"):
-		errs = append(errs, fmt.Errorf("%s: bearer.audience: at most %d characters, without white space", at, maxAudience))
-	case strings.Contains(a, "://") && !strings.HasPrefix(a, "https://"):
-		errs = append(errs, fmt.Errorf("%s: bearer.audience %q: an exchange client's id, or an https URL", at, a))
+	case len(rt.Bearer.Audiences) > MaxBearerAudiences:
+		errs = append(errs, fmt.Errorf("%s: bearer.audiences: at most %d", at, MaxBearerAudiences))
+	}
+	seen := map[string]bool{}
+	for _, a := range rt.Bearer.accepted() {
+		switch {
+		case a == "":
+			errs = append(errs, fmt.Errorf("%s: bearer audience: not empty", at))
+		case len(a) > maxAudience || strings.ContainsAny(a, " \t\r\n"):
+			errs = append(errs, fmt.Errorf("%s: bearer audience: at most %d characters, without white space", at, maxAudience))
+		case strings.Contains(a, "://") && !strings.HasPrefix(a, "https://"):
+			errs = append(errs, fmt.Errorf("%s: bearer audience %q: an exchange client's id, or an https URL", at, a))
+		case seen[a]:
+			errs = append(errs, fmt.Errorf("%s: bearer audience %q: listed twice", at, a))
+		}
+		seen[a] = true
 	}
 	if rt.Bearer.MaxTTL < 0 || rt.Bearer.MaxTTL > MaxBearerTTL {
 		errs = append(errs, fmt.Errorf("%s: bearer.max_ttl %s: more than 0 and at most %s", at, rt.Bearer.MaxTTL, MaxBearerTTL))

@@ -1,0 +1,406 @@
+package egcompat_test
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"go.yaml.in/yaml/v3"
+
+	"github.com/truvity/session/internal/egcompat"
+	"github.com/truvity/session/internal/site"
+)
+
+var update = flag.Bool("update", false, "rewrite the golden files from what the generator makes")
+
+func read(t *testing.T, path string) *egcompat.Input {
+	t.Helper()
+	f, err := os.Open(path) //nolint:gosec // G304: a test file
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	var in egcompat.Input
+	if err := egcompat.Read(&in, f); err != nil {
+		t.Fatal(err)
+	}
+	return &in
+}
+
+// The golden cases are realistic Envoy Gateway policies: oidc alone, oidc with jwt, jwt alone, and one that has every field of
+// level 2. Each output is compared with the file under testdata/<case>/golden; `go test ./internal/egcompat -update` rewrites them.
+var cases = []struct {
+	name string
+	opts egcompat.Options
+}{
+	{"oidc-only", egcompat.Options{}},
+	{"oidc-jwt", egcompat.Options{}},
+	{"jwt-only", egcompat.Options{ClientID: "session-api"}},
+	{"level2", egcompat.Options{ClientID: "shop-session"}},
+}
+
+func TestGolden(t *testing.T) {
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			res, err := egcompat.Generate(read(t, filepath.Join("testdata", c.name, "input.yaml")), c.opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(res.Files) != 5 {
+				t.Fatalf("%d files", len(res.Files))
+			}
+			dir := filepath.Join("testdata", c.name, "golden")
+			for _, f := range res.Files {
+				path := filepath.Join(dir, f.Name)
+				if *update {
+					if err := os.MkdirAll(dir, 0o750); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(path, f.Data, 0o600); err != nil {
+						t.Fatal(err)
+					}
+					continue
+				}
+				want, err := os.ReadFile(path) //nolint:gosec // G304: a test file
+				if err != nil {
+					t.Fatalf("%s: %v (run with -update to make it)", path, err)
+				}
+				if string(want) != string(f.Data) {
+					t.Errorf("%s differs from what the generator makes (run with -update to see the change):\n%s", path, f.Data)
+				}
+			}
+		})
+	}
+}
+
+// The site file of every case passes the check of `session check` (site.Parse), and the other manifests are YAML of the kinds they claim.
+func TestTheOutputIsWellFormed(t *testing.T) {
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			res, err := egcompat.Generate(read(t, filepath.Join("testdata", c.name, "input.yaml")), c.opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			files := map[string][]byte{}
+			for _, f := range res.Files {
+				files[f.Name] = f.Data
+			}
+			if _, err := site.Parse(files[egcompat.FileSite]); err != nil {
+				t.Fatalf("session check: %v", err)
+			}
+			var pol map[string]any
+			if err := yaml.Unmarshal(files[egcompat.FileExtAuth], &pol); err != nil || pol["kind"] != "SecurityPolicy" {
+				t.Fatalf("extAuth policy: %v %v", pol["kind"], err)
+			}
+			spec := pol["spec"].(map[string]any)
+			if _, ok := spec["oidc"]; ok {
+				t.Fatal("oidc stays in the new policy")
+			}
+			if _, ok := spec["jwt"]; ok {
+				t.Fatal("jwt stays in the new policy")
+			}
+			ext := spec["extAuth"].(map[string]any)
+			if ext["failOpen"] != false || ext["grpc"] == nil {
+				t.Fatalf("extAuth: %v", ext)
+			}
+			headers := fmt.Sprint(ext["headersToExtAuth"])
+			for _, h := range []string{"cookie", "x-requested-with", "sec-fetch-mode", "origin"} {
+				if !strings.Contains(headers, h) {
+					t.Errorf("headersToExtAuth has no %s: %s", h, headers)
+				}
+			}
+			var rt map[string]any
+			if err := yaml.Unmarshal(files[egcompat.FileRoutes], &rt); err != nil || rt["kind"] != "HTTPRoute" {
+				t.Fatalf("session route: %v %v", rt["kind"], err)
+			}
+			if !strings.Contains(string(files[egcompat.FileRoutes]), "value: /_session/") {
+				t.Fatalf("no /_session/ in the route:\n%s", files[egcompat.FileRoutes])
+			}
+			f, _ := site.Parse(files[egcompat.FileSite])
+			bearer := false
+			for _, r := range f.Routes {
+				bearer = bearer || (r.Callers != "" && r.Callers != "browser")
+			}
+			if has := strings.Contains(string(files[egcompat.FileRoutes]), "oauth-protected-resource"); has != bearer {
+				t.Fatalf("the metadata route is %v and a route takes a bearer is %v", has, bearer)
+			}
+			if has := strings.Contains(headers, "authorization"); has != bearer {
+				t.Fatalf("authorization in headersToExtAuth is %v and a route takes a bearer is %v", has, bearer)
+			}
+			reg := string(files[egcompat.FileRegistration])
+			for _, want := range []string{"/_session/callback", "/_session/jwks", "private_key_jwt", "post-logout redirect URI"} {
+				if !strings.Contains(reg, want) {
+					t.Errorf("registration text has no %q:\n%s", want, reg)
+				}
+			}
+			if strings.Contains(string(files[egcompat.FileSite]), "secret") {
+				t.Errorf("a secret in the site file:\n%s", files[egcompat.FileSite])
+			}
+		})
+	}
+}
+
+// paths lists every key path of a manifest below the root, a list of maps as name[i].
+func paths(prefix string, v any, out *[]string) {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, c := range x {
+			p := k
+			if prefix != "" {
+				p = prefix + "." + k
+			}
+			*out = append(*out, p)
+			paths(p, c, out)
+		}
+	case []any:
+		for i, c := range x {
+			if _, ok := c.(map[string]any); ok {
+				paths(fmt.Sprintf("%s[%d]", prefix, i), c, out)
+			}
+		}
+	}
+}
+
+// Every field of the policy's spec has a line in the report, itself or an ancestor or a descendant of it: nothing is dropped without a word.
+func TestEveryFieldHasALineInTheReport(t *testing.T) {
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			in := read(t, filepath.Join("testdata", c.name, "input.yaml"))
+			res, err := egcompat.Generate(in, c.opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var all []string
+			paths("", in.Policies[0].Body["spec"], &all)
+			for _, p := range all {
+				covered := slices.ContainsFunc(res.Report.Lines, func(l egcompat.Line) bool {
+					f := l.Field
+					return f == p || strings.HasPrefix(p, f+".") || strings.HasPrefix(p, f+"[") || strings.HasPrefix(f, p+".") || strings.HasPrefix(f, p+"[") ||
+						strings.HasPrefix(f, p+" ")
+				})
+				if !covered {
+					t.Errorf("no line of the report for the field %s", p)
+				}
+			}
+		})
+	}
+}
+
+// What each refused field of level 2 is, with its explanation, in the report of the case that has them all.
+func TestLevel2FieldsAreRefusedAndTheRestIsStillWritten(t *testing.T) {
+	res, err := egcompat.Generate(read(t, "testdata/level2/input.yaml"), egcompat.Options{ClientID: "shop-session"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := map[string]string{}
+	for _, l := range res.Report.Lines {
+		if l.Outcome == egcompat.Refused {
+			refused[l.Field] = l.Why
+			if l.Why == "" || l.Record == "" {
+				t.Errorf("%s is refused without a reason or a record", l.Field)
+			}
+		}
+	}
+	for _, f := range []string{"oidc.cookieDomain", "oidc.forwardAccessToken", "oidc.clientSecret", "oidc.cookieNames", "oidc.disableTokenEncryption", "oidc.cookieConfig.sameSite"} {
+		if refused[f] == "" {
+			t.Errorf("%s is not refused", f)
+		}
+	}
+	// Nothing of a refused field leaks into the output.
+	for _, f := range res.Files {
+		if f.Name == egcompat.FileReport {
+			continue
+		}
+		for _, bad := range []string{"cookieDomain", "forwardAccessToken", "clientSecret", "cookieNames", "shop-at"} {
+			if strings.Contains(string(f.Data), bad) {
+				t.Errorf("%s mentions %s:\n%s", f.Name, bad, f.Data)
+			}
+		}
+	}
+	// The unknown field is named, and nothing is guessed from it.
+	found := false
+	for _, l := range res.Report.Lines {
+		found = found || (l.Field == "oidc.newFieldOfALaterVersion" && l.Outcome == egcompat.NotCarried)
+	}
+	if !found {
+		t.Error("the field of a later version is not reported")
+	}
+}
+
+func generate(t *testing.T, manifests string, o egcompat.Options) (*egcompat.Result, error) {
+	t.Helper()
+	var in egcompat.Input
+	if err := egcompat.Read(&in, strings.NewReader(manifests)); err != nil {
+		t.Fatal(err)
+	}
+	return egcompat.Generate(&in, o)
+}
+
+func file(res *egcompat.Result, name string) string {
+	for _, f := range res.Files {
+		if f.Name == name {
+			return string(f.Data)
+		}
+	}
+	return ""
+}
+
+const policyHead = `apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: app
+spec:
+  targetRefs:
+  - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: app }
+`
+
+const oidcBody = `  oidc:
+    provider: { issuer: "https://issuer.example.com" }
+    clientID: app
+    clientSecret: { name: s }
+`
+
+const routeDoc = `---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: app }
+spec:
+  parentRefs: [{ name: gw }]
+  hostnames: [app.example.com]
+  rules: [{ matches: [{ path: { type: PathPrefix, value: / } }] }]
+`
+
+func TestTheMappingOfCallers(t *testing.T) {
+	jwtBody := `  jwt:
+    providers:
+    - { name: corp, issuer: "https://issuer.example.com", audiences: [api], remoteJWKS: { uri: "https://issuer.example.com/jwks" } }
+`
+	for _, c := range []struct {
+		name, spec, callers string
+	}{
+		{"oidc alone", oidcBody, ""},
+		{"jwt alone", jwtBody, "callers: bearer"},
+		{"oidc and jwt without passThroughAuthHeader", oidcBody + jwtBody, ""},
+		{"oidc and jwt with passThroughAuthHeader", strings.Replace(oidcBody, "clientID: app", "clientID: app\n    passThroughAuthHeader: true", 1) + jwtBody, "callers: both"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			res, err := generate(t, policyHead+c.spec+routeDoc, egcompat.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := file(res, egcompat.FileSite)
+			if c.callers == "" && strings.Contains(got, "callers:") {
+				t.Fatalf("callers on a browser route:\n%s", got)
+			}
+			if c.callers != "" && !strings.Contains(got, c.callers) {
+				t.Fatalf("no %q:\n%s", c.callers, got)
+			}
+			if _, err := site.Parse([]byte(got)); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestADenyRedirectMatcherIsCarriedAndItsHeaderReachesTheCheck(t *testing.T) {
+	res, err := generate(t, policyHead+oidcBody+`    denyRedirect:
+      headers:
+      - { name: X-Custom-Header, type: RegularExpression, value: "ajax-.*" }
+      - { name: Sec-Purpose, type: Suffix, value: prefetch }
+`+routeDoc, egcompat.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := file(res, egcompat.FileSite)
+	for _, want := range []string{"{ name: x-custom-header, regex: ajax-.* }", "{ name: sec-purpose, suffix: prefetch }", "unauthenticated: redirect"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in\n%s", want, got)
+		}
+	}
+	if ext := file(res, egcompat.FileExtAuth); !strings.Contains(ext, "- x-custom-header") || !strings.Contains(ext, "- sec-purpose") {
+		t.Errorf("the headers of the matchers do not reach the check:\n%s", ext)
+	}
+}
+
+func TestWhatTheInputDoesNotSayIsAsked(t *testing.T) {
+	// No HTTPRoute, no host.
+	if _, err := generate(t, policyHead+oidcBody, egcompat.Options{}); err == nil || !strings.Contains(err.Error(), "--host") {
+		t.Fatalf("a missing host: %v", err)
+	}
+	res, err := generate(t, policyHead+oidcBody, egcompat.Options{Host: "app.example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := file(res, egcompat.FileSite); !strings.Contains(got, "match: { prefix: / }") {
+		t.Fatalf("no catch-all route:\n%s", got)
+	}
+	// A client id in a Secret.
+	res, err = generate(t, strings.Replace(policyHead+oidcBody, "clientID: app", "clientIDRef: { name: id }", 1)+routeDoc, egcompat.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := file(res, egcompat.FileSite); !strings.Contains(got, "id: session-app") {
+		t.Fatalf("the client id:\n%s", got)
+	}
+	// Neither oidc nor jwt.
+	if _, err := generate(t, policyHead+routeDoc, egcompat.Options{}); err == nil {
+		t.Fatal("a policy with nothing to replace")
+	}
+	// Two policies.
+	two := policyHead + oidcBody + "---\n" + strings.Replace(policyHead, "name: app", "name: other", 1) + oidcBody + routeDoc
+	if _, err := generate(t, two, egcompat.Options{}); err == nil || !strings.Contains(err.Error(), "--name") {
+		t.Fatalf("several policies: %v", err)
+	}
+	if res, err := generate(t, two, egcompat.Options{PolicyName: "other"}); err != nil || res.Policy != "other" {
+		t.Fatalf("named: %v", err)
+	}
+}
+
+func TestAPrefixOfTheGatewayAPIIsByPathElement(t *testing.T) {
+	res, err := generate(t, policyHead+oidcBody+strings.Replace(routeDoc, "value: /", "value: /app/", 1), egcompat.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := file(res, egcompat.FileSite)
+	// /app is /app and /app/..., and never /apple.
+	if !strings.Contains(got, "match: { exact: /app }") || !strings.Contains(got, "match: { prefix: /app/ }") || strings.Contains(got, "prefix: /app }") {
+		t.Fatalf("routes:\n%s", got)
+	}
+}
+
+func TestAnAudienceThatIsASignInClientIsNotCarried(t *testing.T) {
+	res, err := generate(t, policyHead+strings.Replace(oidcBody, "clientSecret: { name: s }", "clientSecret: { name: s }\n    passThroughAuthHeader: true", 1)+`  jwt:
+    providers:
+    - { name: corp, issuer: "https://issuer.example.com", audiences: [app], remoteJWKS: { uri: "https://issuer.example.com/jwks" } }
+`+routeDoc, egcompat.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// "app" is the site's own client id, so the route falls to the site's origin and says so.
+	got := file(res, egcompat.FileSite)
+	if strings.Contains(got, "audience: app") || !strings.Contains(got, "audience: https://app.example.com/") {
+		t.Fatalf("audience:\n%s", got)
+	}
+}
+
+func TestAPolicyOnTheGatewayLetsTheMetadataThrough(t *testing.T) {
+	res, err := generate(t, `apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata: { name: api }
+spec:
+  targetRefs: [{ group: gateway.networking.k8s.io, kind: Gateway, name: gw }]
+  jwt:
+    providers:
+    - { name: corp, issuer: "https://issuer.example.com", audiences: [api], remoteJWKS: { uri: "https://issuer.example.com/jwks" } }
+`+strings.Replace(routeDoc, "name: app", "name: api", 1), egcompat.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := file(res, egcompat.FileSite); !strings.Contains(got, "exact: /.well-known/oauth-protected-resource") || !strings.Contains(got, "mode: public") {
+		t.Fatalf("no public route for the metadata:\n%s", got)
+	}
+}

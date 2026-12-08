@@ -218,6 +218,9 @@ func (c *Core) check(ctx context.Context, r Request) Decision {
 		}
 		redirect := route.Unauthenticated == UnauthenticatedRedirect ||
 			(route.Unauthenticated == UnauthenticatedDefault && IsNavigation(r))
+		if route.deniesRedirect(r.Header) {
+			redirect = false
+		}
 		login := LoginURL(r.Path)
 		if redirect {
 			return Decision{Outcome: Redirect, Status: http.StatusFound, Reason: "login_required", Location: login}

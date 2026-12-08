@@ -1,0 +1,23 @@
+# Made by `session from-securitypolicy` from the SecurityPolicy "docs-oidc" (record 0041, the level-1 drop-in). Read report.md with it: it
+# names every field of the policy that was not carried over, and why.
+# No SecurityPolicy goes on this route: /_session/ runs before a session exists (record 0011). The Service named session is session's
+# --listen port (8080), and the check of the SecurityPolicy is its --check-grpc port (9001).
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: docs-oidc-session-paths
+  namespace: apps
+spec:
+  hostnames:
+    - docs.example.com
+  parentRefs:
+    - name: site-gateway
+      namespace: gateway-system
+  rules:
+    - backendRefs:
+        - name: session
+          port: 8080
+      matches:
+        - path:
+            type: PathPrefix
+            value: /_session/
