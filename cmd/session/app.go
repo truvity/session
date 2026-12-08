@@ -49,6 +49,9 @@ type app struct {
 	routed keyv1alpha1connect.KeyStoreServiceClient
 	// current is the current slot of each site's rings (--signing-slot).
 	current map[string]signin.CurrentSlots
+	// named are the purposes a --signing-slot names for one site with SITE/PURPOSE=..., by site: a purpose in current that is not
+	// among them came from a value without SITE/, which is for every site that has the ring.
+	named map[string]map[string]bool
 	// transport is the audit transport, one for the installation; each site has its own emitter over it.
 	transport transportv1alpha1connect.TransportServiceClient
 	// installation is the installation's name; names the sites it serves, in order.
@@ -197,6 +200,16 @@ func (a *app) openInstallation(ctx context.Context) error {
 	if a.current, err = signin.ParseSigningSlots(f.signingSlots, names); err != nil {
 		return err
 	}
+	a.named = map[string]map[string]bool{}
+	for _, v := range f.signingSlots {
+		if name, _, _ := strings.Cut(v, "="); strings.Contains(name, "/") {
+			site, purpose, _ := strings.Cut(name, "/")
+			if a.named[site] == nil {
+				a.named[site] = map[string]bool{}
+			}
+			a.named[site][purpose] = true
+		}
+	}
 	st, err := openStore(cfg, f)
 	if err != nil {
 		return err
@@ -310,11 +323,17 @@ func (a *app) openSigning(ctx context.Context, s *siteApp, bundle string) (*sign
 	// A site whose issuers are all verify-only (login: false) has no client, so no client-assertion ring (decision 0040). Its key
 	// slots are the installation's and stay declared (decision 0039, D4), so its client-assertion keys are provisioned and unused.
 	login := s.file.HasLoginIssuer()
-	if _, named := a.current[s.name][signin.PurposeClientAssertion]; named && !login {
-		return nil, fmt.Errorf("--signing-slot %s: the site's issuers are all verify-only (login: false), so it has no client assertion "+
-			"and no such ring", signin.PurposeClientAssertion)
+	current := a.current[s.name]
+	if _, set := current[signin.PurposeClientAssertion]; set && !login {
+		if a.named[s.name][signin.PurposeClientAssertion] {
+			return nil, fmt.Errorf("--signing-slot %s: the site's issuers are all verify-only (login: false), so it has no client "+
+				"assertion and no such ring", signin.PurposeClientAssertion)
+		}
+		// A value without SITE/ is for every site that has the ring: this one has none, so it is not for it.
+		slog.Info("the site's issuers are all verify-only; the installation-wide --signing-slot client-assertion is not for it",
+			"site", s.name)
 	}
-	tokens := signin.TokenPurposesFor(s.name, a.current[s.name], login)
+	tokens := signin.TokenPurposesFor(s.name, current, login)
 	for _, p := range tokens {
 		slog.Info("ring", "site", s.name, "purpose", p.Name, "current", p.Ring.Current)
 	}
