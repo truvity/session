@@ -230,13 +230,7 @@ func (a *app) openInstallation(ctx context.Context) error {
 		prefix = "session"
 	}
 	keys, err := atoomx.OpenKeys(atoomx.KeyOptions{Slots: slots, Choices: choices, StateDir: f.keyDir, Socket: f.keySocket, AliasPrefix: prefix,
-		Installation: a.installation, KMS: func() (awskms.API, error) {
-			return awskmsapi.NewFromConfig(cfg, func(o *awskmsapi.Options) {
-				if f.kmsEndpoint != "" {
-					o.BaseEndpoint = aws.String(f.kmsEndpoint)
-				}
-			}), nil
-		}})
+		Installation: a.installation, KMS: func() (awskms.API, error) { return openKMS(cfg, f), nil }})
 	if err != nil {
 		return err
 	}
@@ -249,6 +243,15 @@ func (a *app) openInstallation(ctx context.Context) error {
 		return err
 	}
 	return nil
+}
+
+// openKMS makes the KMS client of the awskms key driver. A test replaces it with the in-process double (internal/kmstest).
+var openKMS = func(cfg aws.Config, f serveFlags) awskms.API {
+	return awskmsapi.NewFromConfig(cfg, func(o *awskmsapi.Options) {
+		if f.kmsEndpoint != "" {
+			o.BaseEndpoint = aws.String(f.kmsEndpoint)
+		}
+	})
 }
 
 // openStore mounts the store driver. A test replaces it with the in-process store double.

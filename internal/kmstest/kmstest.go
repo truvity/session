@@ -5,7 +5,8 @@
 //
 // It holds keys that the test makes (the deployment's keys, under an alias or by ARN), answers DescribeKey, GetPublicKey and Sign
 // as KMS does for an ECC_NIST_P256 SIGN_VERIFY key, and DeriveSharedSecret for an ECC_NIST_P384 KEY_AGREEMENT key (the seal
-// block's wrapping key), counts the Sign and DeriveSharedSecret calls, and refuses CreateKey: session never makes its keys.
+// block's wrapping key), counts the Sign and DeriveSharedSecret calls, records every DescribeKey, GetPublicKey, Sign and
+// DeriveSharedSecret call by the key id or alias it names (Calls), and refuses CreateKey: session never makes its keys.
 package kmstest
 
 import (
@@ -36,12 +37,21 @@ type KMS struct {
 	keys    map[string]*Key   // by ARN
 	aliases map[string]string // alias name to ARN
 	n       int
+	calls   map[string]map[string]int // operation to the key id or alias named in the call, to the count
 
 	// Signs counts the Sign calls that reached the double; Derives the DeriveSharedSecret calls.
 	Signs, Derives atomic.Int64
 	// Down makes every call fail as an unreachable KMS would (a throttling answer, which the driver maps to unavailable).
 	Down atomic.Bool
 }
+
+// The operations Calls tells apart.
+const (
+	OpDescribeKey        = "DescribeKey"
+	OpGetPublicKey       = "GetPublicKey"
+	OpSign               = "Sign"
+	OpDeriveSharedSecret = "DeriveSharedSecret"
+)
 
 // Key is one KMS key of the double.
 type Key struct {
@@ -55,7 +65,9 @@ type Key struct {
 var _ awskms.API = (*KMS)(nil)
 
 // New returns an empty double.
-func New() *KMS { return &KMS{keys: map[string]*Key{}, aliases: map[string]string{}} }
+func New() *KMS {
+	return &KMS{keys: map[string]*Key{}, aliases: map[string]string{}, calls: map[string]map[string]int{}}
+}
 
 // AddKey makes an enabled ECC_NIST_P256 signing key, as the deployment would, and names it by alias when alias is not empty
 // ("alias/..."). It returns the key's ARN.
@@ -96,6 +108,32 @@ func (k *KMS) Disable(arn string) {
 	k.keys[arn].State = types.KeyStateDisabled
 }
 
+// record counts a call of the operation under the key id, ARN or alias the call names, found or not.
+func (k *KMS) record(op string, ref *string) {
+	id := "<nil>"
+	if ref != nil {
+		id = *ref
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.calls[op] == nil {
+		k.calls[op] = map[string]int{}
+	}
+	k.calls[op][id]++
+}
+
+// Calls answers how many times the operation (one of the Op constants) was called, by the key id, ARN or alias each call named,
+// including the calls that found no key. The map is a copy.
+func (k *KMS) Calls(op string) map[string]int {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	out := make(map[string]int, len(k.calls[op]))
+	for id, n := range k.calls[op] {
+		out[id] = n
+	}
+	return out
+}
+
 func (k *KMS) find(ref *string) (*Key, error) {
 	if k.Down.Load() {
 		return nil, &types.KMSInternalException{Message: new("the double is down")}
@@ -120,6 +158,7 @@ func (k *KMS) find(ref *string) (*Key, error) {
 
 // DescribeKey answers the metadata of a key found by alias, ARN or key ID.
 func (k *KMS) DescribeKey(_ context.Context, in *kms.DescribeKeyInput, _ ...func(*kms.Options)) (*kms.DescribeKeyOutput, error) {
+	k.record(OpDescribeKey, in.KeyId)
 	key, err := k.find(in.KeyId)
 	if err != nil {
 		return nil, err
@@ -133,6 +172,7 @@ func (k *KMS) DescribeKey(_ context.Context, in *kms.DescribeKeyInput, _ ...func
 
 // GetPublicKey answers the SubjectPublicKeyInfo of a key.
 func (k *KMS) GetPublicKey(_ context.Context, in *kms.GetPublicKeyInput, _ ...func(*kms.Options)) (*kms.GetPublicKeyOutput, error) {
+	k.record(OpGetPublicKey, in.KeyId)
 	key, err := k.find(in.KeyId)
 	if err != nil {
 		return nil, err
@@ -147,6 +187,7 @@ func (k *KMS) GetPublicKey(_ context.Context, in *kms.GetPublicKeyInput, _ ...fu
 // Sign signs a digest (MessageType DIGEST) with ECDSA_SHA_256 and answers the DER signature, as KMS does.
 func (k *KMS) Sign(_ context.Context, in *kms.SignInput, _ ...func(*kms.Options)) (*kms.SignOutput, error) {
 	k.Signs.Add(1)
+	k.record(OpSign, in.KeyId)
 	key, err := k.find(in.KeyId)
 	if err != nil {
 		return nil, err
@@ -186,6 +227,7 @@ func (k *KMS) ScheduleKeyDeletion(context.Context, *kms.ScheduleKeyDeletionInput
 // as KMS does for the algorithm ECDH.
 func (k *KMS) DeriveSharedSecret(_ context.Context, in *kms.DeriveSharedSecretInput, _ ...func(*kms.Options)) (*kms.DeriveSharedSecretOutput, error) {
 	k.Derives.Add(1)
+	k.record(OpDeriveSharedSecret, in.KeyId)
 	key, err := k.find(in.KeyId)
 	if err != nil {
 		return nil, err
