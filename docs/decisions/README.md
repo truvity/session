@@ -44,6 +44,7 @@ Each record stands alone: status and date, context, decision, consequences and r
 | [0037](0037-atoom-0.12.0.md) | atoom 0.12.0, and sluis 1.88.3 for the sluis v1 test |
 | [0038](0038-signing-key-rotation-on-the-token-blocks-ring.md) | Signing-key rotation on the token block's ring: the purposes, the figures, the switches and the issuer with an inline key |
 | [0040](0040-bearer-callers-beside-browsers.md) | Bearer callers beside browsers: a route that takes an issuer's access token from a caller without a browser, its answers, audit and threat model (proposed) |
+| [0041](0041-atoom-0.15.0.md) | atoom 0.15.0: a pin move, and the in-memory transport from atoom's `socket.InProcess` |
 
 ## How the records are kept
 
