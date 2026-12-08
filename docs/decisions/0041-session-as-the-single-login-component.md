@@ -233,7 +233,7 @@ Checked and kept: [0004](0004-browser-session-contract.md) (S1 to S8, one site p
 - The sluis wildcard redirect for P2.8: the three questions above.
 - The name and the home of the generator (a subcommand, or a tool beside it), and whether it reads a cluster or files.
 - The key names of the site file's new settings (`login`, the small settings, the host pattern).
-- 0040's open points stay open: a bearer on a route of mode `exchange`, an accepted bearer as record or metric, a path-suffixed metadata document, and the caller kind in the policy input.
+- 0040's open points stay open: a bearer on a route of mode `exchange`, a path-suffixed metadata document, and the caller kind in the policy input. (An accepted bearer as record or metric was decided on 2026-12-08: [0040](0040-bearer-callers-beside-browsers.md#decision-of-2026-12-08-the-accepted-bearer-is-audited-where-it-is-minted).)
 - The deployment's row kind: its name, its tag and what the permission boundary says for it.
 - Start time and issuer availability grow with sites times issuers, because every issuer's discovery is read at start (0039 D4 makes a failure local).
 - Envoy Gateway is not in the conformance suite, only plain Envoy.
