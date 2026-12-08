@@ -5,6 +5,13 @@ What changed in session, newest first. Each entry names the pull request's step 
 
 ## Unreleased
 
+### Docs: record 0040, an accepted bearer is audited where it is minted
+
+No behaviour change. The owner decided on 2026-12-08, and [record 0040](docs/decisions/0040-bearer-callers-beside-browsers.md#decision-of-2026-12-08-the-accepted-bearer-is-audited-where-it-is-minted) now says: audit at mint, not per request. A token the site's own issuer mints for a machine caller is audited once, by the issuer, when it issues it. Session keeps a refused bearer as a record of the action `bearer`, a policy denial as `denied`, and an accepted bearer as the metric `allow/bearer`, as it does today.
+
+- Docs: the open point "an accepted bearer: an audit record or a metric" is closed in 0040 (the amendment, "Audit" and "Open"), in 0041's list of 0040's open points, and in `docs/design.md` (the bearer answer and the status table).
+- Planned, not built: a per-issuer opt-in in the site file, `bearer.audit: accepted`, for an issuer whose mints are not in the installation's audit, which would write a record of each accepted bearer of that issuer. A separate pull request adds it.
+
 ### Tests and docs: a verify-only site's client-assertion keys are never read
 
 No behaviour change. The awskms key driver is lazy: for a site whose issuers are all verify-only (`login: false`, [record 0040's amendment](docs/decisions/0040-bearer-callers-beside-browsers.md#amendment-of-2026-12-08-verify-only-issuers-the-audience-list-and-what-is-on-master)) the client-assertion slots are declared but never ensured, read or signed with, because `openSigning` leaves the client assertion's ring out and the seal block ensures only the wrapping key and the purposes of the rings the site has. Ruling A stays: the slots are the installation's, so such a site's client-assertion keys are provisioned and unused ([0039](docs/decisions/0039-several-sites-as-tenants-of-one-installation.md), D4).
