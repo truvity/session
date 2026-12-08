@@ -4,8 +4,10 @@
 #
 # What every site needs from it:
 # - the path the check sees is the path the router uses: normalize_path, merge_slashes, and escaped slashes refused;
-# - the sign-in prefix /_session/ goes to session without a check (ExtAuthzPerRoute disabled);
-# - the check sees only headers, never the body, and only the ones it needs (allowed_headers);
+# - the sign-in prefix /_session/ goes to session without a check (ExtAuthzPerRoute disabled); so does the one path
+#   /.well-known/oauth-protected-resource, the metadata of a site with a route for callers without a browser (decision 0040);
+# - the check sees only headers, never the body, and only the ones it needs (allowed_headers); authorization is one of them,
+#   for the bearer of such a route, and the proxy's access log must not print it;
 # - fail closed: failure_mode_allow false, and 503 when the check cannot be reached; the timeout is longer than session's
 #   store timeout (1.5 s) plus its exchange timeout (2 s), so session's own 503 is the one the client sees, also on a route
 #   of mode exchange whose issuer is slow.
@@ -36,6 +38,14 @@ static_resources:
                   envoy.filters.http.ext_authz:
                     "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
                     disabled: true
+              # The protected resource metadata (RFC 9728, decision 0040): only for a site with a route that takes a bearer. An MCP
+              # client reads it from the challenge of a bearer route's 401. It goes to session without a check, as /_session/ does.
+              - match: { path: "/.well-known/oauth-protected-resource" }
+                route: { cluster: session_signin }
+                typed_per_filter_config:
+                  envoy.filters.http.ext_authz:
+                    "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
+                    disabled: true
               - match: { prefix: "/" }
                 route: { cluster: site }
           http_filters:
@@ -48,6 +58,7 @@ static_resources:
               allowed_headers:
                 patterns:
                 - { exact: cookie }
+                - { exact: authorization }   # the bearer of a route for callers without a browser (decision 0040)
                 - { exact: accept }
                 - { exact: sec-fetch-mode }
                 - { exact: sec-fetch-site }
@@ -82,6 +93,14 @@ static_resources:
                   envoy.filters.http.ext_authz:
                     "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
                     disabled: true
+              # The protected resource metadata (RFC 9728, decision 0040): only for a site with a route that takes a bearer. An MCP
+              # client reads it from the challenge of a bearer route's 401. It goes to session without a check, as /_session/ does.
+              - match: { path: "/.well-known/oauth-protected-resource" }
+                route: { cluster: session_signin }
+                typed_per_filter_config:
+                  envoy.filters.http.ext_authz:
+                    "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
+                    disabled: true
               - match: { prefix: "/" }
                 route: { cluster: site }
           http_filters:
@@ -94,6 +113,7 @@ static_resources:
               allowed_headers:
                 patterns:
                 - { exact: cookie }
+                - { exact: authorization }   # the bearer of a route for callers without a browser (decision 0040)
                 - { exact: accept }
                 - { exact: sec-fetch-mode }
                 - { exact: sec-fetch-site }
@@ -114,6 +134,7 @@ static_resources:
                   allowed_client_headers:
                     patterns:
                     - { exact: location }
+                    - { exact: www-authenticate }   # the challenge of a bearer route's 401 (decision 0040)
                     - { exact: content-type }
                     - { exact: cache-control }
                     - { exact: set-cookie }

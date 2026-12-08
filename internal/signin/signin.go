@@ -177,6 +177,15 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+core.PathBackChannel, h.BackChannel)
 	mux.HandleFunc("GET "+core.PathWhoami, h.Whoami)
 	mux.HandleFunc("GET "+core.PathJWKS, h.JWKS)
+	// The protected resource metadata (RFC 9728, decision 0040) is not under the sign-in prefix: an MCP client looks for it at the
+	// well-known path, so the proxy routes that one path here without a check. A site with no route that takes a bearer serves none.
+	if doc, ok := h.core.ProtectedResource(); ok {
+		mux.HandleFunc("GET "+core.PathProtectedResource, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "public, max-age=300")
+			_, _ = w.Write(doc)
+		})
+	}
 }
 
 func (h *Handler) redirectURL() string { return h.origin + core.PathCallback }
