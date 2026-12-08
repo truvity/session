@@ -7,6 +7,16 @@ Lets one site serve robots, command-line tools and MCP clients, which have no br
 
 It keeps the browser path as it is. A route that does not ask for bearer behaves exactly as before.
 
+## Amendment of 2026-12-08: verify-only issuers, the audience list, and what is on `master`
+
+Added after the first version of this record, and nothing above it is changed. This record was written before an issuer could be verify-only. The direction is [0041](0041-session-as-the-single-login-component.md), and the code is on `master`. Where the text below says that an issuer is the site's client, or that a refused bearer and an accepted one are still to be decided, read it with this section.
+
+- **A verify-only issuer.** An entry of the site file's `issuers` may say `login: false`. The issuer is then accepted for bearer verification, and session never signs anyone in through it: it is not on the sign-in page, and a session record that names it is no session. It has an `id`, an `issuer` and `bearer` settings. It has no client at the issuer, so session makes no client assertion for it and no PAR or ID token verifier; its discovery document is read at start for `jwks_uri` alone. The site file is refused when such an entry has a `client`, `scopes` or a `label`, or has `resources` or `endpoints` (`internal/site/site.go`). An entry with no `login` key is a login issuer, as before.
+- **The client-assertion slot.** The client-assertion ring belongs to the site and not to an issuer, so a verify-only issuer beside a login issuer changes no key. A site whose issuers are all verify-only has no client-assertion ring. A `--signing-slot client-assertion=...` with no site, which is for every site that has the ring, skips such a site and logs one info line. A `--signing-slot SITE/client-assertion=...` that names such a site is refused at start (`cmd/session/app.go`). The key slots are the installation's and stay declared for every site, so such a site still has client-assertion keys provisioned and unused.
+- **The audience list** ([0043](0043-level-1-drop-in-for-envoy-gateways-oidc-filter.md)). A route that takes a bearer names `bearer.audience` or, instead of it, `bearer.audiences`, a list of at most 8. Exactly one of the two is set. The token's `aud` must contain the audience, or one of the audiences, exactly, and each is checked as `audience` is (`core/rules.go`, `core/bearer.go`).
+- **The audit of a bearer.** A bearer token that fails verification is audited as the action `bearer` with status failure, and its reason is a closed word, as under "Audit" below. An accepted bearer is not recorded, and a request that a verified token's policy denies is audited as `denied`. The accepted bearer is counted as the metric `allow/bearer`. Whether it should also be a record stays open, as under "Open" below (`core/bearer.go`, `internal/audit/audit.go`).
+- **A bearer on an `exchange` route.** A route of mode `exchange` that takes `callers` `bearer` or `both` is refused when the site file is loaded, so at start: it is not offered yet (`core/rules.go`).
+
 ## Context
 
 - **The non-goal.** [0001](0001-purpose-scope-and-name.md) and design section 2 put "authenticating API callers that have no browser" out of scope, and left it to the per-API door of sluis. [0003](0003-repository-contents.md) lists that door as not in the repository.

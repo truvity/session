@@ -1,6 +1,6 @@
 # Migrating from Envoy Gateway's OIDC filter
 
-For a site that runs behind Envoy Gateway with a `SecurityPolicy` that has `oidc` (people), `jwt` (callers with a token), or both, and that moves to session. It is the level-1 drop-in of record 0041 (pull request #51) as record [0043](decisions/0043-level-1-drop-in-for-envoy-gateways-oidc-filter.md) builds it: the same configuration, mostly, and the same behaviour a person sees (sign in at the issuer, come back to the page, stay signed in, sign out), with the tokens never in cookies. It is not a byte-for-byte replacement. What stays different is listed below, and the generator's report lists what it could not carry over for your policy.
+For a site that runs behind Envoy Gateway with a `SecurityPolicy` that has `oidc` (people), `jwt` (callers with a token), or both, and that moves to session. It is the level-1 drop-in of [record 0041](decisions/0041-session-as-the-single-login-component.md) as record [0043](decisions/0043-level-1-drop-in-for-envoy-gateways-oidc-filter.md) builds it: the same configuration, mostly, and the same behaviour a person sees (sign in at the issuer, come back to the page, stay signed in, sign out), with the tokens never in cookies. It is not a byte-for-byte replacement. What stays different is listed below, and the generator's report lists what it could not carry over for your policy.
 
 ## What the generator does
 
