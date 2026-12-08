@@ -109,7 +109,7 @@ func TestTheTableAndItsSchemasLoad(t *testing.T) {
 	if err := emitter.CheckPolicy(audit.Schemas()); err != nil {
 		t.Fatal(err)
 	}
-	if n := len(audit.Schemas()); n != 8 {
+	if n := len(audit.Schemas()); n != 9 {
 		t.Fatalf("documents: %d", n)
 	}
 }
@@ -136,6 +136,13 @@ func TestEveryKindMapsToAValidRecord(t *testing.T) {
 		{core.Event{Kind: core.EventExchange, Subject: subject, Issuer: issuer, Audience: "https://billing.example.com", Reason: "invalid_target"},
 			"token-exchange", 3002, 99, 2, "invalid_target", true, false, false},
 		{core.Event{Kind: core.EventRefreshFailed, Subject: subject, Issuer: issuer, Reason: "invalid_grant"}, "refresh", 3002, 99, 2, "invalid_grant", true, false, false},
+		// A bearer (decision 0040): a refusal is a failure, with the subject only when the signature verified; an accepted one is a
+		// success, which the core counts as a metric and does not emit.
+		{core.Event{Kind: core.EventBearer, Issuer: issuer, Route: "/api/", Reason: "signature"}, "bearer", 3002, 99, 2, "signature", false, false, false},
+		{core.Event{Kind: core.EventBearer, Subject: subject, Issuer: issuer, Route: "/api/", Client: "robot-1", JTI: "tok-1", Reason: "audience"},
+			"bearer", 3002, 99, 2, "audience", true, false, false},
+		{core.Event{Kind: core.EventBearer, Subject: subject, Issuer: issuer, Route: "/api/", Client: "robot-1", JTI: "tok-1"},
+			"bearer", 3002, 99, 1, "", true, false, false},
 	}
 	for _, c := range cases {
 		m := record(t, a, c.e)
@@ -291,6 +298,24 @@ func TestTheSchemasAreClosed(t *testing.T) {
 	} {
 		if _, _, err := e.Record(context.Background(), ev); err == nil {
 			t.Errorf("%s: the record validated", name)
+		}
+	}
+}
+
+// A bearer's record names the route, the client and the jti of the token, never the token (decision 0040); an event without them has
+// no such members.
+func TestABearerRecordCarriesTheClientAndTheJTI(t *testing.T) {
+	a := newAuditor(t, &syncBuffer{}, nil)
+	m := record(t, a, core.Event{Kind: core.EventBearer, Subject: subject, Issuer: issuer, Route: "robots", Client: "robot-1", JTI: "tok-1", Reason: "audience"})
+	for k, want := range map[string]string{"site": "docs", "issuer": issuer, "route": "robots", "client": "robot-1", "jti": "tok-1"} {
+		if got := at(m, "unmapped", "session", k); got != want {
+			t.Errorf("unmapped.session.%s = %v, want %q", k, got, want)
+		}
+	}
+	m = record(t, a, core.Event{Kind: core.EventBearer, Route: "robots", Reason: "signature"})
+	for _, k := range []string{"client", "jti", "issuer"} {
+		if got := at(m, "unmapped", "session", k); got != nil {
+			t.Errorf("unmapped.session.%s = %v, want none", k, got)
 		}
 	}
 }

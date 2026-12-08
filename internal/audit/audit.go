@@ -138,6 +138,11 @@ func (a *Auditor) Event(e core.Event) (emitter.Event, error) {
 		}
 	case core.EventRefreshFailed:
 		name, status = ActionRefresh, emitter.StatusFailure
+	case core.EventBearer:
+		name = ActionBearer
+		if e.Reason != "" {
+			status = emitter.StatusFailure
+		}
 	default:
 		return emitter.Event{}, fmt.Errorf("audit: the event kind %q is not in session's table", e.Kind)
 	}
@@ -156,7 +161,8 @@ func (a *Auditor) Event(e core.Event) (emitter.Event, error) {
 		ev.SubjectBestEffort = status == emitter.StatusFailure
 	}
 	obj := map[string]any{fieldSite: e.Site}
-	for k, v := range map[string]string{fieldIssuer: e.Issuer, fieldRoute: e.Route, fieldAudience: e.Audience} {
+	for k, v := range map[string]string{fieldIssuer: e.Issuer, fieldRoute: e.Route, fieldAudience: e.Audience, fieldClient: e.Client,
+		fieldJTI: e.JTI} {
 		if _, ok := r.fields[k]; ok && v != "" {
 			obj[k] = v
 		}

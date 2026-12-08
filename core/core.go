@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/truvity/atoom/store/gen/atoom/store/v1alpha1/storev1alpha1connect"
@@ -22,6 +23,10 @@ type Options struct {
 	// the ID token, Record.Issuer): a session's exchange and refresh go to its own issuer (decision 0034). Required, one for
 	// each of Rules.Issuers, when a route uses the mode.
 	Issuers map[string]Issuer
+	// Bearer is the verifier of each issuer's access tokens, by issuer identifier, for a route that takes a bearer (decision
+	// 0040). internal/signin makes them from its discovery and gives them with SetBearer, so this is for a caller that has them
+	// already.
+	Bearer map[string]BearerVerifier
 	// Identity signs the identity header, for the route mode identity-header. Required when a route uses it.
 	Identity Signer
 	// Audit takes the security-audit events; nil drops them.
@@ -40,6 +45,7 @@ type Core struct {
 	policy   Policy
 	issuers  map[string]Issuer
 	identity *identityCache
+	bearer   atomic.Pointer[map[string]BearerVerifier]
 	audit    Auditor
 	metrics  *Metrics
 	now      func() time.Time
@@ -71,6 +77,9 @@ func New(o Options) (*Core, error) {
 	c := &Core{rules: o.Rules, items: o.Items, seal: o.Seal, policy: o.Policy, issuers: o.Issuers, audit: o.Audit, metrics: o.Metrics, now: o.Now}
 	if o.Identity != nil {
 		c.identity = newIdentityCache(o.Identity)
+	}
+	if o.Bearer != nil {
+		c.SetBearer(o.Bearer)
 	}
 	if c.audit == nil {
 		c.audit = discardAuditor{}

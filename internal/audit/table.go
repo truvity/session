@@ -26,6 +26,9 @@ const (
 	// ActionSigningKey is a change of a signing key's ring (decision 0038): a key joined, became active, retired, was dropped,
 	// forgotten, revoked or confirmed.
 	ActionSigningKey = "signing-key"
+	// ActionBearer is a bearer token presented on a route that takes one (decision 0040). A refusal is a record with status
+	// failure; the row allows an accepted bearer too, which is counted as a metric until a decision says otherwise.
+	ActionBearer = "bearer"
 )
 
 // The OCSF 1.9.0 classes and activities of the table, by audit's class mapping ("Action table and catalogue").
@@ -44,6 +47,10 @@ const (
 	fieldIssuer   = "issuer"   // the issuer of the session or of the sign-in
 	fieldRoute    = "route"    // the route a denial refused: its name, by default its match
 	fieldAudience = "audience" // the API audience of a token exchange
+	// The members of a bearer record (decision 0040): the client the token names (its client_id, or azp) and the token's name
+	// (its jti). Both are identifiers the issuer made, never the token or the header.
+	fieldClient = "client"
+	fieldJTI    = "jti"
 	// The members of a signing-key record (decision 0038): the ring's purpose, the key's kid, what happened to it, the state it is
 	// in after it, and why, when the key skipped its lead (shortcut).
 	fieldPurpose = "purpose"
@@ -98,6 +105,9 @@ var rows = []row{
 	{Row: emitter.Row{Name: ActionRefresh, Component: Component, Class: classAuthentication,
 		Activities: []emitter.Activity{{ID: activityOther, Name: "Refresh"}}, Outcomes: []emitter.Status{failure}},
 		subject: required, fields: map[string]bool{fieldSite: true, fieldIssuer: false}},
+	{Row: emitter.Row{Name: ActionBearer, Component: Component, Class: classAuthentication,
+		Activities: []emitter.Activity{{ID: activityOther, Name: "Bearer"}}, Outcomes: []emitter.Status{success, failure}},
+		subject: optional, fields: map[string]bool{fieldSite: true, fieldIssuer: false, fieldRoute: false, fieldClient: false, fieldJTI: false}},
 	{Row: emitter.Row{Name: ActionSigningKey, Component: Component, Class: classAPIActivity,
 		Activities: []emitter.Activity{{ID: activityOther, Name: "Key Ring"}}, Outcomes: []emitter.Status{success}},
 		subject: never, fields: map[string]bool{fieldSite: true, fieldPurpose: true, fieldKid: true, fieldChange: true, fieldState: true,

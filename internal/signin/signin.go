@@ -78,6 +78,7 @@ type issuer struct {
 	idTokens  *oidc.IDTokenVerifier
 	logouts   *oidc.IDTokenVerifier
 	endpoints struct {
+		JWKS       string `json:"jwks_uri"`
 		PAR        string `json:"pushed_authorization_request_endpoint"`
 		EndSession string `json:"end_session_endpoint"`
 		Revocation string `json:"revocation_endpoint"`
@@ -151,6 +152,18 @@ func New(ctx context.Context, o Options) (*Handler, error) {
 		e.logouts = p.VerifierContext(oidc.ClientContext(context.Background(), o.HTTP), &oidc.Config{ClientID: is.ClientID})
 		h.issuers = append(h.issuers, e)
 		h.byID[is.ID], h.byURL[is.URL] = e, e
+	}
+	// The verifier of each issuer's access tokens (decision 0040): the key set the discovery names, and nothing else of the
+	// issuer's. A site with no route that takes a bearer needs none.
+	if h.core.Rules().HasBearerRoutes() {
+		verifiers := map[string]core.BearerVerifier{}
+		for _, e := range h.issuers {
+			if e.endpoints.JWKS == "" {
+				return nil, fmt.Errorf("signin: the issuer %s names no jwks_uri, and a route takes a bearer", e.ID)
+			}
+			verifiers[e.URL] = newBearerKeys(e.endpoints.JWKS, o.HTTP, o.Now)
+		}
+		h.core.SetBearer(verifiers)
 	}
 	return h, nil
 }

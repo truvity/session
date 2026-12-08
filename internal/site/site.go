@@ -51,6 +51,15 @@ type Issuer struct {
 	Issuer string   `yaml:"issuer"`
 	Client Client   `yaml:"client"`
 	Scopes []string `yaml:"scopes"`
+	// Bearer holds what this issuer's access tokens look like to a route that takes a bearer (decision 0040).
+	Bearer IssuerBearer `yaml:"bearer"`
+}
+
+// IssuerBearer is the issuer's setting for bearer callers: the typ of its access tokens.
+type IssuerBearer struct {
+	// Typ is the typ of the JWS header of the issuer's access tokens: at+jwt (RFC 9068, the default) or JWT, for an issuer that
+	// does not use RFC 9068, such as sluis v1.
+	Typ string `yaml:"typ"`
 }
 
 // SignIn holds the settings of the sign-in page.
@@ -114,6 +123,19 @@ type Route struct {
 	Unauthenticated string `yaml:"unauthenticated"`
 	// Audience is the API audience of mode exchange, and the aud of the identity header of mode identity-header.
 	Audience string `yaml:"audience"`
+	// Callers is who may call the route (decision 0040): browser (the default), bearer or both.
+	Callers string `yaml:"callers"`
+	// Bearer is what a bearer must be for this route; required with callers bearer or both, and refused without them.
+	Bearer *RouteBearer `yaml:"bearer"`
+}
+
+// RouteBearer is a route's bearer settings (decision 0040).
+type RouteBearer struct {
+	// Audience is what the token's aud must contain: a declared exchange client of the issuer, or the exact https resource URL.
+	// The site file is refused when it equals the client id of any of the site's issuers.
+	Audience string `yaml:"audience"`
+	// MaxTTL is the cap on the token's exp - iat: a duration of at most 15m, which is also the default.
+	MaxTTL string `yaml:"max_ttl"`
 }
 
 // Match is a route's path match: one of prefix and exact.
@@ -232,11 +254,30 @@ func (f *File) Rules() (core.Rules, error) {
 	}
 	r := core.Rules{Site: f.Site, Host: f.Host, Idle: idle, Max: maxLife}
 	for _, is := range f.Issuers {
-		r.Issuers = append(r.Issuers, core.SiteIssuer{ID: is.ID, Identifier: is.Issuer})
+		r.Issuers = append(r.Issuers, core.SiteIssuer{ID: is.ID, Identifier: is.Issuer, BearerTyp: is.Bearer.Typ})
 	}
-	for _, rt := range f.Routes {
-		r.Routes = append(r.Routes, core.Route{Name: rt.Name, Prefix: rt.Match.Prefix, Exact: rt.Match.Exact,
-			Mode: core.Mode(rt.Mode), Unauthenticated: core.Unauthenticated(rt.Unauthenticated), Audience: rt.Audience})
+	clients := map[string]bool{}
+	for _, is := range f.Issuers {
+		clients[is.Client.ID] = true
+	}
+	for i, rt := range f.Routes {
+		route := core.Route{Name: rt.Name, Prefix: rt.Match.Prefix, Exact: rt.Match.Exact,
+			Mode: core.Mode(rt.Mode), Unauthenticated: core.Unauthenticated(rt.Unauthenticated), Audience: rt.Audience,
+			Callers: core.Callers(rt.Callers)}
+		if rt.Bearer != nil {
+			at := fmt.Sprintf("routes[%d]", i)
+			route.Bearer.Audience = rt.Bearer.Audience
+			ttl, err := duration(at+".bearer.max_ttl", rt.Bearer.MaxTTL, 0)
+			errs = append(errs, err)
+			route.Bearer.MaxTTL = ttl
+			// A token whose audience is a sign-in client of the site is an ID token, or could pass for one: the route's audience is an
+			// exchange client, never the client that signs people in (decision 0040).
+			if rt.Bearer.Audience != "" && clients[rt.Bearer.Audience] {
+				errs = append(errs, fmt.Errorf("%s.bearer.audience %q: the client id of one of the site's issuers; "+
+					"a bearer's audience is an exchange client of the issuer, never a sign-in client (decision 0040)", at, rt.Bearer.Audience))
+			}
+		}
+		r.Routes = append(r.Routes, route)
 	}
 	full := r.WithDefaults()
 	if err := full.Validate(); err != nil {
