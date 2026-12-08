@@ -327,6 +327,29 @@ func numericDate(raw json.RawMessage) (time.Time, bool) {
 // PRMURL is the absolute address of the site's protected resource metadata, the resource_metadata of a bearer challenge.
 func (c *Core) PRMURL() string { return c.Origin() + PathProtectedResource }
 
+// ProtectedResource is the protected resource metadata document of the site (RFC 9728, decision 0040): the resource is the site's
+// origin, the authorization servers are the identifiers of the site's issuers, and the token goes in the header. An MCP client that
+// gets a bearer route's 401 reads it from the challenge's resource_metadata to find the issuer and sign in there. ok is false for a
+// site with no route that takes a bearer: it serves no document.
+func (c *Core) ProtectedResource() (doc []byte, ok bool) {
+	if !c.rules.HasBearerRoutes() {
+		return nil, false
+	}
+	servers := make([]string, 0, len(c.rules.Issuers))
+	for _, is := range c.rules.Issuers {
+		servers = append(servers, is.Identifier)
+	}
+	doc, err := json.Marshal(struct {
+		Resource               string   `json:"resource"`
+		AuthorizationServers   []string `json:"authorization_servers"`
+		BearerMethodsSupported []string `json:"bearer_methods_supported"`
+	}{c.Origin(), servers, []string{"header"}})
+	if err != nil {
+		return nil, false
+	}
+	return doc, true
+}
+
 // challenge is the WWW-Authenticate value of a bearer route's 401: the metadata address, and error="invalid_token" when a token
 // was presented (RFC 6750). It says no more about why a token failed.
 func (c *Core) challenge(presented bool) string {

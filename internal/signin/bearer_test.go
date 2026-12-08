@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -128,9 +129,10 @@ func (s signer) mint(t *testing.T, typ string, claims map[string]any) string {
 }
 
 type bearerSite struct {
-	core   *core.Core
-	issuer *keyIssuer
-	clock  *stepClock
+	handler *signin.Handler
+	core    *core.Core
+	issuer  *keyIssuer
+	clock   *stepClock
 }
 
 func newBearerSite(t *testing.T, f *keyIssuer, typ string) *bearerSite {
@@ -151,11 +153,12 @@ func newBearerSite(t *testing.T, f *keyIssuer, typ string) *bearerSite {
 		t.Fatal(err)
 	}
 	identity := keys.identity
-	if _, err := signin.New(context.Background(), signin.Options{Core: c, Signer: keys.client, Identity: &identity, Now: clk.Now,
-		Issuers: []signin.Issuer{{ID: "corp", Label: "Example Corp", URL: f.srv.URL, ClientID: "session-docs", Scopes: []string{"openid"}, WithoutPAR: true}}}); err != nil {
+	h, err := signin.New(context.Background(), signin.Options{Core: c, Signer: keys.client, Identity: &identity, Now: clk.Now,
+		Issuers: []signin.Issuer{{ID: "corp", Label: "Example Corp", URL: f.srv.URL, ClientID: "session-docs", Scopes: []string{"openid"}, WithoutPAR: true}}})
+	if err != nil {
 		t.Fatal(err)
 	}
-	return &bearerSite{core: c, issuer: f, clock: clk}
+	return &bearerSite{handler: h, core: c, issuer: f, clock: clk}
 }
 
 func (s *bearerSite) claims() map[string]any {
@@ -384,5 +387,70 @@ func TestAnIssuerWithoutJWKSIsRefusedForABearerRoute(t *testing.T) {
 		if (err != nil) != strings.HasPrefix(name, "a bearer") {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// The protected resource metadata (RFC 9728, decision 0040): the site's origin and its issuers, served at the well-known path by a
+// site with a route that takes a bearer, and by no other.
+func TestTheProtectedResourceMetadata(t *testing.T) {
+	f := newKeyIssuer(t)
+	s := newBearerSite(t, f, core.BearerTypATJWT)
+	mux := http.NewServeMux()
+	s.handler.Register(mux)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	res, err := http.Get(srv.URL + core.PathProtectedResource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusOK || res.Header.Get("Content-Type") != "application/json" {
+		t.Fatalf("%d %v", res.StatusCode, res.Header)
+	}
+	want := `{"resource":"https://docs.example.test","authorization_servers":["` + f.srv.URL + `"],"bearer_methods_supported":["header"]}`
+	if string(body) != want {
+		t.Fatalf("the document\n got %s\nwant %s", body, want)
+	}
+	// The challenge of a 401 names this very address.
+	d := s.check("forged")
+	if got := d.Headers["www-authenticate"]; len(got) != 1 || !strings.Contains(got[0], `resource_metadata="https://docs.example.test`+core.PathProtectedResource+`"`) {
+		t.Fatalf("the challenge %v", got)
+	}
+	// Only GET (and so HEAD): another method is refused.
+	res, err = http.Post(srv.URL+core.PathProtectedResource, "application/json", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("POST: %d", res.StatusCode)
+	}
+}
+
+func TestASiteWithNoBearerRouteServesNoMetadata(t *testing.T) {
+	f := newKeyIssuer(t)
+	keys := newTestSigners(t)
+	mem := storetest.New(nil)
+	items, stop := mem.Client()
+	defer stop()
+	c, err := core.New(core.Options{Items: items, Seal: keys.sealer, Rules: core.Rules{Site: "docs", Host: "docs.example.test",
+		Issuers: []core.SiteIssuer{{ID: "corp", Identifier: f.srv.URL}}, Routes: []core.Route{{Prefix: "/", Mode: core.ModeSession}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := keys.identity
+	h, err := signin.New(context.Background(), signin.Options{Core: c, Signer: keys.client, Identity: &identity,
+		Issuers: []signin.Issuer{{ID: "corp", Label: "Corp", URL: f.srv.URL, ClientID: "session-docs", Scopes: []string{"openid"}, WithoutPAR: true}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	h.Register(mux)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, core.PathProtectedResource, nil))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("a site with no bearer route: %d %s", w.Code, w.Body)
 	}
 }

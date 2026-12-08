@@ -22,6 +22,7 @@ import (
 	"google.golang.org/grpc/codes"
 
 	"github.com/truvity/session/core"
+	"github.com/truvity/session/internal/bearertest"
 	"github.com/truvity/session/internal/envoy"
 	"github.com/truvity/session/internal/sealer/sealertest"
 	"github.com/truvity/session/internal/storetest"
@@ -30,6 +31,7 @@ import (
 type site struct {
 	core *core.Core
 	mem  *storetest.Store
+	kit  *bearertest.Kit
 }
 
 func newSite(t *testing.T) *site {
@@ -38,18 +40,23 @@ func newSite(t *testing.T) *site {
 	items, stop := mem.Client()
 	t.Cleanup(stop)
 	sealer := sealertest.New(t)
-	c, err := core.New(core.Options{Items: items, Seal: sealer, Issuers: map[string]core.Issuer{"https://issuer.example.test": issuer{}}, Identity: signer{}, Rules: core.Rules{
-		Site: "docs", Host: "docs.example.test", StoreTimeout: 300 * time.Millisecond,
-		Routes: []core.Route{
-			{Prefix: "/assets/", Mode: core.ModePublic},
-			{Prefix: "/api/billing/", Mode: core.ModeExchange, Audience: "billing"},
-			{Prefix: "/legacy/", Mode: core.ModeIdentityHeader},
-			{Prefix: "/", Mode: core.ModeSession},
-		}}})
+	kit := bearertest.New(t)
+	c, err := core.New(core.Options{Items: items, Seal: sealer, Issuers: map[string]core.Issuer{bearertest.Issuer: issuer{}}, Identity: signer{},
+		Bearer: kit.Verifiers(), Rules: core.Rules{
+			Site: "docs", Host: "docs.example.test", StoreTimeout: 300 * time.Millisecond,
+			Issuers: []core.SiteIssuer{{ID: "corp", Identifier: bearertest.Issuer}},
+			Routes: []core.Route{
+				{Prefix: "/assets/", Mode: core.ModePublic},
+				{Name: "robots", Prefix: "/robots/", Mode: core.ModeIdentityHeader, Callers: core.CallersBearer, Bearer: core.BearerRoute{Audience: bearertest.Audience}},
+				{Name: "both", Prefix: "/both/", Mode: core.ModeIdentityHeader, Callers: core.CallersBoth, Bearer: core.BearerRoute{Audience: bearertest.Audience}},
+				{Prefix: "/api/billing/", Mode: core.ModeExchange, Audience: "billing"},
+				{Prefix: "/legacy/", Mode: core.ModeIdentityHeader},
+				{Prefix: "/", Mode: core.ModeSession},
+			}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &site{core: c, mem: mem}
+	return &site{core: c, mem: mem, kit: kit}
 }
 
 // issuer and signer stand in for the issuer's token endpoint and the key port: the adapters only carry what the core decides.
@@ -71,7 +78,7 @@ func (signer) Sign(_ context.Context, claims map[string]any) (string, error) {
 
 func (s *site) signIn(t *testing.T) string {
 	t.Helper()
-	id, err := s.core.Create(context.Background(), &core.Record{Subject: "alice", Issuer: "https://issuer.example.test", SID: "sid-1"}, time.Now())
+	id, err := s.core.Create(context.Background(), &core.Record{Subject: "alice", Issuer: bearertest.Issuer, SID: "sid-1"}, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,6 +181,117 @@ func TestHTTPAdapter(t *testing.T) {
 	}
 	if res := do("GET", "/elsewhere-than-check"); res.StatusCode != http.StatusOK && res.StatusCode != http.StatusFound && res.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("status %d", res.StatusCode)
+	}
+}
+
+const (
+	prm            = "https://docs.example.test/.well-known/oauth-protected-resource"
+	wantChallenge  = `Bearer resource_metadata="` + prm + `"`
+	wantInvalidTok = wantChallenge + `, error="invalid_token"`
+)
+
+// The decision's Headers (decision 0040): a bearer route's 401 carries WWW-Authenticate on the wire, and an allowed bearer is a
+// 200 whose upstream headers are the identity header, with the caller's Authorization removed.
+func TestGRPCAdapterBearer(t *testing.T) {
+	s := newSite(t)
+	g := &envoy.GRPC{Core: s.core}
+	ctx := context.Background()
+
+	res, _ := g.Check(ctx, checkRequest("GET", "/robots/x", map[string]string{"authorization": "Bearer " + s.kit.Token(t, "robot-sub", nil)}))
+	ok := res.GetOkResponse()
+	if res.GetStatus().GetCode() != int32(codes.OK) || ok == nil {
+		t.Fatalf("allow: %v", res)
+	}
+	if v, _ := headerValue(ok.GetHeaders(), core.IdentityHeader); v != "signed-identity-of-robot-sub" {
+		t.Fatalf("identity header %q", v)
+	}
+	if !slices.Contains(ok.GetHeadersToRemove(), "authorization") {
+		t.Fatalf("the caller's Authorization stays: remove %v", ok.GetHeadersToRemove())
+	}
+
+	for name, h := range map[string]map[string]string{
+		"a bad token":  {"authorization": "Bearer " + s.kit.Token(t, "robot-sub", func(c map[string]any) { c["aud"] = "https://other.example.test/" })},
+		"not a token":  {"authorization": "Bearer forged"},
+		"on both":      {"authorization": "Bearer forged", "sec-fetch-mode": "navigate", "accept": "text/html"},
+		"cookie first": {"authorization": "Bearer forged", "cookie": s.core.CookieName() + "=" + s.signIn(t)},
+	} {
+		path := "/robots/x"
+		if name == "on both" || name == "cookie first" {
+			path = "/both/x"
+		}
+		res, _ = g.Check(ctx, checkRequest("GET", path, h))
+		den := res.GetDeniedResponse()
+		if res.GetStatus().GetCode() != int32(codes.PermissionDenied) || den.GetStatus().GetCode() != 401 {
+			t.Fatalf("%s: %v", name, res)
+		}
+		if v, _ := headerValue(den.GetHeaders(), "www-authenticate"); v != wantInvalidTok {
+			t.Errorf("%s: WWW-Authenticate %q", name, v)
+		}
+		if v, _ := headerValue(den.GetHeaders(), "content-type"); v != "application/json" || den.GetBody() != `{"error":"invalid_token"}` {
+			t.Errorf("%s: %q %s", name, v, den.GetBody())
+		}
+		if _, has := headerValue(den.GetHeaders(), "location"); has {
+			t.Errorf("%s: a redirect", name)
+		}
+	}
+
+	// No credentials: a bearer-only route says login_required with the challenge and no error; a both route asked by a fetch the
+	// same, with its login address; and a both route asked by a navigation redirects, with no challenge.
+	res, _ = g.Check(ctx, checkRequest("GET", "/robots/x", nil))
+	den := res.GetDeniedResponse()
+	if v, _ := headerValue(den.GetHeaders(), "www-authenticate"); den.GetStatus().GetCode() != 401 || v != wantChallenge || den.GetBody() != `{"error":"login_required"}` {
+		t.Fatalf("no credentials, bearer only: %v", res)
+	}
+	res, _ = g.Check(ctx, checkRequest("GET", "/both/x", nil))
+	den = res.GetDeniedResponse()
+	if v, _ := headerValue(den.GetHeaders(), "www-authenticate"); den.GetStatus().GetCode() != 401 || v != wantChallenge || !strings.Contains(den.GetBody(), "login_url") {
+		t.Fatalf("no credentials, both: %v", res)
+	}
+	res, _ = g.Check(ctx, checkRequest("GET", "/both/x", map[string]string{"sec-fetch-mode": "navigate", "accept": "text/html"}))
+	den = res.GetDeniedResponse()
+	if v, has := headerValue(den.GetHeaders(), "www-authenticate"); den.GetStatus().GetCode() != 302 || has {
+		t.Fatalf("a navigation to a both route: %v (WWW-Authenticate %q)", res, v)
+	}
+	// A browser route never carries the challenge.
+	res, _ = g.Check(ctx, checkRequest("GET", "/api/x", map[string]string{"authorization": "Bearer " + s.kit.Token(t, "robot-sub", nil)}))
+	if _, has := headerValue(res.GetDeniedResponse().GetHeaders(), "www-authenticate"); has || res.GetDeniedResponse().GetStatus().GetCode() != 401 {
+		t.Fatalf("a browser route: %v", res)
+	}
+}
+
+func TestHTTPAdapterBearer(t *testing.T) {
+	s := newSite(t)
+	srv := httptest.NewServer(&envoy.HTTP{Core: s.core, Prefix: "/check"})
+	defer srv.Close()
+	do := func(path string, h ...string) *http.Response {
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/check"+path, nil)
+		req.Host = "docs.example.test"
+		for i := 0; i+1 < len(h); i += 2 {
+			req.Header.Add(h[i], h[i+1])
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		return res
+	}
+	res := do("/robots/x", "Authorization", "Bearer "+s.kit.Token(t, "robot-sub", nil))
+	if res.StatusCode != http.StatusOK || res.Header.Get(core.IdentityHeader) != "signed-identity-of-robot-sub" ||
+		!strings.Contains(res.Header.Get(envoy.HeadersToRemove), "authorization") {
+		t.Fatalf("allow: %d %v", res.StatusCode, res.Header)
+	}
+	res = do("/robots/x", "Authorization", "Bearer forged")
+	if res.StatusCode != http.StatusUnauthorized || res.Header.Get("WWW-Authenticate") != wantInvalidTok {
+		t.Fatalf("a bad token: %d %v", res.StatusCode, res.Header)
+	}
+	res = do("/robots/x")
+	if res.StatusCode != http.StatusUnauthorized || res.Header.Get("WWW-Authenticate") != wantChallenge {
+		t.Fatalf("no credentials: %d %v", res.StatusCode, res.Header)
+	}
+	res = do("/app/x")
+	if res.StatusCode != http.StatusUnauthorized || res.Header.Get("WWW-Authenticate") != "" {
+		t.Fatalf("a browser route: %d %v", res.StatusCode, res.Header)
 	}
 }
 
@@ -384,6 +502,42 @@ func TestThroughEnvoy(t *testing.T) {
 			res, b = call(t, "GET", base+"/_session/login?return_to=/", "Sec-Fetch-Mode", "navigate", "Accept", "text/html")
 			if res.StatusCode != http.StatusOK || string(b) != "sign-in path /_session/login" {
 				t.Fatalf("sign-in path: %d %s", res.StatusCode, b)
+			}
+			// A bearer (decision 0040): authorization reaches the check (allowed_headers), the site gets the identity header and no
+			// Authorization; a refusal carries WWW-Authenticate through the proxy (allowed_client_headers in HTTP mode).
+			bearer := "Bearer " + p.site.kit.Token(t, "robot-sub", nil)
+			res, b = call(t, "GET", base+"/robots/x?q=1", "Authorization", bearer, "X-Session-Identity", "forged")
+			got = siteSaw(t, b)
+			if res.StatusCode != http.StatusOK || got.Path != "/robots/x?q=1" {
+				t.Fatalf("a bearer: %d %s", res.StatusCode, b)
+			}
+			if v := got.Headers["X-Session-Identity"]; len(v) != 1 || v[0] != "signed-identity-of-robot-sub" {
+				t.Fatalf("the bearer's site got X-Session-Identity %q", v)
+			}
+			if v, ok := got.Headers["Authorization"]; ok {
+				t.Fatalf("the bearer's site got Authorization %q", v)
+			}
+			res, b = call(t, "GET", base+"/both/x", "Authorization", bearer, "Cookie", "theme=dark")
+			if res.StatusCode != http.StatusOK || siteSaw(t, b).Headers["X-Session-Identity"][0] != "signed-identity-of-robot-sub" {
+				t.Fatalf("a bearer on a both route: %d %s", res.StatusCode, b)
+			}
+			res, b = call(t, "GET", base+"/robots/x", "Authorization", "Bearer forged")
+			if res.StatusCode != http.StatusUnauthorized || res.Header.Get("WWW-Authenticate") != wantInvalidTok ||
+				string(b) != `{"error":"invalid_token"}` || res.Header.Get("Content-Type") != "application/json" {
+				t.Fatalf("a bad bearer: %d %q %q %s", res.StatusCode, res.Header.Get("WWW-Authenticate"), res.Header.Get("Content-Type"), b)
+			}
+			res, _ = call(t, "GET", base+"/robots/x")
+			if res.StatusCode != http.StatusUnauthorized || res.Header.Get("WWW-Authenticate") != wantChallenge {
+				t.Fatalf("a bearer route with no credentials: %d %q", res.StatusCode, res.Header.Get("WWW-Authenticate"))
+			}
+			res, _ = call(t, "GET", base+"/app/x", "Authorization", bearer, "Accept", "application/json")
+			if res.StatusCode != http.StatusUnauthorized || res.Header.Get("WWW-Authenticate") != "" {
+				t.Fatalf("a bearer on a browser route: %d %q", res.StatusCode, res.Header.Get("WWW-Authenticate"))
+			}
+			// The metadata path goes to session without a check, as the sign-in prefix does.
+			res, b = call(t, "GET", base+core.PathProtectedResource)
+			if res.StatusCode != http.StatusOK || string(b) != "sign-in path "+core.PathProtectedResource {
+				t.Fatalf("the metadata path: %d %s", res.StatusCode, b)
 			}
 			// Path confusion: the check sees the path the router uses. A dot segment under a public prefix is normalised
 			// to the private path and needs a session; an encoded slash is refused by Envoy.

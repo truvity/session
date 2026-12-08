@@ -5,6 +5,16 @@ What changed in session, newest first. Each entry names the pull request's step 
 
 ## Unreleased
 
+### Bearer callers beside browsers: the adapters and the metadata document
+
+The second part of [0040](docs/decisions/0040-bearer-callers-beside-browsers.md) (proposed; the maintainer's review is open): what puts the core's answers on the wire. Not breaking: a site file without `callers` answers exactly as before, and the new path is served only by a site that has a route for bearer callers. **Do not roll the core's part without this one to a site that turns bearer on**: the challenge of the 401 would not reach the client, and the address it names would be a 404.
+
+- The Envoy gRPC and HTTP adapters and the nginx adapter carry `Decision.Headers` on the wire, which is `WWW-Authenticate` of a bearer route's 401. gRPC puts it on the denied response. HTTP sets it on the check's answer, and the example's `allowed_client_headers` now names `www-authenticate`. nginx carries it in a new marker header of the check's 401, `X-Session-WWW-Authenticate` (several values joined with `, `), and `@session_answer` sets `WWW-Authenticate` from it.
+- `authorization` is among the headers the proxy sends to the check: Envoy's `allowed_headers` in `examples/envoy/envoy.yaml` (both listeners) and `headersToExtAuth` in `examples/envoy-gateway/site.yaml`. nginx already sends every header; its example now says so.
+- session serves the protected resource metadata (RFC 9728) at `/.well-known/oauth-protected-resource` on the sign-in listener (`--listen`): `{"resource": "<the site's origin>", "authorization_servers": [<the identifiers of the site's issuers>], "bearer_methods_supported": ["header"]}`, with `Cache-Control: public, max-age=300` and no `Access-Control-*` header. A site with no route that takes a bearer serves none (404). Every example routes that one path to session without a check, as it routes `/_session/`: an Envoy route with `ExtAuthzPerRoute` disabled, an nginx `location =`, an Envoy Gateway `HTTPRoute` with no `SecurityPolicy`.
+- Tests: the adapters' unit tests and their runs through a real Envoy (both modes) and a real nginx; the conformance suite's `TestBearer` through the three hosts against the test Keycloak, with a robot (a client of the realm, client credentials grant) on a bearer route and a both route, the 401, the metadata, the token from the issuer, and the retry of an MCP client; the refusals (another audience, another `typ`, not a token) with the one-word answer and the challenge, a bearer on a browser-only route ignored, no CORS header on the metadata, the audit record of a refusal without the token.
+- Go API: `core.Core.ProtectedResource()`; `internal/nginx.HeaderChallenge`; `internal/bearertest` (test helper).
+
 ### Bearer callers beside browsers: the core
 
 The core of [0040](docs/decisions/0040-bearer-callers-beside-browsers.md) (proposed; the maintainer's review is open): a route may take an access token of the site's issuer in `Authorization: Bearer` from a caller that has no browser. The adapters (the answer's `WWW-Authenticate` on the wire, `authorization` in the proxy's headers) and the protected resource metadata document follow in the next pull request, so nothing here reaches a client yet. Not breaking: a site file without the new keys, and every route without `callers`, behave exactly as before.

@@ -2,7 +2,9 @@
 # examples/envoy/envoy.yaml in plain Envoy (just test-envoy); this file states the same rules in Envoy Gateway's API, and must be
 # checked against the Envoy Gateway version an install runs. Names and hosts are examples.
 #
-# - The sign-in prefix /_session/ is its own HTTPRoute with no SecurityPolicy: it runs before a session exists.
+# - The sign-in prefix /_session/ is its own HTTPRoute with no SecurityPolicy: it runs before a session exists. So is the one
+#   path /.well-known/oauth-protected-resource, the metadata (RFC 9728) of a site with a route for callers without a browser
+#   (decision 0040); leave it out for a site without one.
 # - Every other path is an HTTPRoute with the SecurityPolicy: the check sees only the headers it needs, and fails closed.
 # - The ClientTrafficPolicy makes the path the check sees the path the router uses.
 # - The check's timeout must be longer than session's store timeout plus its exchange timeout (1.5 s + 2 s) on a site with
@@ -16,6 +18,8 @@ spec:
   hostnames: [docs.example.com]
   rules:
   - matches: [{ path: { type: PathPrefix, value: /_session/ } }]
+    backendRefs: [{ name: session, port: 8080 }]
+  - matches: [{ path: { type: Exact, value: /.well-known/oauth-protected-resource } }]
     backendRefs: [{ name: session, port: 8080 }]
 ---
 apiVersion: gateway.networking.k8s.io/v1
@@ -38,8 +42,9 @@ spec:
   - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: docs-site }
   extAuth:
     failOpen: false
-    # Without sec-fetch-mode every navigation becomes a 401; without x-requested-with every state-changing request is a CSRF refusal.
-    headersToExtAuth: [cookie, accept, sec-fetch-mode, sec-fetch-site, origin, x-requested-with]
+    # Without sec-fetch-mode every navigation becomes a 401; without x-requested-with every state-changing request is a CSRF refusal;
+    # without authorization a bearer is never seen (decision 0040), and the proxy's access log must not print it.
+    headersToExtAuth: [cookie, authorization, accept, sec-fetch-mode, sec-fetch-site, origin, x-requested-with]
     grpc:
       backendRefs: [{ name: session, port: 9001 }]
 ---
