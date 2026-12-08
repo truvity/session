@@ -3,7 +3,7 @@
 Status: proposed, 2026-12-08 (the code of record 0041, decision 4; the maintainer's review is open)
 Date: 2026-12-08
 
-Record 0041 (pull request #51, still open when this was written, so it is named here and not linked) decides that "drop-in" for Envoy Gateway's `oidc` filter means level 1: a generator, plus the small settings it needs, with the tokens never in cookies. It leaves two things to the code: the name of the generator and the key names of the settings. This record fixes both, and lists what is built and what stays open. It changes no decision of 0041, 0040 or 0005, and it is the only record this change adds.
+[Record 0041](0041-session-as-the-single-login-component.md) (a pull request still open when this was written, now merged) decides that "drop-in" for Envoy Gateway's `oidc` filter means level 1: a generator, plus the small settings it needs, with the tokens never in cookies. It leaves two things to the code: the name of the generator and the key names of the settings. This record fixes both, and lists what is built and what stays open. It changes no decision of 0041, 0040 or 0005, and it is the only record this change adds.
 
 ## Context
 
