@@ -193,21 +193,24 @@ func TestCSRF(t *testing.T) {
 
 // Fail closed: a store that is down or slow is answered with 503, within the check's own store timeout.
 func TestStoreFailureIs503(t *testing.T) {
-	e := newEnv(t, "storetest", func(o *core.Options) { o.Rules.StoreTimeout = 150 * time.Millisecond })
+	e := newEnv(t, "storetest")
+	// The sign-in is the setup, not the thing under test: it runs on the default store timeout. Only the checks run on the
+	// short one, so a slow machine cannot fail the setup before the store failure the test provokes.
 	id := e.signIn(t, "alice", "sid-1")
+	short := e.withStoreTimeout(t, 150*time.Millisecond)
 	e.mem.Down.Store(true)
-	d := e.core.Check(context.Background(), nav("/app", "Cookie", e.cookie(id)))
+	d := short.Check(context.Background(), nav("/app", "Cookie", e.cookie(id)))
 	if d.Outcome != core.Unavailable || d.Status != 503 || d.Reason != "store" {
 		t.Fatalf("down: got %+v", d)
 	}
 	e.mem.Down.Store(false)
 	e.mem.Delay.Store(int64(3 * time.Second))
 	start := time.Now()
-	d = e.core.Check(context.Background(), nav("/app", "Cookie", e.cookie(id)))
+	d = short.Check(context.Background(), nav("/app", "Cookie", e.cookie(id)))
 	if took := time.Since(start); d.Status != 503 || took > time.Second {
 		t.Fatalf("slow: got %+v after %v", d, took)
 	}
-	if e.core.Metrics().Checks("unavailable/store") != 2 {
+	if short.Metrics().Checks("unavailable/store") != 2 {
 		t.Fatal("the unavailable answers are not counted")
 	}
 }

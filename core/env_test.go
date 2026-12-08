@@ -132,6 +132,20 @@ func newEnv(t *testing.T, backend string, opts ...option) *env {
 	return e
 }
 
+// withStoreTimeout is a second core over the same store, sealer, audit and clock, with its own store timeout. A test that
+// needs a short timeout signs in on the env's core, which runs on the default one, and checks on this core: the setup must
+// not race a deadline that is there to be hit by the check.
+func (e *env) withStoreTimeout(t *testing.T, d time.Duration) *core.Core {
+	t.Helper()
+	rules := e.core.Rules()
+	rules.StoreTimeout = d
+	c, err := core.New(core.Options{Rules: rules, Items: e.items, Seal: e.seal, Audit: e.audit, Now: e.clock.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
 func dynamoItems(t *testing.T) storev1alpha1connect.ItemServiceClient {
 	t.Helper()
 	ctx := context.Background()
