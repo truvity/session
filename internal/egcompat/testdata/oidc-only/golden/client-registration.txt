@@ -1,0 +1,19 @@
+Client registration for the site docs-oidc (docs.example.com), at each issuer below.
+Made by `session from-securitypolicy` (record 0041). Register the client again; do not change the policy before the issuer has the new key set.
+
+Issuer https://issuer.example.com/realms/corp (login)
+  client id                  docs-envoy
+  application type           web, confidential (a client that holds a key, not a secret)
+  redirect URI               https://docs.example.com/_session/callback
+  post-logout redirect URI   https://docs.example.com/loggedout
+  back-channel logout URI    https://docs.example.com/_session/backchannel-logout
+                             (the logout token carries sid; session ends the sessions of it, or of the subject)
+  token endpoint auth        private_key_jwt (no client secret: delete the old one when the move is done)
+  JWKS                       https://docs.example.com/_session/jwks
+                             (the client assertion's key, ES256; an issuer that cannot read a JWKS URL gets the key set pasted)
+  grant types                authorization_code, refresh_token
+  PAR                        required (a pushed authorization request); an issuer without it needs client.par: unavailable in the site file
+  PKCE                       S256
+  scopes                     openid profile email
+  resource (RFC 8707)        https://api.example.com/: the issuer must accept it for this client
+  to remove afterwards       the redirect URI https://docs.example.com/oauth2/callback of the Envoy Gateway filter

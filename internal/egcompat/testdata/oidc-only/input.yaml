@@ -1,0 +1,66 @@
+# A site behind Envoy Gateway's oidc filter, as the Envoy Gateway task page sets it up: one HTTPRoute, one SecurityPolicy.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: docs
+  namespace: apps
+spec:
+  parentRefs:
+  - name: site-gateway
+    namespace: gateway-system
+  hostnames:
+  - docs.example.com
+  rules:
+  - matches:
+    - path: { type: PathPrefix, value: /app }
+    - path: { type: Exact, value: /healthz }
+    backendRefs:
+    - name: docs
+      port: 8080
+  - matches:
+    - path: { type: PathPrefix, value: / }
+    backendRefs:
+    - name: docs-static
+      port: 8080
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: docs-oidc
+  namespace: apps
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: docs
+  oidc:
+    provider:
+      issuer: https://issuer.example.com/realms/corp
+      authorizationEndpoint: https://issuer.example.com/realms/corp/protocol/openid-connect/auth
+    clientID: docs-envoy
+    clientSecret:
+      name: docs-oidc-client
+    scopes: [profile, email]
+    resources: [https://api.example.com/]
+    redirectURL: https://docs.example.com/oauth2/callback
+    logoutPath: /logout
+    postLogoutRedirect:
+      uri: "%REQ(x-forwarded-proto)%://%REQ(:authority)%/loggedout"
+    forwardIDToken:
+      header: x-id-token
+    denyRedirect:
+      headers:
+      - name: X-Requested-With
+        type: Exact
+        value: XMLHttpRequest
+      - name: Accept
+        type: Prefix
+        value: application/json
+    cookieConfig:
+      sameSite: Lax
+    refreshToken: true
+    defaultRefreshTokenTTL: 168h
+  cors:
+    allowOrigins:
+    - type: Exact
+      value: https://docs.example.com

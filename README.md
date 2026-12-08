@@ -13,7 +13,7 @@ Status: being built (step 3 of the [plan](docs/design.md#16-status-and-next-step
 | Path | Content |
 | --- | --- |
 | `core/` | The session core: records, cookie, idle and absolute expiry, logout pointers and tombstones, the exchange cache and lock, the identity header, the check |
-| `cmd/session` | The service: `session serve` (`--site` and `--installation` for several sites), `session check --site FILE` (repeatable), `session catalogue` (the payload of session's audit catalogue), `session ring show` and `session ring revoke` (the signing keys' rotation rings) |
+| `cmd/session` | The service: `session serve` (`--site` and `--installation` for several sites), `session check --site FILE` (repeatable), `session catalogue` (the payload of session's audit catalogue), `session from-securitypolicy` (the level-1 drop-in for Envoy Gateway's OIDC filter: a site file, the `extAuth` policy and routes, the client registration and a report, from an Envoy Gateway `SecurityPolicy`), `session ring show` and `session ring revoke` (the signing keys' rotation rings) |
 | `internal/signin` | The sign-in handler: the sign-in page of a site of several issuers, login (PAR, PKCE, `private_key_jwt` through the key port) at the issuer chosen, callback, logout, back-channel logout, whoami, jwks; the JWT signer over the key port |
 | `internal/audit` | truvity/audit's emitter over atoom's transport port: session's action table, the pseudonyms, the transport client and a local driver of JSON lines, and the catalogue made from the table |
 | `deploy/audit/audit-catalogue.json` | session's committed audit catalogue for the release 0.0.0; `just check-catalogue` holds it to the table (decision 0036) |
@@ -29,6 +29,7 @@ Status: being built (step 3 of the [plan](docs/design.md#16-status-and-next-step
 | `internal/policy` | The Cedar route policy on atoom's loader: the signed bundle, the entities and their schema ([docs/policy.md](docs/policy.md)) |
 | `internal/sites` | The dispatcher of an installation of several sites (decision record 0039): the host table, the 404 of a host no site has, the 503 of a site not served, each site's cap of checks in flight |
 | `internal/site` | The site file: its issuers (one or more, decision 0034), lifetimes, policy and routes |
+| `internal/egcompat` | The generator behind `session from-securitypolicy`: reads Envoy Gateway's `SecurityPolicy` (`oidc`, `jwt`) and `HTTPRoute`, writes session's files and the report of what could not be carried over; its golden tests are in `testdata/` |
 | `internal/storetest` | A test double of the store port (atoom's memory store driver is Rust only) |
 
 ## Building
@@ -42,6 +43,7 @@ atoom is pinned to its release 0.5.0 in `go.mod`, one version for every atoom mo
 - [Design](docs/design.md): purpose, behaviour contract, flows, the use of atoom, site file, repository contents, threat model, next steps and open questions.
 - [Decision records](docs/decisions/README.md): 32 records, one for each subject (0017 is reserved), with the table that maps the old numbers.
 - [Sites in an installation](docs/sites.md): for operators, the signed site file and its pins, adding a site, the migration of an installation of one site, offboarding a site with `session site erase`, and promoting a site to an installation of its own.
+- [Migrating from Envoy Gateway's OIDC filter](docs/migrating-from-envoy-gateway-oidc.md): `session from-securitypolicy`, the order of the move, what stays different, and the outcome of each field of `oidc` and `jwt`.
 - [Signing keys](docs/key-rotation.md): for operators, the KMS keys of a site, the move onto the rotation ring, a scheduled rotation, a compromise and `session ring`.
 - [Changelog](CHANGELOG.md).
 - [Contributing](CONTRIBUTING.md): the working rules, and the files that are a contract with the deployments, whose change needs the deployment's review ([AGENTS.md](AGENTS.md) is the short form).

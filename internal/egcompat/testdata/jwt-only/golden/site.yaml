@@ -1,0 +1,41 @@
+# Made by `session from-securitypolicy` from the SecurityPolicy "api-jwt" (record 0041, the level-1 drop-in). Read report.md with it: it
+# names every field of the policy that was not carried over, and why.
+# Install it as the site document (examples/site.yaml says how) and check it with `session check --site site.yaml`.
+site: api-jwt
+host: api.example.com
+issuers:
+  - id: corp
+    label: issuer.example.com
+    issuer: https://issuer.example.com/realms/corp
+    # Only this issuer's access tokens are wanted, but an entry needs a client until a verify-only entry exists (record 0041).
+    client:
+      id: session-api
+      auth: private_key_jwt
+      # par: unavailable          # for an issuer with no pushed authorization request endpoint (record 0033)
+    scopes: [openid]
+    # bearer:
+    #   typ: JWT                     # when the issuer's access tokens say JWT, not at+jwt (sluis v1)
+  - id: partner
+    label: partner.example.net
+    issuer: https://partner.example.net
+    # Only this issuer's access tokens are wanted, but an entry needs a client until a verify-only entry exists (record 0041).
+    client:
+      id: session-api
+      auth: private_key_jwt
+      # par: unavailable          # for an issuer with no pushed authorization request endpoint (record 0033)
+    scopes: [openid]
+    # bearer:
+    #   typ: JWT                     # when the issuer's access tokens say JWT, not at+jwt (sluis v1)
+routes:
+  - match: { exact: /.well-known/oauth-protected-resource }       # served by session itself; the policy is on the Gateway, so the check sees it
+    mode: public
+  - match: { prefix: /v1/ }
+    mode: session
+    callers: bearer
+    bearer:
+      audiences: [https://api.example.com/, partner-api]
+  - match: { exact: /v1 }
+    mode: session
+    callers: bearer
+    bearer:
+      audiences: [https://api.example.com/, partner-api]

@@ -1,0 +1,48 @@
+# Made by `session from-securitypolicy` from the SecurityPolicy "docs-oidc" (record 0041, the level-1 drop-in). Read report.md with it: it
+# names every field of the policy that was not carried over, and why.
+# Install it as the site document (examples/site.yaml says how) and check it with `session check --site site.yaml`.
+site: docs-oidc
+host: docs.example.com
+issuers:
+  - id: login
+    label: issuer.example.com
+    issuer: https://issuer.example.com/realms/corp
+    client:
+      id: docs-envoy
+      auth: private_key_jwt
+      # par: unavailable          # for an issuer with no pushed authorization request endpoint (record 0033)
+    scopes: [openid, profile, email]
+    resources: [https://api.example.com/]
+    endpoints:
+      authorization: https://issuer.example.com/realms/corp/protocol/openid-connect/auth
+signin:
+  post_logout_redirect: /loggedout
+routes:
+  - match: { exact: /healthz }
+    mode: identity-header
+    unauthenticated: redirect
+    deny_redirect:
+      headers:
+        - { name: x-requested-with, exact: XMLHttpRequest }
+        - { name: accept, prefix: application/json }
+  - match: { prefix: /app/ }
+    mode: identity-header
+    unauthenticated: redirect
+    deny_redirect:
+      headers:
+        - { name: x-requested-with, exact: XMLHttpRequest }
+        - { name: accept, prefix: application/json }
+  - match: { exact: /app }
+    mode: identity-header
+    unauthenticated: redirect
+    deny_redirect:
+      headers:
+        - { name: x-requested-with, exact: XMLHttpRequest }
+        - { name: accept, prefix: application/json }
+  - match: { prefix: / }
+    mode: identity-header
+    unauthenticated: redirect
+    deny_redirect:
+      headers:
+        - { name: x-requested-with, exact: XMLHttpRequest }
+        - { name: accept, prefix: application/json }

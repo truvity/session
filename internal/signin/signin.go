@@ -7,6 +7,7 @@
 package signin
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -48,6 +49,16 @@ type Issuer struct {
 	// WithoutPAR sends the authorization request on the browser's URL instead of by PAR (decision 0033). New refuses it when
 	// the issuer's discovery offers PAR, so it never turns PAR off at an issuer that has it.
 	WithoutPAR bool
+	// Resources are the RFC 8707 resource indicators sent as resource= on the authorization request and on the redeeming of the
+	// code (decision 0041). Empty sends none.
+	Resources []string
+	// Endpoints overrides the endpoints of the issuer's discovery document (decision 0041); an empty one is the discovery's.
+	Endpoints Endpoints
+}
+
+// Endpoints are the overrides of an issuer's endpoints.
+type Endpoints struct {
+	Authorization, Token, EndSession string
 }
 
 // Options configure the handler.
@@ -63,6 +74,9 @@ type Options struct {
 	// Remember, when positive, keeps the issuer a person signed in with in a cookie for that long, and a sign-in that names no
 	// issuer goes to it without the sign-in page. Zero remembers nothing.
 	Remember time.Duration
+	// PostLogoutRedirect is the site file's signin.post_logout_redirect (decision 0041): empty (the site's root), core.PostLogoutNone,
+	// a path of the site or an https URL.
+	PostLogoutRedirect string
 	// HTTP is the client for the issuer's endpoints; nil is a client with a 10 s timeout.
 	HTTP *http.Client
 	// Log is the operational log; nil is slog.Default().
@@ -74,10 +88,12 @@ type Options struct {
 // issuer is one issuer as the handler uses it: its discovery, its verifiers and the site's client at it.
 type issuer struct {
 	Issuer
-	provider  *oidc.Provider
-	idTokens  *oidc.IDTokenVerifier
-	logouts   *oidc.IDTokenVerifier
-	endpoints struct {
+	provider *oidc.Provider
+	idTokens *oidc.IDTokenVerifier
+	logouts  *oidc.IDTokenVerifier
+	// authURL and tokenURL are the issuer's authorization and token endpoints: the discovery's, or the site file's override.
+	authURL, tokenURL string
+	endpoints         struct {
 		JWKS       string `json:"jwks_uri"`
 		PAR        string `json:"pushed_authorization_request_endpoint"`
 		EndSession string `json:"end_session_endpoint"`
@@ -137,6 +153,8 @@ func New(ctx context.Context, o Options) (*Handler, error) {
 		if err := p.Claims(&e.endpoints); err != nil {
 			return nil, err
 		}
+		e.authURL, e.tokenURL = cmp.Or(is.Endpoints.Authorization, p.Endpoint().AuthURL), cmp.Or(is.Endpoints.Token, p.Endpoint().TokenURL)
+		e.endpoints.EndSession = cmp.Or(is.Endpoints.EndSession, e.endpoints.EndSession)
 		switch {
 		case is.WithoutPAR && e.endpoints.PAR != "":
 			return nil, fmt.Errorf("signin: the issuer %s offers a pushed authorization request endpoint, and its client.par is "+
@@ -298,6 +316,9 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		"code_challenge":        {oauth2.S256ChallengeFromVerifier(verifier)},
 		"code_challenge_method": {"S256"},
 	}
+	if len(is.Resources) > 0 {
+		params["resource"] = is.Resources // RFC 8707: one parameter for each resource
+	}
 	q := url.Values{"client_id": {is.ClientID}}
 	if is.WithoutPAR {
 		// Decision 0033: the issuer has no PAR. The parameters go on the URL; the callback's checks (the binding cookie,
@@ -318,7 +339,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 	noStore(w)
 	w.Header().Add("Set-Cookie", h.core.BindingCookie(binding))
-	http.Redirect(w, r, is.provider.Endpoint().AuthURL+"?"+q.Encode(), http.StatusFound)
+	http.Redirect(w, r, is.authURL+"?"+q.Encode(), http.StatusFound)
 }
 
 // chosen is the issuer of a sign-in: the one ?issuer= names (ok false when it names none of the site's), else the site's only
@@ -446,12 +467,16 @@ func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var tok tokenAnswer
-	status, err := h.postForm(ctx, is, is.provider.Endpoint().TokenURL, url.Values{
+	redeem := url.Values{
 		"grant_type":    {"authorization_code"},
 		"code":          {q.Get("code")},
 		"redirect_uri":  {h.redirectURL()},
 		"code_verifier": {tx.Verifier},
-	}, &tok)
+	}
+	if len(is.Resources) > 0 {
+		redeem["resource"] = is.Resources // RFC 8707 section 2.2: the token request names the resource too
+	}
+	status, err := h.postForm(ctx, is, is.tokenURL, redeem, &tok)
 	if err != nil || status != http.StatusOK || tok.IDToken == "" || tok.AccessToken == "" {
 		failed(http.StatusBadGateway, "token")
 		return
@@ -545,9 +570,12 @@ func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 	if refresh != "" {
 		h.revoke(ctx, is, refresh)
 	}
-	target := h.origin + "/"
+	param, target := core.PostLogoutTarget(h.origin, h.o.PostLogoutRedirect)
 	if is != nil && is.endpoints.EndSession != "" {
-		q := url.Values{"client_id": {is.ClientID}, "post_logout_redirect_uri": {h.origin + "/"}}
+		q := url.Values{"client_id": {is.ClientID}}
+		if param != "" {
+			q.Set("post_logout_redirect_uri", param)
+		}
 		if hint != "" {
 			q.Set("id_token_hint", hint)
 		}

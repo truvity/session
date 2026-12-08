@@ -16,6 +16,11 @@ issuers:                       # one or more (decision 0034); with several, /_se
       id: session-docs
       auth: private_key_jwt    # the key is the key port's purpose client-assertion, one key for every issuer; which driver holds it is a start-up setting
     scopes: [openid, profile, email]
+    # resources: [https://api.example.com/]  # RFC 8707: resource= on the authorization request and on the redeeming of the code (decision 0043)
+    # endpoints:                 # override endpoints of the discovery document, which is still read (decision 0043)
+    #   authorization: https://issuer.example.com/realms/corp-staff/protocol/openid-connect/auth
+    #   token: https://issuer.example.com/realms/corp-staff/protocol/openid-connect/token
+    #   end_session: https://issuer.example.com/realms/corp-staff/protocol/openid-connect/logout
     # bearer:
     #   typ: JWT               # the typ of this issuer's access tokens: at+jwt (RFC 9068, the default) or JWT (sluis v1)
   - id: partner
@@ -27,6 +32,7 @@ issuers:                       # one or more (decision 0034); with several, /_se
     scopes: [openid, profile, email]
 # signin:
 #   remember_choice: 720h      # optional: remember the issuer a person picked for that long; unset remembers nothing
+#   post_logout_redirect: /loggedout  # optional: where the issuer sends the browser after its end-session: a path of the site, an https URL or none; unset is /
 session:
   idle: 30m
   max: 8h
@@ -47,6 +53,10 @@ routes:
   - name: admin
     match: { prefix: /admin/ }
     mode: session
+    # unauthenticated: redirect  # with deny_redirect (decision 0043): a request one matcher matches gets the 401 and the login address, not the redirect
+    # deny_redirect:
+    #   headers:
+    #     - { name: x-requested-with, exact: XMLHttpRequest }   # exact, prefix, suffix or regex (RE2, the whole value); the proxy must send the header to the check
   - name: billing              # Authorization: Bearer with a token whose audience is billing (RFC 8693 token exchange)
     match: { prefix: /api/billing/ }
     mode: exchange
@@ -64,7 +74,7 @@ routes:
     mode: identity-header      # the app gets the same X-Session-Identity as for a person
     callers: both
     bearer:
-      audience: https://api.example.com/
+      audience: https://api.example.com/   # or audiences: [billing-api, https://api.example.com/] (up to 8; the token's aud must contain one)
       max_ttl: 10m             # the cap on exp - iat; at most 15m, which is the default
   - match: { prefix: /api/ }
     mode: session

@@ -2,6 +2,9 @@
 # examples/envoy/envoy.yaml in plain Envoy (just test-envoy); this file states the same rules in Envoy Gateway's API, and must be
 # checked against the Envoy Gateway version an install runs. Names and hosts are examples.
 #
+# `session from-securitypolicy` writes files of this shape from an Envoy Gateway SecurityPolicy with oidc and/or jwt, with a report of
+# what it could not carry over (docs/migrating-from-envoy-gateway-oidc.md).
+#
 # - The sign-in prefix /_session/ is its own HTTPRoute with no SecurityPolicy: it runs before a session exists. So is the one
 #   path /.well-known/oauth-protected-resource, the metadata (RFC 9728) of a site with a route for callers without a browser
 #   (decision 0040); leave it out for a site without one.
