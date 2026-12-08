@@ -447,9 +447,12 @@ func (a *app) assemble(ctx context.Context, sa *siteApp, doc []byte, serve bool)
 	sa.runners = append(sa.runners, reconcileLoop(sa.tokens, ReconcileEvery, ReconcileJitter))
 	var is []signin.Issuer
 	for _, i := range sf.Issuers {
-		is = append(is, signin.Issuer{ID: i.ID, Label: i.Label, URL: i.Issuer, ClientID: i.Client.ID, Scopes: i.Scopes, WithoutPAR: i.Client.WithoutPAR()})
+		is = append(is, signin.Issuer{ID: i.ID, Label: i.Label, URL: i.Issuer, ClientID: i.Client.ID, Scopes: i.Scopes,
+			WithoutPAR: i.Client.WithoutPAR(), Resources: i.Resources,
+			Endpoints: signin.Endpoints{Authorization: i.Endpoints.Authorization, Token: i.Endpoints.Token, EndSession: i.Endpoints.EndSession}})
 	}
-	h, err := signin.New(ctx, signin.Options{Core: c, Issuers: is, Remember: sf.Remember(), Signer: signer, Identity: &identity})
+	h, err := signin.New(ctx, signin.Options{Core: c, Issuers: is, Remember: sf.Remember(),
+		PostLogoutRedirect: sf.PostLogoutRedirect(), Signer: signer, Identity: &identity})
 	if err != nil {
 		return err
 	}
