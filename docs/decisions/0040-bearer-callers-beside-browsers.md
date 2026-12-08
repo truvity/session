@@ -14,6 +14,7 @@ It keeps the browser path as it is. A route that does not ask for bearer behaves
 - **What session ignores today.** The browser's `Authorization` is stripped on every host, and the site ignores it ([0004](0004-browser-session-contract.md) S8, [0005](0005-tokens-per-api-and-issuers.md), [0011](0011-host-adapter-rules.md)). The check does not read it.
 - **What session already has.** One verifier per issuer, built at start from the issuer's discovery document ([0034](0034-several-issuers-per-site.md)): `internal/signin/signin.go:150` (`idTokens`) and `:151` (`logouts`), made by `oidc.Provider.VerifierContext` of go-oidc from `oidc.NewProvider` at `:131`. The provider keeps the issuer's key set (JWKS) in a remote cache. The check core already has the owned headers (`core/check.go:34`, `OwnedHeaders`), the identity header (`core/identity.go`), the policy input (`core/deps.go:71`, `PolicyInput`) and the audit table (`internal/audit/table.go`).
 - **What the verifier does not check.** go-oidc checks the signature, `iss`, `aud` and `exp`. It does not read the JWS header's `typ`, and it does not look at `iat`. A bearer needs both.
+- **What sluis v1 puts in the `typ` of its access tokens** (read on sluis `master`, 2026-12-08): `JWT`, not `at+jwt`. Its access tokens are JWTs for every client. The code flow and the RFC 8693 exchange both mint them with the OpenID library's `CreateJWT`, which signs with `typ` `JWT` (`third_party/zitadel-oidc/pkg/op/signer.go`, `SignerFromKey`). sluis's own signer fixes the same type for the access and ID-token purposes (`internal/signer/signer.go`, the `typ` map). Nothing in sluis emits `at+jwt`, so a rule that takes `at+jwt` only would refuse every sluis v1 token. Session's conformance stand does not document the `typ` of Keycloak's access tokens.
 
 ## Decision
 
@@ -37,6 +38,12 @@ A route gets a setting that says who may call it. It is separate from the route 
 A bearer is an access token of the site's issuer, verified against the issuer's keys (JWKS). The route declares what it takes:
 
 ```yaml
+issuers:
+  - id: corp
+    # ... as in 0034
+    bearer:
+      typ: JWT                   # the typ of this issuer's access tokens: at+jwt (default, RFC 9068) or JWT
+
 routes:
   - match: /api/
     mode: identity-header
@@ -53,12 +60,14 @@ The check accepts a token only if all of these hold:
 | Signature | A signature of a key in the JWKS of the issuer that `iss` names. Asymmetric algorithms only: never `none`, never an HMAC |
 | `iss` | The identifier of one of the site's issuers ([0034](0034-several-issuers-per-site.md)). A token of any other issuer is refused |
 | `aud` | Contains the route's `bearer.audience`: a declared exchange client of that issuer, which may be the exact `https` resource URL. A token for another audience is refused |
-| `typ` | The JWS header's `typ` is `at+jwt` (RFC 9068). An ID token and any other JWT are refused |
+| `typ` | The JWS header's `typ` is the one the issuer's entry names in `bearer.typ`: `at+jwt` (RFC 9068) by default, and `JWT` for an issuer that does not use RFC 9068, such as sluis v1. Any other `typ` is refused |
+| ID token | A token with a `nonce` or an `at_hash` claim is an ID token and is refused, whatever its `typ` |
 | `exp` | Not past, with a small skew |
 | `iat` and the cap | `iat` is present, is not in the future beyond the skew, and `exp - iat` does not exceed the route's `max_ttl`. A longer token is refused |
 | `sub` | Present |
 
 - **The verifier is the one session already builds per issuer.** Each issuer gets a third verifier from the same provider as `idTokens` and `logouts` (`internal/signin/signin.go:131`, `:150`, `:151`), so it shares the provider's cached JWKS. It sets `SkipClientIDCheck`, because the audience is the route's and not the sign-in client's, and it names the algorithms the issuer publishes. The check reads `typ`, `iat` and the audience itself, because go-oidc does not.
+- **The `typ` is a setting of the issuer, not of the route.** One issuer issues one kind of access token. `bearer.typ` sits in the issuer's entry ([0034](0034-several-issuers-per-site.md)), takes `at+jwt` or `JWT`, and defaults to `at+jwt`. With `JWT` the header no longer tells an access token from an ID token, so two rules do that work. First, the route's `bearer.audience` is an exchange client of the issuer and is never the site's own sign-in client. An ID token's audience is the sign-in client, so it cannot match. **The site file is refused at start when a route's `bearer.audience` equals the `client.id` of any of the site's issuers.** Second, the check refuses a token with a `nonce` or an `at_hash`, which only an ID token carries.
 - **The size.** A token longer than a fixed bound (8 KiB) is refused before any parsing.
 - **No store, no replay record.** The cap on `exp - iat` bounds replay: a stolen token works until it expires, and no longer than `max_ttl` after it was issued. Keeping every `jti` would put a durable write on every request ([0008](0008-audit.md): no usage on the request path).
 - **Revocation** is the issuer's. Dropping the client, or the person's or the workload's group, at the issuer stops new tokens at once. A token already issued works until its `exp`, at most `max_ttl` after `iat`. There is no introspection call.
@@ -102,7 +111,7 @@ Outside this repository. The code pull requests list it again.
 
 - Kernel side: add `authorization` to the ext_authz `headersToExtAuth` (Envoy Gateway's `SecurityPolicy`), and add a route that sends `/.well-known/oauth-protected-resource` to session.
 - Remove the `jwt` filter from a route that session now serves, and take its provider's issuer and audience into the site file.
-- Declare the exchange client at the issuer, and make sure the issuer signs access tokens with `typ` `at+jwt`.
+- Declare the exchange client at the issuer. Set the issuer's `bearer.typ` to the `typ` its access tokens carry (`JWT` for sluis v1; `at+jwt` for an issuer that follows RFC 9068).
 - Publish the catalogue of the release before the image of that release is rolled.
 
 ## Threat model
@@ -116,7 +125,7 @@ The assets are the identity the upstream receives and the route's data. The call
 | A browser tricked into sending a bearer | A browser attaches `Authorization` only when page script sets it, and only for the page's own token. For a cross-origin request the script must pass a CORS preflight first, which a browser never sends credentials on. **The rule: session never answers a preflight permissively. It emits no `Access-Control-*` header, on any route, and a preflight `OPTIONS` carries neither cookie nor bearer, so on a route that needs a credential it is a 401 and the browser blocks the request.** A site that wants cross-origin browser calls to a bearer route sets CORS at the proxy, for named origins and never `*` with credentials, and takes that risk itself. What a hostile page gains by holding its own token is its own identity, not the visitor's |
 | A token for another audience | Refused: `aud` must contain the route's `bearer.audience`. A token meant for another API or another client is refused here. A token whose audience list names several clients works at each of them, so an issuer should mint one audience for each token |
 | An expired or over-long token | `exp` must not be past. `exp - iat` must not exceed the route's `max_ttl` (15 minutes by default), so a token that an issuer made long-lived is refused, not trusted. `iat` must be present and not in the future |
-| The wrong `typ`, and an ID token as an access token | Only `typ` `at+jwt` passes. An ID token has another `typ` and the sign-in client as its audience, so it fails twice. A token that is not signed by a key of the issuer's JWKS fails first |
+| The wrong `typ`, and an ID token as an access token | Only the issuer's `bearer.typ` passes (`at+jwt` by default). On an issuer set to `JWT` (sluis v1) the `typ` does not separate an ID token, so the rest does: the route's audience is an exchange client and is refused at start if it equals a sign-in client's id, so an ID token's audience cannot match it; and a token with `nonce` or `at_hash` is refused. A token not signed by a key of the issuer's JWKS fails first. |
 | The token leaking into logs | The header and the token are never logged, by session or in an error, a metric label, a trace or an audit record. The audit record carries the subject (a pseudonym), the client and the `jti`, never the token. The proxy's access log must not print `Authorization`, and the checklist says so |
 | Path tricks | Route matching runs on the path after the proxy's normalisation, as for every route ([0011](0011-host-adapter-rules.md)): `cleanPath` (`core/check.go`) refuses dot segments, encoded dots, slashes and backslashes, empty segments and a NUL, and the examples normalise and merge before the check. The route is chosen before the caller mode is read, so a path the proxy and the check read differently would give a `bearer` route's rules to the wrong upstream. Keep a `bearer` or `both` route's `match` narrow, and put it before a broader browser route |
 | The issuer's keys unreachable | Fail closed: a token whose key the check cannot fetch is a 503 `{"error":"unavailable"}`, never an allow and never a 401. A token signed by a key already in the cache still verifies until the cache ends |
@@ -127,9 +136,9 @@ The assets are the identity the upstream receives and the route's data. The call
 
 ### Before a site turns on bearer
 
-1. The issuer signs access tokens with `typ` `at+jwt` and carries `iat`, `exp`, `sub`, `aud` and, for groups, a `groups` claim.
+1. The issuer's access tokens are JWTs with `iat`, `exp`, `sub`, `aud` and, for groups, a `groups` claim. Their `typ` is `at+jwt`, or the issuer's entry says `bearer.typ: JWT` (sluis v1). No route's `bearer.audience` is a sign-in client.
 2. The exchange client for the route exists at the issuer, and its tokens live no longer than the route's `max_ttl`.
-3. The route's `bearer.audience` is that client, or the exact resource URL, and no other route shares it.
+3. The route's `bearer.audience` is that client, or the exact resource URL, and it is not the site's sign-in client.
 4. The proxy's `headersToExtAuth` (Envoy) names `authorization`, and the proxy's access log does not print it.
 5. The proxy sets no CORS policy on the route, or sets one for named origins only.
 6. The route's `match` is narrow, and the proxy and the check read the same normalised path.
@@ -142,7 +151,7 @@ The assets are the identity the upstream receives and the route's data. The call
 
 - **The browser path does not change.** The default is `browser`, and a site file without the setting starts and answers as before.
 - **A new contract surface:** the site file's `callers` and `bearer` keys, the audit action `bearer` and its two members, the PRM document, the `WWW-Authenticate` header, and `authorization` in the proxy's list. The pull requests that build it need the deployment's review ([AGENTS.md](../../AGENTS.md)) and say what the deployment must change.
-- **One new dependency on the issuer's token format:** `typ` `at+jwt`, `iat` and a `groups` claim. An issuer that issues access tokens of another `typ` cannot serve a bearer route until it is set to issue `at+jwt`.
+- **One new dependency on the issuer's token format:** access tokens that are JWTs with `iat` and a `groups` claim, and a `typ` the site file names (`at+jwt` or `JWT`). An issuer that issues another `typ` cannot serve a bearer route. sluis v1 works with `bearer.typ: JWT`.
 - **The check does a signature check per bearer request.** The keys are cached in the process, so there is no network call and no store read per request. A bearer route costs less than a browser route (no session read) and has no logout: only expiry ends a token.
 - **Robots and people look alike to the app.** Both arrive as `sub`, `idp` and `groups`. The app that must tell them apart keys on `groups` or on the `sub` the issuer gives a workload.
 - **Implementation follows in two pull requests:** the core (the caller mode, the verifier, the answers, the audit action) and then the adapters and the PRM document.
@@ -162,7 +171,7 @@ None of them is edited here. On acceptance, each Status line gets a pointer to t
 | [0011](0011-host-adapter-rules.md) and [0015](0015-envoy-http-mode-csrf-header-and-step-2-choices.md) | The headers sent to the check gain `authorization` (Envoy `allowed_headers`). The deny answer gains a generic `Headers` field: Envoy gRPC and HTTP carry it (HTTP names `www-authenticate` in `allowed_client_headers`) |
 | [0018](0018-nginx-adapter.md) (not on the owner's list; it holds nginx's markers) | nginx carries the `Headers` value in a marker of the check's 401, and sets `WWW-Authenticate` from it |
 | [0016](0016-exchange-client-and-identity-header.md) and [0035](0035-the-idp-claim.md) | The identity header's claims may come from a verified access token, not only from a session. `idp` is the site's id of the token's issuer. The header's shape does not change |
-| [0034](0034-several-issuers-per-site.md) | Each issuer's verifiers gain a third, for access tokens, from the same provider. `iss` of a bearer picks the issuer. The "session's own issuer for everything after" rule has nothing to say for a bearer: there is no session |
+| [0034](0034-several-issuers-per-site.md) | Each issuer's entry gains `bearer.typ`, and its verifiers gain a third, for access tokens, from the same provider. `iss` of a bearer picks the issuer. The "session's own issuer for everything after" rule has nothing to say for a bearer: there is no session |
 | [0007](0007-policy.md) | The policy input's entities come from the verified token on a bearer request, not from a session item. The shape is the same |
 | [0008](0008-audit.md), [0023](0023-audit-emitter.md) and [0036](0036-atoom-0.9.0-and-the-audit-catalogue.md) | One new action `bearer`, two new members of the product object (`client`, `jti`). 0008's list of events gains the bearer refusal. 0023's "a record carries no token" holds: `jti` is the token's name, not the token. The catalogue is published before the release that emits it |
 
@@ -177,7 +186,9 @@ Checked and not amended: [0026](0026-exchange-targets-what-the-issuer-allows.md)
 | Introspection at the issuer on every request | A network call per request, and a dependency of every call on the issuer. The cap on `exp - iat` bounds the harm for far less |
 | A replay store of `jti` | A durable write per request ([0008](0008-audit.md)). The cap bounds replay |
 | A shorter or fixed cap | The route chooses: a site with a slow robot may raise it, a sensitive route may lower it. 15 minutes is the default |
-| Accept an ID token or any JWT of the issuer | An ID token is for the client that signed the person in, not for a resource. `typ` `at+jwt` and the audience keep the two apart |
+| Accept an ID token or any JWT of the issuer | An ID token is for the client that signed the person in, not for a resource. The audience (an exchange client, never the sign-in client), `nonce` and `at_hash` keep the two apart, and `typ` too where the issuer uses `at+jwt` |
+| `at+jwt` only, no setting | sluis v1 emits `typ` `JWT`, so no site on sluis v1 could use a bearer route. A per-issuer setting keeps the strict default |
+| A `typ` setting on the route | One issuer issues one kind of access token. The setting belongs to the issuer |
 | Verify against any key of any issuer, ignoring `iss` | A token of one issuer would pass at another. `iss` picks the issuer and its keys ([0034](0034-several-issuers-per-site.md)) |
 | Let the cookie stand in when the bearer is bad | A bad token would silently become the person's own session. A presented bearer is judged alone |
 | Answer CORS preflights in session | A permissive answer is the only way a browser could be made to send a bearer cross-origin. session says nothing, and the proxy owns CORS |
@@ -187,7 +198,8 @@ Checked and not amended: [0026](0026-exchange-targets-what-the-issuer-allows.md)
 
 ## Open
 
-- The site-file key names (`callers`, `bearer.audience`, `bearer.max_ttl`) and whether a route may name some of the site's issuers only.
+- sluis v1 may later emit `at+jwt` (a change on the sluis side). Then the setting returns to the default and `bearer.typ: JWT` is dropped from that issuer.
+- The site-file key names (`callers`, the route's `bearer.audience` and `bearer.max_ttl`, the issuer's `bearer.typ`) and whether a route may name some of the site's issuers only.
 - A bearer on a route of mode `exchange` (above).
 - Whether an accepted bearer is an audit record or a metric (above).
 - Whether a path-suffixed PRM document is served for a route whose audience is a resource URL of this site (RFC 9728, section 3.1). The first release serves the one document of the origin.
