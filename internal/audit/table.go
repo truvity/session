@@ -27,7 +27,9 @@ const (
 	// forgotten, revoked or confirmed.
 	ActionSigningKey = "signing-key"
 	// ActionBearer is a bearer token presented on a route that takes one (decision 0040). A refusal is a record with status
-	// failure; the row allows an accepted bearer too, which is counted as a metric until a decision says otherwise.
+	// failure. The row allows an accepted bearer too, status success, but only for an issuer whose entry in the site file says
+	// `bearer.audit: accepted`; otherwise an accepted bearer is the metric allow/bearer, and the issuer audits the token where it
+	// mints it.
 	ActionBearer = "bearer"
 	// ActionSiteErase is the offboarding of a site (decision 0039, D9): `session site erase` deleted the wraps of its seal scope and
 	// every item it kept in the store. It names the site and no subject.

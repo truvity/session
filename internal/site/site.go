@@ -77,11 +77,14 @@ func (f *File) HasLoginIssuer() bool {
 	return false
 }
 
-// IssuerBearer is the issuer's setting for bearer callers: the typ of its access tokens.
+// IssuerBearer is the issuer's settings for bearer callers: the typ of its access tokens, and whether each accepted one is audited.
 type IssuerBearer struct {
 	// Typ is the typ of the JWS header of the issuer's access tokens: at+jwt (RFC 9068, the default) or JWT, for an issuer that
 	// does not use RFC 9068, such as sluis v1.
 	Typ string `yaml:"typ"`
+	// Audit is "accepted" to write an audit record for each bearer of this issuer that session accepts (decision 0040, for an issuer
+	// whose mints are not in the installation's audit). Unset, the default, writes none: an accepted bearer is a metric.
+	Audit string `yaml:"audit"`
 }
 
 // SignIn holds the settings of the sign-in page.
@@ -318,7 +321,7 @@ func (f *File) Rules() (core.Rules, error) {
 	}
 	r := core.Rules{Site: f.Site, Host: f.Host, Idle: idle, Max: maxLife}
 	for _, is := range f.Issuers {
-		r.Issuers = append(r.Issuers, core.SiteIssuer{ID: is.ID, Identifier: is.Issuer, BearerTyp: is.Bearer.Typ, VerifyOnly: !is.CanLogin()})
+		r.Issuers = append(r.Issuers, core.SiteIssuer{ID: is.ID, Identifier: is.Issuer, BearerTyp: is.Bearer.Typ, BearerAudit: is.Bearer.Audit, VerifyOnly: !is.CanLogin()})
 	}
 	clients := map[string]bool{}
 	for _, is := range f.Issuers {

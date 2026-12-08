@@ -37,6 +37,10 @@ const (
 	BearerTypJWT   = "JWT"
 )
 
+// BearerAuditAccepted is the one value of an issuer's `bearer.audit` (decision 0040): the check writes an audit record for each
+// accepted bearer of that issuer. Without the setting an accepted bearer is the metric allow/bearer and nothing more.
+const BearerAuditAccepted = "accepted"
+
 const (
 	// MaxBearerTTL is the cap on a route's bearer.max_ttl, and its default: the longest a token may live, exp - iat.
 	MaxBearerTTL = 15 * time.Minute
@@ -90,6 +94,16 @@ func (r Rules) HasBearerRoutes() bool {
 	for _, rt := range r.Routes {
 		if rt.acceptsBearer() {
 			return true
+		}
+	}
+	return false
+}
+
+// auditsAccepted says that the issuer's entry asks for a record of each accepted bearer (`bearer.audit: accepted`).
+func (r *Rules) auditsAccepted(identifier string) bool {
+	for _, is := range r.Issuers {
+		if is.Identifier == identifier {
+			return is.BearerAudit == BearerAuditAccepted
 		}
 	}
 	return false
@@ -441,8 +455,13 @@ func (c *Core) bearerCheck(ctx context.Context, r Request, route Route, path, ra
 		set[IdentityHeader] = h
 	}
 	d := allow(s, set)
-	// The metric allow/bearer counts the accepted bearers: a robot calls often, and no audit record is made for an accept
-	// (decision 0040, open: a metric, with a record for refusals only).
+	// The metric allow/bearer counts the accepted bearers. An accepted bearer is no audit record at session: the issuer audits the
+	// token where it mints it (decision 0040, the decision of 2026-12-08). Only an issuer whose entry says `bearer.audit: accepted`
+	// has a record of each accepted bearer, for an issuer whose mints the installation's audit does not hold. The record has the
+	// members of a refusal's, with status success, and never the token; a record that cannot be written does not change the answer.
+	if c.rules.auditsAccepted(t.issuer) {
+		c.Emit(ctx, Event{Kind: EventBearer, Subject: t.subject, Issuer: t.issuer, Route: route.Name, Client: t.client, JTI: t.jti})
+	}
 	d.Reason = "bearer"
 	return d
 }

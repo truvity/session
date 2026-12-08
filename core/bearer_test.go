@@ -72,7 +72,10 @@ func bearerRules() core.Rules {
 	}
 }
 
-func newBearerKit(t *testing.T) *bearerKit {
+func newBearerKit(t *testing.T) *bearerKit { return newBearerKitWith(t, nil) }
+
+// newBearerKitWith is newBearerKit over the rules bearerRules gives, changed by change when it is not nil.
+func newBearerKitWith(t *testing.T, change func(*core.Rules)) *bearerKit {
 	t.Helper()
 	k := &bearerKit{}
 	var err error
@@ -86,6 +89,9 @@ func newBearerKit(t *testing.T) *bearerKit {
 	k.jwtVerif = &keyVerifier{pub: &k.key.PublicKey}
 	k.env = newEnv(t, "storetest", func(o *core.Options) {
 		o.Rules = bearerRules()
+		if change != nil {
+			change(&o.Rules)
+		}
 		o.Identity = &fakeSigner{}
 		o.Bearer = map[string]core.BearerVerifier{corpIssuer: k.verifier, jwtIssuer: k.jwtVerif}
 	})
@@ -581,6 +587,7 @@ func TestBadBearerRulesAreRefused(t *testing.T) {
 		"a public route with callers":  route(func(r *core.Route) { r.Mode, r.Bearer = core.ModePublic, core.BearerRoute{} }),
 		"bearer only that redirects":   route(func(r *core.Route) { r.Callers, r.Unauthenticated = core.CallersBearer, core.UnauthenticatedRedirect }),
 		"a bad typ of an issuer":       func() core.Rules { r := bearerRules(); r.Issuers[0].BearerTyp = "jwt"; return r }(),
+		"a bad audit of an issuer":     func() core.Rules { r := bearerRules(); r.Issuers[0].BearerAudit = "all"; return r }(),
 		"bearer and no issuers at all": func() core.Rules { r := bearerRules(); r.Issuers = nil; return r }(),
 	}
 	for name, rules := range cases {
