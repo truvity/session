@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -37,8 +38,8 @@ var RingPurposes = []string{PurposeClientAssertion, PurposeIdentityHeader}
 // RingPurposesFor are the ring purposes of a site: all of them when people sign in at one of its issuers, and without the client
 // assertion's when every issuer is verify-only (decision 0040). A verify-only issuer has no client, so a site of such issuers makes
 // no client assertion and has no ring for one. The client assertion's key is one for the site, never one for each issuer, so a
-// verify-only issuer beside a login issuer changes nothing here. The key slots are the installation's and stay as they are
-// (decision 0039, D4): a verify-only site still has client-assertion keys provisioned but unused.
+// verify-only issuer beside a login issuer changes nothing here. A site declares only the key slots of the purposes it uses
+// (KeySlotsFor), so a verify-only site has no client-assertion slot and no key for one.
 func RingPurposesFor(login bool) []string {
 	if login {
 		return RingPurposes
@@ -115,19 +116,73 @@ func Purposes(sites ...string) []purpose.Declaration {
 	return out
 }
 
-// KeySlots are the signing keys of the sites as --key names them: each slot of each site, with its key port purpose.
+// KeySlots are the signing keys of the sites as --key names them: each slot of each site, with its key port purpose, as for sites
+// that all have a login issuer. An installation declares KeySlotsFor, which leaves out what a site does not use.
 func KeySlots(sites ...string) []atoomx.KeySlot {
-	sign := []purpose.Operation{purpose.Sign}
 	var out []atoomx.KeySlot
 	for _, site := range sites {
-		for _, p := range RingPurposes {
-			for _, l := range Slots {
-				out = append(out, atoomx.KeySlot{Site: site, Slot: SlotName(p, l),
-					Declaration: purpose.Declaration{Name: Slot(p, site, l), Algorithm: purpose.ES256, Operations: sign}})
-			}
+		out = append(out, siteKeySlots(site, true)...)
+	}
+	return out
+}
+
+// KeySlotsFor are the signing keys of the sites as --key names them, each site's by the purposes it uses (RingPurposesFor): the
+// identity header's two slots always, and the client assertion's two only when the site has an issuer people sign in at. The map
+// is the sites, each with whether it has a login issuer (site.File.HasLoginIssuer). The sites come in the order of their names.
+func KeySlotsFor(sites map[string]bool) []atoomx.KeySlot {
+	var out []atoomx.KeySlot
+	for _, site := range slices.Sorted(maps.Keys(sites)) {
+		out = append(out, siteKeySlots(site, sites[site])...)
+	}
+	return out
+}
+
+func siteKeySlots(site string, login bool) []atoomx.KeySlot {
+	sign := []purpose.Operation{purpose.Sign}
+	var out []atoomx.KeySlot
+	for _, p := range RingPurposesFor(login) {
+		for _, l := range Slots {
+			out = append(out, atoomx.KeySlot{Site: site, Slot: SlotName(p, l),
+				Declaration: purpose.Declaration{Name: Slot(p, site, l), Algorithm: purpose.ES256, Operations: sign}})
 		}
 	}
 	return out
+}
+
+// UsedKeyFlags drops from the values of --key those that name a signing slot no site declares, which are for a purpose no site
+// uses: an installation whose issuers are all verify-only has no client assertion, and a deployment that still passes
+// `--key client-assertion-a=awskms` keeps starting. It returns the values to read and the values it dropped. A value with SITE/
+// that names a ring purpose's slot the served site does not declare is refused: the site has no such purpose, and that is a
+// mistake, not a leftover.
+func UsedKeyFlags(values []string, slots []atoomx.KeySlot) (used, dropped []string, err error) {
+	declared, served := map[string]bool{}, map[string]bool{}
+	for _, k := range slots {
+		declared[k.Site+"/"+k.Slot] = true
+		declared[k.Slot] = true
+		served[k.Site] = true
+	}
+	var signing []string
+	for _, p := range RingPurposes {
+		for _, l := range Slots {
+			signing = append(signing, SlotName(p, l))
+		}
+	}
+	for _, v := range values {
+		name, _, _ := strings.Cut(v, "=")
+		site, slot := splitSite(name)
+		switch {
+		case !slices.Contains(signing, slot) || declared[name]:
+			used = append(used, v)
+		case site == "":
+			dropped = append(dropped, v)
+		case served[site]:
+			return nil, nil, fmt.Errorf("--key %q: the site %q declares no %s: its issuers are all verify-only (login: false), so it "+
+				"has no client assertion and no such key", v, site, slot)
+		default:
+			used = append(used, v)
+		}
+	}
+	return used, dropped, nil
 }
 
 // CurrentSlots names the current slot of each ring purpose, by purpose: SlotA or SlotB. A purpose it does not name is on SlotA.

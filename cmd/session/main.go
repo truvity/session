@@ -13,7 +13,7 @@
 //	session ring revoke --purpose PURPOSE --kid KID [--ring-site NAME] [serve flags]  revoke one signing key, at once and for good
 //	session site erase --erase-site NAME [--confirm NAME] [serve flags]  offboard a site: a dry run, or with --confirm erase its seal scope and its store items (decision 0039, D9)
 //	session check --site FILE [--site FILE ...] [--site-publisher [SITE/]KID=FILE ...]  validate site files, and that no host or name is used twice
-//	session purposes [--installation NAME] --site NAME ... [--slot PURPOSE=HH ...]    the key purposes a key driver over a socket declares (decision 0044)
+//	session purposes [--installation NAME] --site NAME ... [--site-file FILE ...] [--slot PURPOSE=HH ...]    the key purposes a key driver over a socket declares (decision 0044)
 //	session from-securitypolicy [--out-dir DIR] FILE...          Envoy Gateway's oidc/jwt SecurityPolicy to a site file and its manifests (decision 0041)
 //	session catalogue [--release V]  the payload of session's AuditCatalogue, for the release V (this binary's by default)
 //	session version

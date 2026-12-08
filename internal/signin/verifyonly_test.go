@@ -192,7 +192,7 @@ func TestAVerifyOnlyIssuerDoesNotCountAmongTheIssuersOfTheSignIn(t *testing.T) {
 }
 
 // A site whose issuers are all verify-only has no sign-in and no client assertion: its key set is the identity header's alone, and
-// the sign-in paths answer 404. (Its client-assertion keys are still provisioned, unused: see the next test.)
+// the sign-in paths answer 404. (It declares no client-assertion key slots: see the next test.)
 func TestASiteOfVerifyOnlyIssuersAloneHasNoSignInAndNoClientAssertion(t *testing.T) {
 	robots := newKeyIssuer(t)
 	k := newSigner(t, "k1")
@@ -226,9 +226,9 @@ func TestASiteOfVerifyOnlyIssuersAloneHasNoSignInAndNoClientAssertion(t *testing
 	}
 }
 
-// The key slots are the installation's (decision 0039, D4): a verify-only site still has client-assertion keys provisioned but
-// unused. What a verify-only site drops is the ring and the client assertion itself: the token block has the identity header's
-// ring alone, and no client assertion is made.
+// KeySlots (every purpose of the sites it names) is what a site with a login issuer declares; a verify-only site declares only the
+// identity header's (KeySlotsFor), and has no ring and makes no client assertion: the token block has the identity header's ring
+// alone.
 func TestAVerifyOnlySiteKeepsItsClientAssertionKeySlotsButHasNoRingForThem(t *testing.T) {
 	names := func(slots []atoomx.KeySlot) string {
 		var n []string

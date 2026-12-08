@@ -5,6 +5,16 @@ What changed in session, newest first. Each entry names the pull request's step 
 
 ## Unreleased
 
+### A site declares only the key purposes it uses
+
+Not breaking. The owner decided on 2026-12-08: a site declares only the purposes it uses. A site whose issuers are all verify-only (`login: false`) uses `identity-header-<site>-a` and `-b` and never `client-assertion-<site>-a` or `-b` (session never read them: `TestAVerifyOnlySiteNeverCallsKMSForItsClientAssertionKeys`). Until now the installation declared all four for every site, so a card driver needed a PIV slot for keys nothing used, and an all-KMS installation had to pass `--key client-assertion-a=awskms` and `-b` for a site that signs no client assertion. Every login site is as before.
+
+- `signin.KeySlotsFor` gives each site's slots by whether it has a login issuer, and `openInstallation` computes the installation's slots from the site files (read once, before the keys are opened; a file that cannot be read declares all four, as before, and its site is not served). `signin.KeySlots(names...)` stays, for sites that all have a login issuer.
+- An installation of verify-only sites alone needs no `--key client-assertion-a|b`. A deployment that still passes one keeps starting: a `--key client-assertion-a|b` (without `SITE/`) that no site uses is ignored, with one info line. Beside a login site it is that site's, as before. `--key SITE/client-assertion-a=...` naming a verify-only site is refused at start, with a message that says why.
+- `session purposes` takes `--site-file FILE` (repeatable, the site file as `session serve` reads it, and `--site-publisher` for a signed one): with the files it declares only the used purposes, so a verify-only site has no client-assertion purpose and the card driver needs no PIV slot for it; every `--site` then needs a file. Without them the output is what it was, all four purposes of each `--site`, and one note on stderr says that a verify-only site declares fewer when its site file is given.
+- Tests: `KeySlotsFor` and `UsedKeyFlags`; an all-verify-only installation on awskms that passes no `--key client-assertion-*` and starts; a stray `--key client-assertion-a=awskms`, ignored with one info line; a login and a verify-only site, the verify-only site declaring no client-assertion slot, and `robots/client-assertion-a=...` refused; `session purposes` with a login and a verify-only site file, and without site files.
+- Docs: `docs/key-rotation.md`, `docs/sites.md` and `docs/design.md` no longer say that an all-KMS installation passes `--key client-assertion-a|b=awskms` for a verify-only site. Records 0039 (D4) and 0040 are amended by a separate documentation change.
+
 ### Docs: record 0040, an accepted bearer is audited where it is minted
 
 No behaviour change. The owner decided on 2026-12-08, and [record 0040](docs/decisions/0040-bearer-callers-beside-browsers.md#decision-of-2026-12-08-the-accepted-bearer-is-audited-where-it-is-minted) now says: audit at mint, not per request. A token the site's own issuer mints for a machine caller is audited once, by the issuer, when it issues it. Session keeps a refused bearer as a record of the action `bearer`, a policy denial as `denied`, and an accepted bearer as the metric `allow/bearer`, as it does today.
