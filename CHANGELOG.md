@@ -5,6 +5,10 @@ What changed in session, newest first. Each entry names the pull request's step 
 
 ## Unreleased
 
+### Tests: the store-failure test no longer races its own setup
+
+No behaviour change. `TestStoreFailureIs503` signed in under the 150 ms store timeout that it sets to provoke the failure, so on a loaded machine the sign-in itself ran out of time and the test failed before it reached the 503 checks (issue #61). The sign-in now runs on the default store timeout, and only the two checks run on a second core with the short one (`env.withStoreTimeout`, over the same store, sealer, audit and clock). What the test asserts is unchanged: a store that is down, and a store that is slow, are each answered with 503, and counted.
+
 ### A site declares only the key purposes it uses
 
 Not breaking. The owner decided on 2026-12-08: a site declares only the purposes it uses. A site whose issuers are all verify-only (`login: false`) uses `identity-header-<site>-a` and `-b` and never `client-assertion-<site>-a` or `-b` (session never read them: `TestAVerifyOnlySiteNeverCallsKMSForItsClientAssertionKeys`). Until now the installation declared all four for every site, so a card driver needed a PIV slot for keys nothing used, and an all-KMS installation had to pass `--key client-assertion-a=awskms` and `-b` for a site that signs no client assertion. Every login site is as before.
