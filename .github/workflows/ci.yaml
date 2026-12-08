@@ -70,6 +70,28 @@ jobs:
       - uses: truvity/ci-actions/setup-devbox@82e404675ef3f826755e2939d1072cddcd07ed26 # v3.9.0
       - run: devbox run -- just test-conformance
 
+  # The off-node proof of the tier-0 core-node shape (decision 0044): the store and the keys as processes of their own over UNIX
+  # sockets (a three-voter rqlite cluster, atoom's rqlite store and software key drivers, in containers), the conformance suite on
+  # them, and the real binary's memory, latency and the leader's death. Its figures are on the job's summary.
+  socket-drivers:
+    name: socket drivers (rqlite cluster, off node)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: truvity/ci-actions/setup-devbox@82e404675ef3f826755e2939d1072cddcd07ed26 # v3.9.0
+      - run: devbox run -- just test-socket-drivers
+        env:
+          SESSION_TEST_REPORT_OUT: ${{ runner.temp }}/socket-drivers-figures.md
+      - name: Figures on the summary
+        if: ${{ always() }}
+        run: |
+          if [ -s "$RUNNER_TEMP/socket-drivers-figures.md" ]; then
+            { echo "### Off-node proof: session on rqlite and key drivers over sockets"; cat "$RUNNER_TEMP/socket-drivers-figures.md"; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   vuln:
     name: known vulnerabilities
     runs-on: ubuntu-24.04
@@ -84,7 +106,7 @@ jobs:
   check:
     name: check
     if: ${{ always() }}
-    needs: [lint, test, integration, conformance, vuln]
+    needs: [lint, test, integration, conformance, socket-drivers, vuln]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

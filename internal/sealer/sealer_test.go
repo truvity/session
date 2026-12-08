@@ -8,8 +8,11 @@ import (
 	"strings"
 	"testing"
 
+	"connectrpc.com/connect"
+
 	"github.com/truvity/atoom/blocks/seal"
 	"github.com/truvity/atoom/key/awskms"
+	keyv1 "github.com/truvity/atoom/key/gen/atoom/key/v1alpha1"
 
 	"github.com/truvity/session/core"
 	"github.com/truvity/session/internal/atoomx"
@@ -75,7 +78,7 @@ func TestTheWrapsLiveInSessionsStore(t *testing.T) {
 	items, stop := mem.Client()
 	t.Cleanup(stop)
 	open := func() *sealer.Block {
-		keys, err := atoomx.SoftwareKeys(dir, sealer.KeyPurposes())
+		keys, err := atoomx.SoftwareKeys(dir, sealer.KeyPurposes("docs"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -131,17 +134,17 @@ func TestTheWrappingKeyOnAWSKMS(t *testing.T) {
 	items, stop := storetest.New(nil).Client()
 	t.Cleanup(stop)
 	open := func() *sealer.Block {
-		choices, err := atoomx.ParseKeyChoices([]string{"wrapping=awskms"}, sealer.KeySlots())
+		choices, err := atoomx.ParseKeyChoices([]string{"wrapping=awskms"}, sealer.KeySlots("docs"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		ks, err := atoomx.OpenKeys(atoomx.KeyOptions{Slots: sealer.KeySlots(), Choices: choices, AliasPrefix: "session", Installation: "docs",
+		ks, err := atoomx.OpenKeys(atoomx.KeyOptions{Slots: sealer.KeySlots("docs"), Choices: choices, AliasPrefix: "session", Installation: "docs",
 			KMS: func() (awskms.API, error) { return fake, nil }})
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(ks.Stop)
-		b, err := sealer.Open(ctx, sealer.Options{Keys: ks.For(sealer.WrappingPurpose), Items: items, Installation: "session/docs", Site: "docs"})
+		b, err := sealer.Open(ctx, sealer.Options{Keys: ks.For(sealer.WrappingPurpose("docs")), Items: items, Installation: "session/docs", Site: "docs"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -170,14 +173,14 @@ func TestTheWrappingKeyOnAWSKMS(t *testing.T) {
 	// A KMS key that is not a key-agreement key fails the start.
 	other := kmstest.New()
 	other.AddKeyP384("alias/session/docs/wrapping")
-	choices, _ := atoomx.ParseKeyChoices([]string{"wrapping=awskms"}, sealer.KeySlots())
-	ks, err := atoomx.OpenKeys(atoomx.KeyOptions{Slots: sealer.KeySlots(), Choices: choices, AliasPrefix: "session", Installation: "docs",
+	choices, _ := atoomx.ParseKeyChoices([]string{"wrapping=awskms"}, sealer.KeySlots("docs"))
+	ks, err := atoomx.OpenKeys(atoomx.KeyOptions{Slots: sealer.KeySlots("docs"), Choices: choices, AliasPrefix: "session", Installation: "docs",
 		KMS: func() (awskms.API, error) { return other, nil }})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(ks.Stop)
-	if _, err := sealer.Open(ctx, sealer.Options{Keys: ks.For(sealer.WrappingPurpose), Items: items, Installation: "session/docs", Site: "docs"}); err == nil {
+	if _, err := sealer.Open(ctx, sealer.Options{Keys: ks.For(sealer.WrappingPurpose("docs")), Items: items, Installation: "session/docs", Site: "docs"}); err == nil {
 		t.Fatal("a signing key served as the wrapping key")
 	}
 }
@@ -247,7 +250,7 @@ func TestTwoSitesShareTheWrappingKeyAndNothingElse(t *testing.T) {
 	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: the key driver wants its state directory private
 		t.Fatal(err)
 	}
-	keys, err := atoomx.SoftwareKeys(dir, sealer.KeyPurposes())
+	keys, err := atoomx.SoftwareKeys(dir, sealer.KeyPurposes("vendor"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,5 +332,50 @@ func TestTheEraseRulesAllowTheOneSitesEraseOnly(t *testing.T) {
 	}
 	if _, err := sealer.Erase(ctx, sealer.EraseOptions{Site: "Docs"}); err == nil {
 		t.Fatal("a site name that is not one")
+	}
+}
+
+// Decision 0044: the wrapping key's purpose is the installation's, wrapping-<installation>, so two installations (or session and
+// another client) on one key driver do not share a key; a block whose installation the driver did not declare is refused.
+func TestTwoInstallationsOnOneKeyDriverHaveTheirOwnWrappingKeys(t *testing.T) {
+	ctx := context.Background()
+	if got := sealer.WrappingPurpose("vendor"); got != "wrapping-vendor" {
+		t.Fatalf("the purpose %q", got)
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: the key driver wants its state directory private
+		t.Fatal(err)
+	}
+	keys, err := atoomx.SoftwareKeys(dir, append(sealer.KeyPurposes("one"), sealer.KeyPurposes("two")...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(keys.Stop)
+	items, stop := storetest.New(nil).Client()
+	t.Cleanup(stop)
+	for _, inst := range []string{"one", "two"} {
+		b, err := sealer.Open(ctx, sealer.Options{Keys: keys.Keys, Items: items, Installation: sealer.InstallationPrefix + inst, Site: "docs"})
+		if err != nil {
+			t.Fatalf("installation %s: %v", inst, err)
+		}
+		t.Cleanup(b.Stop)
+	}
+	pub := func(inst string) []byte {
+		r, err := keys.Keys.PublicKey(ctx, connect.NewRequest(&keyv1.PublicKeyRequest{Purpose: sealer.WrappingPurpose(inst)}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Msg.GetSpkiDer()
+	}
+	if bytes.Equal(pub("one"), pub("two")) {
+		t.Fatal("two installations share one wrapping key")
+	}
+	// A driver that declared only another installation's wrapping key does not serve this one's block.
+	only, err := atoomx.SoftwareKeys(t.TempDir(), sealer.KeyPurposes("other"))
+	if err == nil {
+		t.Cleanup(only.Stop)
+		if _, err := sealer.Open(ctx, sealer.Options{Keys: only.Keys, Items: items, Installation: sealer.InstallationPrefix + "one", Site: "docs"}); err == nil {
+			t.Fatal("the block of one started on the wrapping key of other")
+		}
 	}
 }

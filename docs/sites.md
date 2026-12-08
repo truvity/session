@@ -62,7 +62,7 @@ A site leaves an installation when its contract ends, or when it is promoted to 
 1. Remove `--site NAME` from the flags, the document `site-NAME` from the source, and the site's route from the Gateway (or move it, if the site is promoted).
 2. Restart every replica, and wait until none of the old ones runs. `session_site_up{site="NAME"}` disappears from the metrics.
 
-**The command.** `session site erase` takes the flags of `session serve` of the installation **after** the site left it (the same `--dynamodb-table`, `--installation`, `--key wrapping=...`, `--key-dir`, audit switch and `--site` for the sites that stay), and `--erase-site NAME`. It runs where the service runs, with its role, so it needs no new right.
+**The command.** `session site erase` takes the flags of `session serve` of the installation **after** the site left it (the same `--dynamodb-table` or `--store-socket`, `--installation`, `--key wrapping=...`, `--key-dir`, audit switch and `--site` for the sites that stay), and `--erase-site NAME`. It runs where the service runs, with its role, so it needs no new right.
 
 ```text
 session site erase --erase-site docs --installation vendor --site wiki \

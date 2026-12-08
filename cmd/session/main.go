@@ -5,14 +5,15 @@
 // On AWS Lambda, the sign-in function is `session serve` behind the Lambda Web Adapter (decision 0012), and the API Gateway
 // authorizer is `session authorizer`, a native Go handler of the same check (decision 0014).
 //
-//	session serve --config-dir DIR|--source-appconfig APP/ENV[/PROFILE] --dynamodb-table NAME [--site NAME ... --installation NAME]
-//	              [--key-dir DIR] [--key [SITE/]SLOT=DRIVER[:KEY] ...] [--signing-slot [SITE/]PURPOSE=a|b ...]
+//	session serve --config-dir DIR|--source-appconfig APP/ENV[/PROFILE] --dynamodb-table NAME|--store-socket PATH [--site NAME ... --installation NAME]
+//	              [--key-dir DIR] [--key-socket PATH] [--key [SITE/]SLOT=DRIVER[:KEY] ...] [--signing-slot [SITE/]PURPOSE=a|b ...]
 //	              --audit-socket PATH|--audit-nats URL ...|--audit-sqs QUEUE_URL|--audit-stdout [flags]
 //	session authorizer --config-dir DIR|--source-appconfig APP/ENV[/PROFILE] --dynamodb-table NAME [...]   the API Gateway Lambda authorizer (a Lambda function only)
 //	session ring show [--ring-site NAME] [serve flags]           the signing keys' rings (decisions 0038 and 0039)
 //	session ring revoke --purpose PURPOSE --kid KID [--ring-site NAME] [serve flags]  revoke one signing key, at once and for good
 //	session site erase --erase-site NAME [--confirm NAME] [serve flags]  offboard a site: a dry run, or with --confirm erase its seal scope and its store items (decision 0039, D9)
 //	session check --site FILE [--site FILE ...] [--site-publisher [SITE/]KID=FILE ...]  validate site files, and that no host or name is used twice
+//	session purposes [--installation NAME] --site NAME ... [--slot PURPOSE=HH ...]    the key purposes a key driver over a socket declares (decision 0044)
 //	session from-securitypolicy [--out-dir DIR] FILE...          Envoy Gateway's oidc/jwt SecurityPolicy to a site file and its manifests (decision 0041)
 //	session catalogue [--release V]  the payload of session's AuditCatalogue, for the release V (this binary's by default)
 //	session version
@@ -67,6 +68,8 @@ func main() {
 		err = siteCommand(os.Args[2:], os.Stdout)
 	case "check":
 		err = check(os.Args[2:])
+	case "purposes":
+		err = purposesCmd(os.Args[2:], os.Stdout)
 	case "catalogue":
 		err = catalogue(os.Args[2:], os.Stdout)
 	case "from-securitypolicy":
@@ -83,7 +86,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: session serve|authorizer|ring|site|check|catalogue|from-securitypolicy|version (session <command> -h for its flags)")
+	fmt.Fprintln(os.Stderr, "usage: session serve|authorizer|ring|site|check|catalogue|purposes|from-securitypolicy|version (session <command> -h for its flags)")
 	os.Exit(2)
 }
 
@@ -165,6 +168,7 @@ type serveFlags struct {
 	configDir, sourceAppConfig       string
 	keyDir, auditScope               string
 	table, endpoint                  string
+	storeSocket, keySocket           string
 	listen, admin                    string
 	checkGRPC, checkHTTP, checkNginx string
 	storeTimeout, exchangeTimeout    time.Duration
@@ -195,7 +199,7 @@ func commonFlags(fs *flag.FlagSet, f *serveFlags) {
 		"public key in PEM, KID the kid its signatures name. Once any is given, every site file must be a signed document of the kind SessionSite, "+
 		"verified under the keys pinned for its site (SITE/, else the keys without SITE/); an unsigned or wrongly signed file leaves that site unserved. "+
 		"Without the flag a site file is the YAML, as before")
-	fs.StringVar(&f.installation, "installation", "", "the installation's name: the seal block's installation is session/NAME and the wrapping key's "+
+	fs.StringVar(&f.installation, "installation", "", "the installation's name: the seal block's installation is session/NAME, the wrapping key's purpose is wrapping-NAME and its "+
 		"alias alias/<kms-alias-prefix>/NAME/wrapping. Required with two or more sites; with one it is the site's name")
 	fs.IntVar(&f.siteMaxInflight, "site-max-inflight", 0, "the most checks in flight for one site; a site over it answers 503 for its own requests only. "+
 		"0 is no cap")
@@ -229,7 +233,12 @@ func commonFlags(fs *flag.FlagSet, f *serveFlags) {
 		"no writer receives them; exactly one of the four audit switches")
 	fs.StringVar(&f.auditScope, "audit-scope", "", "the scope of the security-audit log, a label of the installation (unset is local); "+
 		"nothing in session decides by its value")
-	fs.StringVar(&f.table, "dynamodb-table", "", "the DynamoDB table of the store driver")
+	fs.StringVar(&f.table, "dynamodb-table", "", "the DynamoDB table of the store driver; exactly one of --dynamodb-table and --store-socket")
+	fs.StringVar(&f.storeSocket, "store-socket", "", "the UNIX socket of a store driver that runs as a process of its own (atoom's store-rqlite serve --socket), "+
+		"in place of the DynamoDB driver in this process; exactly one of --dynamodb-table and --store-socket (decision 0044)")
+	fs.StringVar(&f.keySocket, "key-socket", "", "the UNIX socket of a key driver that runs as a process of its own (atoom's key/software or key/yubikeypiv thin main): "+
+		"every key slot that --key does not name is on it, and --key SLOT=socket names one; the driver must declare the purposes of `session purposes`; "+
+		"session is one more client of it and holds no key (decision 0044)")
 	fs.StringVar(&f.endpoint, "dynamodb-endpoint", "", "a DynamoDB endpoint other than AWS's (DynamoDB Local)")
 	fs.DurationVar(&f.storeTimeout, "store-timeout", core.DefaultStoreTimeout, "the timeout of every store call; shorter than the proxy's timeout for the check")
 	fs.DurationVar(&f.exchangeTimeout, "exchange-timeout", core.DefaultExchangeTimeout,
@@ -240,14 +249,45 @@ func (f serveFlags) required() error {
 	if _, err := f.sourceChoice(); err != nil {
 		return err
 	}
-	if f.table == "" {
-		return errors.New("--dynamodb-table is required")
+	if err := f.storeChoice(); err != nil {
+		return err
+	}
+	if err := f.keyChoice(); err != nil {
+		return err
 	}
 	if _, err := f.siteNames(); err != nil {
 		return err
 	}
 	if f.siteMaxInflight < 0 {
 		return errors.New("--site-max-inflight is not negative")
+	}
+	return nil
+}
+
+// storeChoice is the store driver the flags select: exactly one of --dynamodb-table (atoom's store/dynamodb in this process) and
+// --store-socket (a store driver over a UNIX socket, decision 0044). The DynamoDB endpoint belongs to the table.
+func (f serveFlags) storeChoice() error {
+	switch {
+	case f.table != "" && f.storeSocket != "":
+		return errors.New("--dynamodb-table and --store-socket are both given: name one store driver")
+	case f.table == "" && f.storeSocket == "":
+		return errors.New("--dynamodb-table or --store-socket is required: the store driver in this process, or the socket of one")
+	case f.storeSocket != "" && f.endpoint != "":
+		return errors.New("--dynamodb-endpoint is given with --store-socket: it belongs to --dynamodb-table")
+	}
+	return nil
+}
+
+// keyChoice refuses a --key SLOT=socket without the socket to dial. --key-socket makes the socket the driver of every slot --key
+// does not name.
+func (f serveFlags) keyChoice() error {
+	if f.keySocket != "" {
+		return nil
+	}
+	for _, v := range f.keys {
+		if _, spec, _ := strings.Cut(v, "="); spec == atoomx.DriverSocket {
+			return fmt.Errorf("--key %q is on the socket driver and --key-socket is not given", v)
+		}
 	}
 	return nil
 }

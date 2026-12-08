@@ -404,9 +404,9 @@ var scenarios = []scenario{
 
 	{name: "store outage: 503, never an allow", where: localOnly,
 		why: "local only: a deployed site's store cannot be taken down from the test", run: func(t *testing.T, x *target, b *tab) {
-			x.st.mem.Down.Store(true)
+			x.st.drivers.down.Store(true)
 			r := b.fetch(t, "GET", "/app/x", nil)
-			x.st.mem.Down.Store(false)
+			x.st.drivers.down.Store(false)
 			if r.Status != http.StatusServiceUnavailable || r.Body != x.h.unavailable {
 				t.Fatalf("store down: %+v, want the body %q", r, x.h.unavailable)
 			}

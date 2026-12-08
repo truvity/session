@@ -100,7 +100,7 @@ func (s *eraseStand) keysUnder(prefix string) []string {
 // opens says whether a fresh seal block over the installation's wrapping key and store opens what the site sealed.
 func (s *eraseStand) opens(t *testing.T, site string) bool {
 	t.Helper()
-	keys, err := atoomx.OpenKeys(atoomx.KeyOptions{Slots: append(sealer.KeySlots(), signin.KeySlots(s.sites...)...), StateDir: s.keyDir, AliasPrefix: "session", Installation: "vendor"})
+	keys, err := atoomx.OpenKeys(atoomx.KeyOptions{Slots: append(sealer.KeySlots("vendor"), signin.KeySlots(s.sites...)...), StateDir: s.keyDir, AliasPrefix: "session", Installation: "vendor"})
 	if err != nil {
 		t.Fatal(err)
 	}
