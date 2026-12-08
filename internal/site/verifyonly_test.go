@@ -91,18 +91,24 @@ func TestABrowserRouteOnASiteWithNoLoginIssuerIsRefused(t *testing.T) {
 	}
 }
 
-func TestAVerifyOnlyIssuerHasNoClientScopesOrLabel(t *testing.T) {
+func TestAVerifyOnlyIssuerHasNoClientScopesLabelResourcesOrEndpoints(t *testing.T) {
 	cases := map[string]string{
 		"a client":       verifyOnlyIssuer + "    client:\n      id: session-docs\n      auth: private_key_jwt\n",
 		"a client's par": verifyOnlyIssuer + "    client:\n      par: unavailable\n",
 		"scopes":         verifyOnlyIssuer + "    scopes: [openid]\n",
 		"a label":        verifyOnlyIssuer + "    label: Robots\n",
+		"resources":      verifyOnlyIssuer + "    resources: [https://api.example.test/]\n",
+		"endpoints":      verifyOnlyIssuer + "    endpoints:\n      token: https://robots.example.test/token\n",
 	}
 	for name, issuer := range cases {
 		_, err := site.Parse([]byte(withVerifyOnly(issuer)))
 		if err == nil || !strings.Contains(err.Error(), "login: false") {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+	// A site-wide sign-in setting stays allowed: it is the site's, not the issuer's (decision 0043).
+	if _, err := site.Parse([]byte(strings.Replace(withVerifyOnly(verifyOnlyIssuer), "session:", "signin:\n  remember_choice: 720h\n  post_logout_redirect: none\nsession:", 1))); err != nil {
+		t.Errorf("signin settings beside a verify-only issuer: %v", err)
 	}
 	// The client is named in the message, so the person finds it.
 	_, err := site.Parse([]byte(withVerifyOnly(cases["a client"])))

@@ -213,7 +213,7 @@ func (f *File) Remember() time.Duration {
 }
 
 // checkIssuers checks the issuers: one or more, each id and issuer identifier once; each issuer that people sign in at with its
-// label, client and scopes, and each verify-only issuer (login: false) with none of them.
+// label, client and scopes, and each verify-only issuer (login: false) with none of them, and with no resources or endpoints.
 func (f *File) checkIssuers() []error {
 	var errs []error
 	if f.OldIssuer != nil || f.OldClient != nil || f.OldScopes != nil {
@@ -268,7 +268,7 @@ func (f *File) checkIssuers() []error {
 }
 
 // verifyOnlyErrors are what is wrong with the entry of a verify-only issuer (login: false): it is only there to vouch for bearer
-// tokens, so a client, scopes or a label is a setting for a sign-in that never happens (decision 0040).
+// tokens, so a client, scopes, a label, resources or endpoints is a setting for a sign-in that never happens (decision 0040).
 func verifyOnlyErrors(at string, is Issuer) []error {
 	var errs []error
 	if is.Client != (Client{}) {
@@ -280,6 +280,14 @@ func verifyOnlyErrors(at string, is Issuer) []error {
 	}
 	if is.Label != "" {
 		errs = append(errs, fmt.Errorf("%s.label: not allowed with login: false; a verify-only issuer is not on the sign-in page", at))
+	}
+	if len(is.Resources) > 0 {
+		errs = append(errs, fmt.Errorf("%s.resources: not allowed with login: false; they are sent on the authorization request of a "+
+			"sign-in, and nobody signs in at a verify-only issuer", at))
+	}
+	if is.Endpoints != (Endpoints{}) {
+		errs = append(errs, fmt.Errorf("%s.endpoints: not allowed with login: false; they replace the endpoints of a sign-in, and a "+
+			"verify-only issuer's discovery is read for its jwks_uri alone", at))
 	}
 	return errs
 }
