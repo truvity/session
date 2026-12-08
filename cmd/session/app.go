@@ -307,7 +307,14 @@ type signing struct {
 // block over it and the site's audit emitter: what serve, the authorizer and `session ring` share. Its closers go to s. The
 // start of the seal block ensures every key of the site, so a missing or wrong key fails this site's load and no other.
 func (a *app) openSigning(ctx context.Context, s *siteApp, bundle string) (*signing, error) {
-	tokens := signin.TokenPurposes(s.name, a.current[s.name])
+	// A site whose issuers are all verify-only (login: false) has no client, so no client-assertion ring (decision 0040). Its key
+	// slots are the installation's and stay declared (decision 0039, D4), so its client-assertion keys are provisioned and unused.
+	login := s.file.HasLoginIssuer()
+	if _, named := a.current[s.name][signin.PurposeClientAssertion]; named && !login {
+		return nil, fmt.Errorf("--signing-slot %s: the site's issuers are all verify-only (login: false), so it has no client assertion "+
+			"and no such ring", signin.PurposeClientAssertion)
+	}
+	tokens := signin.TokenPurposesFor(s.name, a.current[s.name], login)
 	for _, p := range tokens {
 		slog.Info("ring", "site", s.name, "purpose", p.Name, "current", p.Ring.Current)
 	}
@@ -424,9 +431,17 @@ func (a *app) assemble(ctx context.Context, sa *siteApp, doc []byte, serve bool)
 	if err != nil {
 		return err
 	}
-	// One exchange client for each issuer (decision 0034): a session's exchange and refresh go to its own issuer.
+	if !sf.HasLoginIssuer() {
+		// Every issuer is verify-only: the site makes no client assertion, and the token block has no ring for one.
+		signer = signin.Signer{}
+	}
+	// One exchange client for each issuer that people sign in at (decision 0034): a session's exchange and refresh go to its own
+	// issuer. A verify-only issuer has no client and no exchange (decision 0040).
 	issuers := map[string]core.Issuer{}
 	for _, is := range sf.Issuers {
+		if !is.CanLogin() {
+			continue
+		}
 		ex, err := exchange.New(ctx, exchange.Options{Issuer: is.Issuer, ClientID: is.Client.ID, Asserter: signer})
 		if err != nil {
 			return fmt.Errorf("issuer %s: %w", is.ID, err)
@@ -447,6 +462,10 @@ func (a *app) assemble(ctx context.Context, sa *siteApp, doc []byte, serve bool)
 	sa.runners = append(sa.runners, reconcileLoop(sa.tokens, ReconcileEvery, ReconcileJitter))
 	var is []signin.Issuer
 	for _, i := range sf.Issuers {
+		if !i.CanLogin() {
+			is = append(is, signin.Issuer{ID: i.ID, URL: i.Issuer, VerifyOnly: true})
+			continue
+		}
 		is = append(is, signin.Issuer{ID: i.ID, Label: i.Label, URL: i.Issuer, ClientID: i.Client.ID, Scopes: i.Scopes,
 			WithoutPAR: i.Client.WithoutPAR(), Resources: i.Resources,
 			Endpoints: signin.Endpoints{Authorization: i.Endpoints.Authorization, Token: i.Endpoints.Token, EndSession: i.Endpoints.EndSession}})
