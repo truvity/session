@@ -106,7 +106,22 @@ type RealmSpec struct {
 	// Audiences are API clients that the client may exchange its access token for (Keycloak's standard token exchange): each
 	// is made as a client with no flow of its own, and the client's access tokens carry it and the client itself in aud.
 	Audiences []string
+	// Robots are clients without a browser, for the bearer routes (decision 0040).
+	Robots []Robot
 }
+
+// Robot is a client that gets an access token with the client credentials grant: no person, no browser. Its tokens name Audience
+// in aud and carry the groups Groups (a fixed claim: the client has no user to be a member of any), live Lifespan seconds
+// (Keycloak's own 5 minutes when 0), and have the typ at+jwt in the JWS header when RFC9068 is set (RFC 9068), JWT otherwise.
+type Robot struct {
+	ClientID, Secret, Audience string
+	Groups                     []string
+	Lifespan                   int
+	RFC9068                    bool
+}
+
+// TokenURL is the issuer's token endpoint: Keycloak's, by the realm's name.
+func TokenURL(issuer string) string { return issuer + "/protocol/openid-connect/token" }
 
 // Realm makes a realm with one confidential client that authenticates with private_key_jwt (ES256, the key given inline as
 // a JWKS, or read from JWKSURL), must use PAR and PKCE S256, and has a groups claim; and the people. It removes the realm at the end of the test.
@@ -171,6 +186,28 @@ func (k *Keycloak) Realm(t *testing.T, s RealmSpec) string {
 			clients = append(clients, map[string]any{"clientId": aud, "protocol": "openid-connect", "enabled": true,
 				"publicClient": false, "standardFlowEnabled": false, "directAccessGrantsEnabled": false})
 		}
+	}
+	for _, r := range s.Robots {
+		groupsJSON, err := json.Marshal(r.Groups)
+		if err != nil {
+			t.Fatal(err)
+		}
+		attrs := map[string]string{"access.token.header.type.rfc9068": fmt.Sprint(r.RFC9068)}
+		if r.Lifespan > 0 {
+			attrs["access.token.lifespan"] = fmt.Sprint(r.Lifespan)
+		}
+		clients = append(clients, map[string]any{
+			"clientId": r.ClientID, "protocol": "openid-connect", "enabled": true, "publicClient": false,
+			"clientAuthenticatorType": "client-secret", "secret": r.Secret, "serviceAccountsEnabled": true,
+			"standardFlowEnabled": false, "directAccessGrantsEnabled": false, "attributes": attrs,
+			"protocolMappers": []map[string]any{
+				{"name": "audience", "protocol": "openid-connect", "protocolMapper": "oidc-audience-mapper",
+					"config": map[string]string{"included.custom.audience": r.Audience, "access.token.claim": "true", "id.token.claim": "false"}},
+				{"name": "groups", "protocol": "openid-connect", "protocolMapper": "oidc-hardcoded-claim-mapper",
+					"config": map[string]string{"claim.name": "groups", "claim.value": string(groupsJSON), "jsonType.label": "JSON",
+						"access.token.claim": "true", "id.token.claim": "false", "userinfo.token.claim": "false"}},
+			},
+		})
 	}
 	clients = append([]map[string]any{{
 		"clientId": s.ClientID, "protocol": "openid-connect", "enabled": true, "publicClient": false,

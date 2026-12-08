@@ -2,17 +2,20 @@
 // and the HTTP service. They translate between Envoy and the check core and decide nothing themselves.
 //
 // gRPC: the allow answer sets headers and removes the owned ones with headers_to_remove, so a browser-sent Authorization or
-// Cookie is removed, not left empty; Set-Cookie goes in response_headers_to_add. A deny carries its status, headers and body.
+// Cookie is removed, not left empty; Set-Cookie goes in response_headers_to_add. A deny carries its status, headers (Location,
+// Content-Type, Set-Cookie, and the decision's own Headers, WWW-Authenticate of a bearer route's 401) and body.
 //
 // HTTP: the check gets the original method, the path after the service's path prefix and the headers Envoy lets through. An
 // allow is a 200 whose headers Envoy copies to the upstream request (allowed_upstream_headers); the headers to remove are
 // named in x-envoy-auth-headers-to-remove, which Envoy applies to the upstream request. A deny is its status, Location,
-// Content-Type and body (allowed_client_headers); Envoy keeps a 503's status but not its body.
+// Content-Type, WWW-Authenticate and body (allowed_client_headers); Envoy keeps a 503's status but not its body.
 package envoy
 
 import (
 	"context"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 
 	corev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
@@ -76,6 +79,13 @@ func (g *GRPC) Check(ctx context.Context, req *authv3.CheckRequest) (*authv3.Che
 	for _, c := range d.SetCookies {
 		den.Headers = append(den.Headers, header("set-cookie", c, true))
 	}
+	// The decision's own response headers (WWW-Authenticate of a bearer route's 401, decision 0040), each value appended. In name
+	// order, so the answer is the same each time.
+	for _, k := range slices.Sorted(maps.Keys(d.Headers)) {
+		for _, v := range d.Headers[k] {
+			den.Headers = append(den.Headers, header(k, v, true))
+		}
+	}
 	code := codes.PermissionDenied
 	if d.Outcome == core.Unavailable {
 		code = codes.Unavailable
@@ -131,6 +141,12 @@ func (a *HTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if d.ContentType != "" {
 		w.Header().Set("Content-Type", d.ContentType)
+	}
+	// The decision's own response headers (decision 0040); the example's allowed_client_headers names www-authenticate.
+	for k, vs := range d.Headers {
+		for _, v := range vs {
+			w.Header().Add(k, v)
+		}
 	}
 	w.WriteHeader(d.Status)
 	_, _ = w.Write(d.Body)

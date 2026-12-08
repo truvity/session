@@ -606,3 +606,24 @@ func TestBearerDefaults(t *testing.T) {
 		t.Fatalf("%+v %+v", r.Routes, r.Issuers)
 	}
 }
+
+// The protected resource metadata (RFC 9728): the site's origin, the identifiers of its issuers in the file's order, the header as
+// the way a token is sent; and none for a site with no route that takes a bearer.
+func TestTheProtectedResourceMetadata(t *testing.T) {
+	k := newBearerKit(t)
+	doc, ok := k.core.ProtectedResource()
+	want := `{"resource":"https://docs.example.test","authorization_servers":["` + corpIssuer + `","` + jwtIssuer + `"],"bearer_methods_supported":["header"]}`
+	if !ok || string(doc) != want {
+		t.Fatalf("got %s %v\nwant %s", doc, ok, want)
+	}
+	// It is what the challenge points at.
+	if got := k.core.PRMURL(); got != prmURL {
+		t.Fatalf("PRMURL %q", got)
+	}
+	browserOnly := newEnv(t, "storetest", func(o *core.Options) {
+		o.Rules = core.Rules{Site: "docs", Host: "docs.example.test", Issuers: bearerRules().Issuers, Routes: []core.Route{{Prefix: "/", Mode: core.ModeSession}}}
+	})
+	if doc, ok := browserOnly.core.ProtectedResource(); ok || doc != nil {
+		t.Fatalf("a site with no bearer route has a document: %s", doc)
+	}
+}

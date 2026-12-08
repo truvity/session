@@ -48,13 +48,32 @@ import (
 // site's cookies are apart from Keycloak's, which the browser reaches at 127.0.0.1.
 const siteName = "docs.example.test"
 
-// The routes of the suite: one of each mode, and an exchange the issuer refuses.
+// What the stand's robots are (decision 0040): clients of each realm that get an access token with the client credentials grant.
+// robotsAudience is what the routes of callers without a browser ask a token to name; the robot of the wrong audience is refused.
+const (
+	robotsAudience = "robots-api"
+	robotClient    = "robot-1"
+	strangerClient = "stranger-1"
+	plainJWTClient = "plain-jwt-1" // a robot whose tokens have the typ JWT, which the stand's issuers (at+jwt, the default) refuse
+)
+
+// The routes of the suite: one of each mode, and an exchange the issuer refuses. The remote runner's site file has these routes
+// and no others (TestRemoteSiteFile).
 var routes = []core.Route{
 	{Name: "assets", Prefix: "/assets/", Mode: core.ModePublic},
 	{Name: "billing", Prefix: "/api/billing/", Mode: core.ModeExchange, Audience: "billing"},
 	{Name: "nowhere", Prefix: "/api/nowhere/", Mode: core.ModeExchange, Audience: "no-such-client"},
 	{Name: "legacy", Prefix: "/legacy/", Mode: core.ModeIdentityHeader, Audience: "legacy-app"},
 	{Prefix: "/", Mode: core.ModeSession},
+}
+
+// bearerRoutes are the routes of the stand of bearer callers (decision 0040), before the suite's: a route for callers without a
+// browser, and one for both kinds of caller.
+var bearerRoutes = []core.Route{
+	{Name: "robots", Prefix: "/api/robots/", Mode: core.ModeIdentityHeader, Audience: "robots-app", Callers: core.CallersBearer,
+		Bearer: core.BearerRoute{Audience: robotsAudience}},
+	{Name: "either", Prefix: "/api/either/", Mode: core.ModeIdentityHeader, Audience: "either-app", Callers: core.CallersBoth,
+		Bearer: core.BearerRoute{Audience: robotsAudience}},
 }
 
 // stand is one site behind one host proxy, against the test Keycloak, for one host of the suite:
@@ -86,6 +105,8 @@ type stand struct {
 	wrapping  keyv1alpha1connect.KeyStoreServiceClient
 	ringItems storev1alpha1connect.ItemServiceClient
 	ringAhead atomic.Int64
+	// robotSecret is the secret of the stand's robots at every issuer (decision 0040).
+	robotSecret string
 }
 
 func (st *stand) ringNow() time.Time { return time.Now().Add(time.Duration(st.ringAhead.Load())) }
@@ -118,6 +139,9 @@ type records struct {
 }
 
 func (r *records) Write(p []byte) (int, error) { r.mu.Lock(); defer r.mu.Unlock(); return r.b.Write(p) }
+
+// text is what the emitter has delivered so far.
+func (r *records) text() string { r.mu.Lock(); defer r.mu.Unlock(); return r.b.String() }
 
 // check says that every record is JSON and names no one in clear, and that the scenarios wrote every action they reach.
 func (r *records) check(t *testing.T, p kctest.Person) {
@@ -189,6 +213,8 @@ type standIssuer struct {
 // issuers apart (decision 0034).
 type standConfig struct {
 	partner bool
+	// bearer adds the routes for bearer callers and a robot at each issuer (decision 0040).
+	bearer bool
 }
 
 // The routes of the stand of two issuers: the suite's, and a route for the people of each issuer only, which the policy keeps.
@@ -217,7 +243,7 @@ func newStand(t *testing.T, kc *kctest.Keycloak, cfgs ...standConfig) *stand {
 		cfg = cfgs[0]
 	}
 	ctx := context.Background()
-	st := &stand{kc: kc}
+	st := &stand{kc: kc, robotSecret: kctest.Password()}
 	proxyPort := freePort(t)
 	st.proxy = fmt.Sprintf("http://127.0.0.1:%d", proxyPort)
 	target := &url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", proxyPort)}
@@ -269,6 +295,14 @@ func newStand(t *testing.T, kc *kctest.Keycloak, cfgs ...standConfig) *stand {
 	// Each issuer is a realm of its own, with the same client id and the same client keys: the site has one ring for every issuer.
 	// Keycloak reads them from the site's /_session/jwks by URL, through the proxy's plain port, as a deployment declares the
 	// client (decision 0038).
+	var robots []kctest.Robot
+	if cfg.bearer {
+		robots = []kctest.Robot{
+			{ClientID: robotClient, Secret: st.robotSecret, Audience: robotsAudience, Groups: []string{"robots"}, RFC9068: true},
+			{ClientID: strangerClient, Secret: st.robotSecret, Audience: "someone-else", Groups: []string{"robots"}, RFC9068: true},
+			{ClientID: plainJWTClient, Secret: st.robotSecret, Audience: robotsAudience, Groups: []string{"robots"}},
+		}
+	}
 	exchanges := map[string]core.Issuer{}
 	var issuerURLs []core.SiteIssuer
 	var signIns []signin.Issuer
@@ -280,6 +314,7 @@ func newStand(t *testing.T, kc *kctest.Keycloak, cfgs ...standConfig) *stand {
 			RedirectURI: st.origin + core.PathCallback, PostLogoutURI: st.origin + "/",
 			BackChannelURL: st.proxy + core.PathBackChannel, JWKSURL: st.proxy + core.PathJWKS,
 			People: []kctest.Person{is.person}, Audiences: []string{"billing"},
+			Robots: robots,
 		})
 		ex, err := exchange.New(ctx, exchange.Options{Issuer: is.issuer, ClientID: "session-docs", Asserter: signer})
 		if err != nil {
@@ -296,6 +331,9 @@ func newStand(t *testing.T, kc *kctest.Keycloak, cfgs ...standConfig) *stand {
 	if cfg.partner {
 		standRoutes = twoIssuerRoutes
 		pol = policytest.Engine(t, map[string]string{"by-issuer": issuerPolicy(st.issuers[0].issuer, st.issuers[1].issuer)})
+	}
+	if cfg.bearer {
+		standRoutes = append(append([]core.Route{}, bearerRoutes...), standRoutes...)
 	}
 	st.audit = &records{}
 	tr, stopAudit := audit.NewLines(st.audit).Mount()

@@ -12,7 +12,8 @@
 //     makes nginx drop the header, which is how a header the check removes is removed.
 //   - Every other answer is a 401 with markers, which a named location of the nginx configuration turns into the answer:
 //     X-Session-Action (redirect, deny or page), X-Session-Status (the status of the check's answer), X-Session-Location (the
-//     sign-in address of a redirect) and X-Session-Body (the JSON body of a deny). A page is the site's error page for a
+//     sign-in address of a redirect), X-Session-Body (the JSON body of a deny) and X-Session-WWW-Authenticate (the challenge of
+//     a bearer route's 401, decision 0040; several values are joined with ", "). A page is the site's error page for a
 //     navigation whose exchange was refused: nginx fetches it from PathErrorPage, because a header cannot carry it.
 package nginx
 
@@ -21,6 +22,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/truvity/session/core"
 )
@@ -39,6 +41,9 @@ const (
 	HeaderStatus   = "X-Session-Status"
 	HeaderLocation = "X-Session-Location"
 	HeaderBody     = "X-Session-Body"
+	// HeaderChallenge carries the WWW-Authenticate value of a bearer route's 401 (decision 0040), the only header of the
+	// decision's Headers that nginx's configuration sets from a marker; @session_answer sets WWW-Authenticate from it.
+	HeaderChallenge = "X-Session-WWW-Authenticate"
 )
 
 // The values of X-Session-Action.
@@ -105,6 +110,9 @@ func (h *Handler) check(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set(HeaderStatus, strconv.Itoa(d.Status))
+	if v := d.Headers["www-authenticate"]; len(v) > 0 {
+		w.Header().Set(HeaderChallenge, strings.Join(v, ", "))
+	}
 	switch {
 	case d.Outcome == core.Redirect:
 		w.Header().Set(HeaderAction, ActionRedirect)
