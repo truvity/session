@@ -107,6 +107,10 @@ With `--site` (decision record 0039) the keys and rings are each site's own. Wha
 - A site that leaves the installation is offboarded with `session site erase` ([sites.md](sites.md#offboarding-a-site)), which leaves its four signing keys to the deployment: schedule their deletion once the issuers no longer trust their kids. A site that is promoted keeps them (sites.md, promotion).
 - The wrapping key's purpose in the key port is `wrapping-<installation>` (decision record 0044), named by `--installation` (without it, the one site's name): a software key directory keeps it as the file of that name, and a key driver over a socket declares it (`session purposes --installation NAME --site ...`), so that two installations on one driver have a key each. The alias above and the `--key wrapping=...` slot are the same as before.
 
+## Keys on a card
+
+Proposed by [record 0045](decisions/0045-keys-on-a-card-working-keys-sealed-to-every-nodes-card.md), not built. On a node that holds a card of its own, session's signing keys are not on the card: the identity-header and client-assertion keys are software keys, made once for the installation and sealed to every node's card, and they keep the slots, the figures and the scheduled rotation above. The card holds one key for session, the recipient key `wrapping-<installation>`. Keys on a card change on events only (a node is added or removed, a card is lost or replaced), never on a schedule.
+
 ## Local runs
 
 On the key file driver (`--key-dir`) the slots are files of their own, `client-assertion-a`, `client-assertion-b` and so on, made at the first start. A key directory of an earlier release keeps its keys under the purpose names, which the release with rings does not read: it makes new keys for the slots.
