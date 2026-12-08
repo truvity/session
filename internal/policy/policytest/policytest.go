@@ -59,7 +59,13 @@ var b64 = base64.RawURLEncoding
 // Sign makes the signed document of the payload at seq, of the kind PolicyBundle.
 func (p *Publisher) Sign(t testing.TB, seq uint64, payload []byte) []byte {
 	t.Helper()
-	h, err := json.Marshal(map[string]any{"alg": "ES384", "kid": p.KID, "seq": seq, "kind": atpolicy.DefaultKind})
+	return p.SignKind(t, atpolicy.DefaultKind, seq, payload)
+}
+
+// SignKind makes the signed document of the payload at seq, of the kind given: SessionSite for a site file.
+func (p *Publisher) SignKind(t testing.TB, kind string, seq uint64, payload []byte) []byte {
+	t.Helper()
+	h, err := json.Marshal(map[string]any{"alg": "ES384", "kid": p.KID, "seq": seq, "kind": kind})
 	if err != nil {
 		t.Fatal(err)
 	}

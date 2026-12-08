@@ -109,7 +109,7 @@ func TestTheTableAndItsSchemasLoad(t *testing.T) {
 	if err := emitter.CheckPolicy(audit.Schemas()); err != nil {
 		t.Fatal(err)
 	}
-	if n := len(audit.Schemas()); n != 9 {
+	if n := len(audit.Schemas()); n != 10 {
 		t.Fatalf("documents: %d", n)
 	}
 }

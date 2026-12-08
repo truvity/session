@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -53,11 +54,19 @@ type app struct {
 	// installation is the installation's name; names the sites it serves, in order.
 	installation string
 	names        []string
-	// legacyDoc is the site file of an installation without --site, read once to learn the site's name.
-	legacyDoc []byte
-	sites     []*siteApp
-	table     *sites.Table
-	closers   []func()
+	// legacyDoc is the site file of an installation without --site (the YAML, verified when a publisher is pinned), read once to
+	// learn the site's name.
+	legacyDoc *site.Signed
+	// pubs are the publisher keys pinned for the site files (--site-publisher, decision 0039, T3 B).
+	pubs    *site.Publishers
+	sites   []*siteApp
+	table   *sites.Table
+	closers []func()
+	// erase is the site `session site erase` is offboarding: it joins the sites the flags name, so that the flags of the installation
+	// as it was serving it are accepted, and the installation is not read for its site file.
+	erase string
+	// auditOut is where the lines driver (--audit-stdout) writes; os.Stdout when nil.
+	auditOut io.Writer
 }
 
 // siteApp is one site as the process runs it: its core and sign-in handler, its blocks and the runners beside the servers.
@@ -147,23 +156,35 @@ func (a *app) openInstallation(ctx context.Context) error {
 		return err
 	}
 	a.cfg = cfg
-	src, err := openSource(f, cfg)
-	if err != nil {
-		return err
+	if a.erase != "" && !slices.Contains(names, a.erase) {
+		names = append(names, a.erase)
 	}
-	a.src = src
-	a.closers = append(a.closers, src.Stop)
+	// The offboarding of a site reads no site file, so it needs no source unless it is asked to look at the one of an installation
+	// without --site (siteErase).
+	if a.erase == "" || f.configDir != "" || f.sourceAppConfig != "" {
+		src, err := openSource(f, cfg)
+		if err != nil {
+			return err
+		}
+		a.src = src
+		a.closers = append(a.closers, src.Stop)
+	}
+	if a.erase == "" {
+		if a.pubs, err = f.publishers(names); err != nil {
+			return err
+		}
+	}
 	if len(names) == 0 {
 		// An installation without --site is the one site of the document site, whose file names it.
-		doc, err := a.read(ctx, f.siteDocument(""))
+		doc, err := a.siteText(ctx, "")
 		if err != nil {
 			return err
 		}
-		sf, err := site.Parse(doc)
+		sf, err := site.Parse(doc.Text)
 		if err != nil {
 			return err
 		}
-		a.legacyDoc, names = doc, []string{sf.Site}
+		a.legacyDoc, names = &doc, []string{sf.Site}
 	}
 	a.names = names
 	a.installation = f.installation
@@ -227,12 +248,34 @@ func (a *app) read(ctx context.Context, name string) ([]byte, error) {
 	return doc.Msg.GetData(), nil
 }
 
+// siteText reads the document of a site and, when a publisher is pinned for it, verifies it (decision 0039, T3 B): what comes back is
+// the site file's YAML. An empty name is the one site of an installation without --site. A refused file is an error that names the
+// reason, and nothing of the file has been read.
+func (a *app) siteText(ctx context.Context, name string) (site.Signed, error) {
+	doc, err := a.read(ctx, a.f.siteDocument(name))
+	if err != nil {
+		return site.Signed{}, err
+	}
+	out, err := site.Open(doc, name, a.pubs)
+	if err != nil {
+		return site.Signed{}, fmt.Errorf("%s: %w", a.f.siteDocument(name), err)
+	}
+	if out.Signed {
+		slog.Info("site file", "document", a.f.siteDocument(name), "signed", true, "kid", strings.Join(out.KIDs, ","), "seq", out.Seq, "digest", out.Digest)
+	}
+	return out, nil
+}
+
 // openTransport mounts the audit transport, once for the installation.
 func (a *app) openTransport() error {
 	if a.transport != nil {
 		return nil
 	}
-	tr, stop, err := auditTransport(a.f.audit, a.cfg, os.Stdout)
+	var out io.Writer = os.Stdout
+	if a.auditOut != nil {
+		out = a.auditOut
+	}
+	tr, stop, err := auditTransport(a.f.audit, a.cfg, out)
 	if err != nil {
 		return err
 	}
@@ -298,16 +341,19 @@ func (a *app) loadSite(ctx context.Context, name string, serve bool) (*siteApp, 
 	st := &sites.Site{Name: name, MaxInflight: a.f.siteMaxInflight}
 	doc := a.legacyDoc
 	if doc == nil {
-		var err error
-		if doc, err = a.read(ctx, a.f.siteDocument(name)); err != nil {
+		d, err := a.siteText(ctx, name)
+		if err != nil {
+			// A file that could not be read, or whose signature is refused, names no host: nothing of it is trusted, so its host is a
+			// 404 like any host no site has, and a forged file cannot take another site's host from it.
 			st.Err = fmt.Errorf("site file: %w", err)
 			return nil, st
 		}
+		doc = &d
 	}
-	// A file that does not parse still names the host that answers 503 for it.
-	st.Host = site.HostOf(doc)
+	// A file that does not parse, once it is read, still names the host that answers 503 for it.
+	st.Host = site.HostOf(doc.Text)
 	sa := &siteApp{name: name, site: st}
-	if err := a.assemble(ctx, sa, doc, serve); err != nil {
+	if err := a.assemble(ctx, sa, doc.Text, serve); err != nil {
 		sa.close()
 		st.Err = err
 		return nil, st

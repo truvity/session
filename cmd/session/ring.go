@@ -122,13 +122,14 @@ func ring(args []string, w io.Writer) error {
 		bundle := ""
 		doc := a.legacyDoc
 		if doc == nil {
-			var err error
-			if doc, err = a.read(ctx, f.siteDocument(name)); err != nil {
+			d, err := a.siteText(ctx, name)
+			if err != nil {
 				failed = append(failed, fmt.Errorf("site %s: site file: %w", name, err))
 				continue
 			}
+			doc = &d
 		}
-		sf, err := site.Parse(doc)
+		sf, err := site.Parse(doc.Text)
 		if err != nil {
 			failed = append(failed, fmt.Errorf("site %s: %w", name, err))
 			continue

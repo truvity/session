@@ -29,6 +29,9 @@ const (
 	// ActionBearer is a bearer token presented on a route that takes one (decision 0040). A refusal is a record with status
 	// failure; the row allows an accepted bearer too, which is counted as a metric until a decision says otherwise.
 	ActionBearer = "bearer"
+	// ActionSiteErase is the offboarding of a site (decision 0039, D9): `session site erase` deleted the wraps of its seal scope and
+	// every item it kept in the store. It names the site and no subject.
+	ActionSiteErase = "site-erase"
 )
 
 // The OCSF 1.9.0 classes and activities of the table, by audit's class mapping ("Action table and catalogue").
@@ -85,7 +88,8 @@ var (
 )
 
 // rows is session's action table (decision 0023): one row for each kind of core.Event, a kind and its failure folded into one
-// action, and the row of the token block's ring changes (decision 0038). Within a major version the table only grows.
+// action, the row of the token block's ring changes (decision 0038) and the row of a site's offboarding (decision 0039). Within
+// a major version the table only grows.
 var rows = []row{
 	{Row: emitter.Row{Name: ActionSignIn, Component: Component, Class: classAuthentication,
 		Activities: []emitter.Activity{{ID: activityLogon}}, Outcomes: []emitter.Status{success, failure}},
@@ -112,6 +116,9 @@ var rows = []row{
 		Activities: []emitter.Activity{{ID: activityOther, Name: "Key Ring"}}, Outcomes: []emitter.Status{success}},
 		subject: never, fields: map[string]bool{fieldSite: true, fieldPurpose: true, fieldKid: true, fieldChange: true, fieldState: true,
 			fieldReason: false}},
+	{Row: emitter.Row{Name: ActionSiteErase, Component: Component, Class: classAPIActivity,
+		Activities: []emitter.Activity{{ID: activityOther, Name: "Site Erase"}}, Outcomes: []emitter.Status{success}},
+		subject: never, fields: map[string]bool{fieldSite: true}},
 }
 
 // defs are the shared definitions: the value types of audit's table format that session uses, and the note of lost facts.

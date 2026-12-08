@@ -125,3 +125,37 @@ func TestTheKeyRingSendsEachChangeOnce(t *testing.T) {
 		t.Fatalf("changes: %v", changes)
 	}
 }
+
+// Decision 0039, D9: the offboarding of a site is one record of the action site-erase: API Activity, activity Other "Site Erase",
+// outcome success, the product object with the site only, and never a subject.
+func TestASiteErasureIsASiteEraseRecord(t *testing.T) {
+	a := newAuditor(t, &syncBuffer{}, nil)
+	table, err := audit.Table()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := a.SiteEraseRecord(context.Background(), audit.SiteErasure{Site: "docs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := table.Validate(b); err != nil {
+		t.Fatalf("the schema refuses the record: %v", err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	if at(m, "metadata", "event_code") != "site-erase" || at(m, "class_uid") != 6003.0 || at(m, "activity_id") != 99.0 ||
+		at(m, "activity_name") != "Site Erase" || at(m, "status_id") != 1.0 || at(m, "api", "operation") != "erase" {
+		t.Fatalf("action: %s", b)
+	}
+	obj, _ := at(m, "unmapped", "session").(map[string]any)
+	if obj["site"] != "docs" || len(obj) != 1 || m["user"] != nil || m["resources"] != nil {
+		t.Fatalf("the product object or a subject: %s", b)
+	}
+	for _, bad := range []string{"", "Docs", "a/b", strings.Repeat("a", 33)} {
+		if _, err := a.SiteEraseEvent(audit.SiteErasure{Site: bad}); err == nil {
+			t.Errorf("%q: accepted", bad)
+		}
+	}
+}
