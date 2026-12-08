@@ -9,15 +9,18 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"os/signal"
+	"slices"
+	"strings"
 	"syscall"
 	"text/tabwriter"
 	"time"
 
 	"connectrpc.com/connect"
-	"github.com/aws/aws-sdk-go-v2/config"
 
 	tokenv1 "github.com/truvity/atoom/blocks/token/gen/atoom/token/v1alpha1"
 	"github.com/truvity/atoom/blocks/token/gen/atoom/token/v1alpha1/tokenv1alpha1connect"
+
+	"github.com/truvity/session/internal/site"
 )
 
 // The Reconcile loop of `session serve` (decision 0038, R6 A): both rings every minute, with up to 10 seconds of jitter, so that
@@ -60,18 +63,21 @@ func reconcileLoop(tokens tokenv1alpha1connect.TokenServiceClient, every, jitter
 	}
 }
 
-// ring is `session ring show` and `session ring revoke` (decision 0038, R7 A): run where the service runs, with its start-up
-// flags and its role, so that it needs no new right and no listener. Its start is the service's (the keys of every slot, the
-// rings brought in line with them), and the changes it makes are audited through the same switch.
+// ring is `session ring show` and `session ring revoke` (decisions 0038, R7 A, and 0039, D5): run where the service runs, with its
+// start-up flags and its role, so that it needs no new right and no listener. Its start is the service's (the keys of every slot,
+// the rings brought in line with them), and the changes it makes are audited through the same switch. With several sites, `show`
+// prints the rings of every site, or of the one --ring-site names; `revoke` needs the one site, because a revocation touches one
+// site's ring only. Given one --site (or none), that is the site.
 func ring(args []string, w io.Writer) error {
 	if len(args) == 0 || (args[0] != "show" && args[0] != "revoke") {
-		return errors.New("usage: session ring show|revoke [--purpose PURPOSE --kid KID] [the flags of session serve]")
+		return errors.New("usage: session ring show|revoke [--ring-site NAME] [--purpose PURPOSE --kid KID] [the flags of session serve]")
 	}
 	op := args[0]
 	fs := flag.NewFlagSet("ring "+op, flag.ExitOnError)
 	var f serveFlags
 	commonFlags(fs, &f)
-	var purposeName, kid string
+	var purposeName, kid, ringSite string
+	fs.StringVar(&ringSite, "ring-site", "", "the site whose ring: one of the --site of the installation; required for revoke when it has several")
 	if op == "revoke" {
 		fs.StringVar(&purposeName, "purpose", "", "the purpose of the ring: client-assertion or identity-header")
 		fs.StringVar(&kid, "kid", "", "the kid of the key to revoke, as `session ring show` prints it")
@@ -93,24 +99,59 @@ func ring(args []string, w io.Writer) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	a := &app{}
+	a := &app{f: f}
 	defer a.close()
-	cfg, err := config.LoadDefaultConfig(ctx)
-	if err != nil {
+	if err := a.openInstallation(ctx); err != nil {
 		return err
 	}
-	_, sf, err := a.openSite(ctx, f, cfg)
-	if err != nil {
-		return err
+	names := a.names
+	switch {
+	case ringSite != "":
+		if !slices.Contains(names, ringSite) {
+			return fmt.Errorf("ring %s: --ring-site %q is not a site of this installation (%s)", op, ringSite, strings.Join(names, ", "))
+		}
+		names = []string{ringSite}
+	case op == "revoke" && len(names) > 1:
+		return fmt.Errorf("ring revoke: the installation has several sites (%s): name the one with --ring-site", strings.Join(names, ", "))
 	}
-	sg, err := a.openSigning(ctx, f, cfg, sf)
-	if err != nil {
-		return err
+	// A site's rings are opened on their own: a site whose keys fail does not stop `show` of the others, but is reported.
+	var failed []error
+	for _, name := range names {
+		s := &siteApp{name: name}
+		a.sites = append(a.sites, s)
+		bundle := ""
+		doc := a.legacyDoc
+		if doc == nil {
+			var err error
+			if doc, err = a.read(ctx, f.siteDocument(name)); err != nil {
+				failed = append(failed, fmt.Errorf("site %s: site file: %w", name, err))
+				continue
+			}
+		}
+		sf, err := site.Parse(doc)
+		if err != nil {
+			failed = append(failed, fmt.Errorf("site %s: %w", name, err))
+			continue
+		}
+		if sf.Policy != nil {
+			bundle = sf.Policy.Bundle
+		}
+		sg, err := a.openSigning(ctx, s, bundle)
+		if err != nil {
+			failed = append(failed, fmt.Errorf("site %s: %w", name, err))
+			continue
+		}
+		if op == "revoke" {
+			return ringRevoke(ctx, sg.blocks.Tokens, purposeName, kid, w)
+		}
+		if len(names) > 1 {
+			_, _ = fmt.Fprintf(w, "SITE %s\n", name)
+		}
+		if err := ringShow(ctx, sg.blocks.Tokens, w); err != nil {
+			failed = append(failed, fmt.Errorf("site %s: %w", name, err))
+		}
 	}
-	if op == "revoke" {
-		return ringRevoke(ctx, sg.blocks.Tokens, purposeName, kid, w)
-	}
-	return ringShow(ctx, sg.blocks.Tokens, w)
+	return errors.Join(failed...)
 }
 
 // ringShow prints each ring: kid, slot, state, since when, the node, and which key this node signs with.

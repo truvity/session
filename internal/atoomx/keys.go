@@ -23,35 +23,78 @@ const (
 	DriverAWSKMS = "awskms"
 )
 
+// KeySlot is one key of the installation as --key names it: the key port's purpose that is declared to a driver, and the slot name
+// and site that --key gives it (decision 0039, D5). The signing keys are slots of a site, <purpose>-<letter> (the key port's
+// purpose is <purpose>-<site>-<letter>); the wrapping key is the installation's, with no site.
+type KeySlot struct {
+	// Declaration is the purpose as the key port knows it.
+	Declaration purpose.Declaration
+	// Site is the site the key is of; empty for the wrapping key.
+	Site string
+	// Slot is the name --key uses: client-assertion-a, identity-header-b, wrapping.
+	Slot string
+}
+
 // KeyChoice is the driver of one purpose and, on AWS KMS, the key the deployment names for it.
 type KeyChoice struct {
 	Driver string
-	// Key is the KMS key of the purpose: a key ID, a key ARN or an alias name (alias/...). Empty finds the key by the alias
-	// alias/<prefix>/<purpose>. Always empty for the software driver.
+	// Key is the KMS key of the purpose: a key ID, a key ARN or an alias name (alias/...). Empty finds the key by its alias,
+	// alias/<prefix>/<site>/<slot> (the wrapping key's is alias/<prefix>/<installation>/wrapping). Always empty for the software
+	// driver.
 	Key string
 }
 
-// ParseKeyChoices reads the values of --key, each PURPOSE=DRIVER or PURPOSE=awskms:KEY, against the declared purposes. A purpose
-// that no value names is on the software driver. A purpose named twice, a purpose not declared, a driver session does not know
-// and a key for the software driver are refused.
-func ParseKeyChoices(values []string, declared []purpose.Declaration) (map[string]KeyChoice, error) {
-	out := make(map[string]KeyChoice, len(declared))
-	for _, d := range declared {
-		out[d.Name] = KeyChoice{Driver: DriverSoftware}
+// ParseKeyChoices reads the values of --key, each [SITE/]SLOT=DRIVER or [SITE/]SLOT=awskms:KEY, against the slots of the
+// installation. Without SITE/ the driver is the one of that slot at every site, and the key of an installation of one site; a
+// key needs SITE/ where there are several, because a key is one site's. A slot with SITE/ wins over the same slot without it.
+// The result is by the key port's purpose. A purpose that no value names is on the software driver. A slot named twice, a slot or
+// a site that is not there, a site on the wrapping key, a driver session does not know and a key for the software driver are
+// refused.
+func ParseKeyChoices(values []string, slots []KeySlot) (map[string]KeyChoice, error) {
+	out := make(map[string]KeyChoice, len(slots))
+	for _, k := range slots {
+		out[k.Declaration.Name] = KeyChoice{Driver: DriverSoftware}
+	}
+	sites := map[string]bool{}
+	for _, k := range slots {
+		if k.Site != "" {
+			sites[k.Site] = true
+		}
 	}
 	seen := map[string]bool{}
+	type setting struct {
+		name string
+		c    KeyChoice
+		of   []KeySlot
+	}
+	var general, specific []setting
 	for _, v := range values {
 		name, spec, ok := strings.Cut(v, "=")
 		if !ok || name == "" || spec == "" {
-			return nil, fmt.Errorf("--key %q: want PURPOSE=DRIVER or PURPOSE=awskms:KEY", v)
-		}
-		if _, declaredHere := out[name]; !declaredHere {
-			return nil, fmt.Errorf("--key %q: session has no key purpose %q (it has %s)", v, name, strings.Join(names(declared), ", "))
+			return nil, fmt.Errorf("--key %q: want [SITE/]SLOT=DRIVER or [SITE/]SLOT=awskms:KEY", v)
 		}
 		if seen[name] {
-			return nil, fmt.Errorf("--key %q: the purpose %q is named twice", v, name)
+			return nil, fmt.Errorf("--key %q: the slot %q is named twice", v, name)
 		}
 		seen[name] = true
+		site, slot := "", name
+		if i := strings.IndexByte(name, '/'); i >= 0 {
+			site, slot = name[:i], name[i+1:]
+		}
+		var of []KeySlot
+		for _, k := range slots {
+			if k.Slot == slot && (site == "" || k.Site == site) {
+				of = append(of, k)
+			}
+		}
+		switch {
+		case site != "" && !sites[site]:
+			return nil, fmt.Errorf("--key %q: %q is not a site this installation serves", v, site)
+		case site != "" && slot == slotWrapping:
+			return nil, fmt.Errorf("--key %q: the wrapping key is the installation's and takes no site", v)
+		case len(of) == 0:
+			return nil, fmt.Errorf("--key %q: session has no key slot %q (it has %s)", v, slot, strings.Join(slotNames(slots), ", "))
+		}
 		driver, key, _ := strings.Cut(spec, ":")
 		switch driver {
 		case DriverSoftware:
@@ -62,12 +105,38 @@ func ParseKeyChoices(values []string, declared []purpose.Declaration) (map[strin
 			if strings.Contains(spec, ":") && key == "" {
 				return nil, fmt.Errorf("--key %q: an empty KMS key", v)
 			}
+			if key != "" && site == "" && len(of) > 1 {
+				return nil, fmt.Errorf("--key %q: a key is one site's: name the site, SITE/%s=awskms:KEY", v, slot)
+			}
 		default:
 			return nil, fmt.Errorf("--key %q: unknown key driver %q (software or awskms)", v, driver)
 		}
-		out[name] = KeyChoice{Driver: driver, Key: key}
+		s := setting{name: name, c: KeyChoice{Driver: driver, Key: key}, of: of}
+		if site == "" {
+			general = append(general, s)
+		} else {
+			specific = append(specific, s)
+		}
+	}
+	for _, s := range append(general, specific...) {
+		for _, k := range s.of {
+			out[k.Declaration.Name] = s.c
+		}
 	}
 	return out, nil
+}
+
+// slotWrapping is the --key name of the wrapping key: the purpose's name in the key port.
+const slotWrapping = "wrapping"
+
+func slotNames(slots []KeySlot) []string {
+	var out []string
+	for _, k := range slots {
+		if !slices.Contains(out, k.Slot) {
+			out = append(out, k.Slot)
+		}
+	}
+	return out
 }
 
 func names(declared []purpose.Declaration) []string {
@@ -80,16 +149,28 @@ func names(declared []purpose.Declaration) []string {
 
 // KeyOptions are what OpenKeys needs.
 type KeyOptions struct {
-	// Purposes are the purposes session declares; Choices says which driver holds each (ParseKeyChoices).
-	Purposes []purpose.Declaration
-	Choices  map[string]KeyChoice
+	// Slots are the keys session declares; Choices says which driver holds each (ParseKeyChoices).
+	Slots   []KeySlot
+	Choices map[string]KeyChoice
 	// StateDir is the software driver's, when a purpose is on it.
 	StateDir string
 	// KMS returns the KMS client, when a purpose is on AWS KMS. It is called once, and only then, so an install without AWS needs
 	// no AWS configuration.
 	KMS func() (awskms.API, error)
-	// AliasPrefix is the prefix of the aliases of the purposes on AWS KMS that name no key: alias/<AliasPrefix>/<purpose>.
+	// AliasPrefix is the prefix of the aliases of the keys on AWS KMS that name no key: alias/<AliasPrefix>/<site>/<slot> for a
+	// site's key and alias/<AliasPrefix>/<Installation>/wrapping for the wrapping key (decision 0039, D5 and D6). With the
+	// default prefix, session, a site's alias is the same as before the sites were tenants of an installation.
 	AliasPrefix string
+	// Installation is the installation's name, for the wrapping key's alias.
+	Installation string
+}
+
+// Alias is the alias name of a key on AWS KMS that the deployment names no key for.
+func (o KeyOptions) alias(k KeySlot) string {
+	if k.Site == "" {
+		return "alias/" + o.AliasPrefix + "/" + o.Installation + "/" + k.Slot
+	}
+	return "alias/" + o.AliasPrefix + "/" + k.Site + "/" + k.Slot
 }
 
 // KeySet is the mounted key drivers and the client of each purpose's driver.
@@ -117,7 +198,8 @@ func (k *KeySet) Stop() {
 }
 
 // OpenKeys mounts one driver of each kind that holds a purpose, each declared only the purposes it holds, so a driver refuses
-// the others. The KMS driver never makes a key (CreateKeys off): the deployment makes the keys and holds their key policy, and the
+// the others. Every key on AWS KMS is the named key or its alias, never found by a prefix, so that a site's alias does not depend on
+// the installation's name. The KMS driver never makes a key (CreateKeys off): the deployment makes the keys and holds their key policy, and the
 // role of session needs kms:DescribeKey and kms:GetPublicKey, kms:Sign for a signing purpose and kms:DeriveSharedSecret for the
 // seal block's wrapping key (ECC_NIST_P384, KEY_AGREEMENT). Nothing is called here; the seal block (sealer.Open) ensures the
 // key of each purpose at start.
@@ -131,7 +213,8 @@ func OpenKeys(o KeyOptions) (*KeySet, error) {
 	}()
 	byDriver := map[string][]purpose.Declaration{}
 	kmsKeys := map[string]string{}
-	for _, d := range o.Purposes {
+	for _, k := range o.Slots {
+		d := k.Declaration
 		c, has := o.Choices[d.Name]
 		if !has {
 			c = KeyChoice{Driver: DriverSoftware}
@@ -141,8 +224,11 @@ func OpenKeys(o KeyOptions) (*KeySet, error) {
 		}
 		byDriver[c.Driver] = append(byDriver[c.Driver], d)
 		ks.drivers[d.Name] = c.Driver
-		if c.Driver == DriverAWSKMS && c.Key != "" {
+		if c.Driver == DriverAWSKMS {
 			kmsKeys[d.Name] = c.Key
+			if c.Key == "" {
+				kmsKeys[d.Name] = o.alias(k)
+			}
 		}
 	}
 	if ds := byDriver[DriverSoftware]; len(ds) > 0 {

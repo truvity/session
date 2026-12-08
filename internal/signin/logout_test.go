@@ -109,12 +109,12 @@ func newTestSigners(t *testing.T) testSigners {
 	if err := os.Chmod(keyDir, 0o700); err != nil { //nolint:gosec // G302: the key driver wants its state directory private
 		t.Fatal(err)
 	}
-	keys, err := atoomx.OpenKeys(atoomx.KeyOptions{Purposes: signin.Purposes(), StateDir: keyDir, AliasPrefix: "session/docs"})
+	keys, err := atoomx.OpenKeys(atoomx.KeyOptions{Slots: signin.KeySlots("docs"), StateDir: keyDir, AliasPrefix: "session", Installation: "docs"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(keys.Stop)
-	blocks, err := sealertest.Tokens(t, keys, signin.TokenPurposes(nil))
+	blocks, err := sealertest.Tokens(t, keys, signin.TokenPurposes("docs", nil))
 	if err != nil {
 		t.Fatal(err)
 	}

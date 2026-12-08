@@ -37,7 +37,7 @@ var OwnedHeaders = []string{"authorization", "x-session-token", "x-session-ident
 type Decision struct {
 	Outcome     Outcome
 	Status      int
-	Reason      string // a short machine word: login_required, invalid_token, csrf, forbidden, no_route, bad_path, store, policy, exchange_refused, exchange, identity, bearer
+	Reason      string // a short machine word: login_required, invalid_token, csrf, forbidden, no_route, no_site, site_unavailable, site_busy, bad_path, store, policy, exchange_refused, exchange, identity, bearer
 	Location    string
 	ContentType string
 	Body        []byte
@@ -122,6 +122,18 @@ func jsonBody(v any) []byte {
 func (c *Core) deny(status int, reason string, body any) Decision {
 	return Decision{Outcome: Deny, Status: status, Reason: reason, ContentType: "application/json", Body: jsonBody(body)}
 }
+
+// NoSite is the answer to a request whose host no site of the installation has (decision 0039, D2): a 404 that fails closed, as
+// no_route does. It is the installation's answer, not a site's, so no site counts it.
+func NoSite() Decision {
+	return Decision{Outcome: Deny, Status: http.StatusNotFound, Reason: "no_site", ContentType: "application/json",
+		Body: jsonBody(map[string]string{"error": "no_site"})}
+}
+
+// SiteUnavailable is the answer to a request for a site that is named but not served (decision 0039, D4): a bad site file or
+// bundle, a host two sites claim, or a site over its cap of checks in flight. A 503, never an allow; the body is the one of every
+// 503, and the reason, a word of the answer's own, goes to the logs and the counters.
+func SiteUnavailable(reason string) Decision { return unavailable(reason) }
 
 func unavailable(reason string) Decision {
 	return Decision{Outcome: Unavailable, Status: http.StatusServiceUnavailable, Reason: reason,

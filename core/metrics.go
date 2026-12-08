@@ -54,38 +54,75 @@ func (m *Metrics) RevocationsFailed() int64 { return m.revocationFailed.Load() }
 // AuditDropped is the number of security-audit events the Auditor refused.
 func (m *Metrics) AuditDropped() int64 { return m.auditDropped.Load() }
 
-// WritePrometheus writes the counters in the Prometheus text format.
+// SiteMetrics is the counters of one site, for WriteSites.
+type SiteMetrics struct {
+	Site    string
+	Metrics *Metrics
+}
+
+// WritePrometheus writes the counters of one site in the Prometheus text format.
 func (m *Metrics) WritePrometheus(w io.Writer, site string) error {
-	m.mu.Lock()
-	labels := make([]string, 0, len(m.checks))
-	for l := range m.checks {
-		labels = append(labels, l)
+	return WriteSites(w, []SiteMetrics{{Site: site, Metrics: m}})
+}
+
+// WriteSites writes the counters of several sites in the Prometheus text format: each metric's type once, then one series for each
+// site (decision 0039, D10). A series of a site is the series with one site, with the label site.
+func WriteSites(w io.Writer, sites []SiteMetrics) error {
+	type checks struct {
+		site   string
+		labels []string
+		vals   []int64
 	}
-	sort.Strings(labels)
-	vals := make([]int64, len(labels))
-	for i, l := range labels {
-		vals[i] = m.checks[l].Load()
+	all := make([]checks, len(sites))
+	for i, s := range sites {
+		m := s.Metrics
+		m.mu.Lock()
+		labels := make([]string, 0, len(m.checks))
+		for l := range m.checks {
+			labels = append(labels, l)
+		}
+		sort.Strings(labels)
+		vals := make([]int64, len(labels))
+		for j, l := range labels {
+			vals[j] = m.checks[l].Load()
+		}
+		m.mu.Unlock()
+		all[i] = checks{site: s.Site, labels: labels, vals: vals}
 	}
-	m.mu.Unlock()
 	if _, err := fmt.Fprintf(w, "# TYPE session_checks_total counter\n"); err != nil {
 		return err
 	}
-	for i, l := range labels {
-		outcome, reason := l, ""
-		for j := 0; j < len(l); j++ {
-			if l[j] == '/' {
-				outcome, reason = l[:j], l[j+1:]
-				break
+	for _, c := range all {
+		for i, l := range c.labels {
+			outcome, reason := l, ""
+			for j := 0; j < len(l); j++ {
+				if l[j] == '/' {
+					outcome, reason = l[:j], l[j+1:]
+					break
+				}
+			}
+			if _, err := fmt.Fprintf(w, "session_checks_total{site=%q,outcome=%q,reason=%q} %d\n", c.site, outcome, reason, c.vals[i]); err != nil {
+				return err
 			}
 		}
-		if _, err := fmt.Fprintf(w, "session_checks_total{site=%q,outcome=%q,reason=%q} %d\n", site, outcome, reason, vals[i]); err != nil {
+	}
+	for _, g := range []struct {
+		name string
+		get  func(*Metrics) int64
+	}{
+		{"session_audit_dropped_total", func(m *Metrics) int64 { return m.auditDropped.Load() }},
+		{"session_idle_refresh_failed_total", func(m *Metrics) int64 { return m.touchFailed.Load() }},
+		{"session_exchange_cache_write_failed_total", func(m *Metrics) int64 { return m.cacheWriteFailed.Load() }},
+		{"session_logout_revocation_failed_total", func(m *Metrics) int64 { return m.revocationFailed.Load() }},
+	} {
+		if _, err := fmt.Fprintf(w, "# TYPE %s counter\n", g.name); err != nil {
 			return err
 		}
+		for _, s := range sites {
+			if _, err := fmt.Fprintf(w, "%s{site=%q} %d\n", g.name, s.Site, g.get(s.Metrics)); err != nil {
+				return err
+			}
+		}
 	}
-	_, err := fmt.Fprintf(w, "# TYPE session_audit_dropped_total counter\nsession_audit_dropped_total{site=%q} %d\n"+
-		"# TYPE session_idle_refresh_failed_total counter\nsession_idle_refresh_failed_total{site=%q} %d\n"+
-		"# TYPE session_exchange_cache_write_failed_total counter\nsession_exchange_cache_write_failed_total{site=%q} %d\n"+
-		"# TYPE session_logout_revocation_failed_total counter\nsession_logout_revocation_failed_total{site=%q} %d\n",
-		site, m.auditDropped.Load(), site, m.touchFailed.Load(), site, m.cacheWriteFailed.Load(), site, m.revocationFailed.Load())
-	return err
+	return nil
 }

@@ -20,7 +20,7 @@ func TestARingThatCannotBeReadIsA503OnTheIdentityHeader(t *testing.T) {
 	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: the key driver wants its state directory private
 		t.Fatal(err)
 	}
-	ks, err := atoomx.OpenKeys(atoomx.KeyOptions{Purposes: signin.Purposes(), StateDir: dir, AliasPrefix: "session/docs"})
+	ks, err := atoomx.OpenKeys(atoomx.KeyOptions{Slots: signin.KeySlots("docs"), StateDir: dir, AliasPrefix: "session", Installation: "docs"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +29,7 @@ func TestARingThatCannotBeReadIsA503OnTheIdentityHeader(t *testing.T) {
 	rings := storetest.New(nil)
 	items, stop := rings.Client()
 	t.Cleanup(stop)
-	b, err := sealertest.TokensOn(t, sealertest.Options{Keys: ks, Purposes: signin.TokenPurposes(nil), Items: items})
+	b, err := sealertest.TokensOn(t, sealertest.Options{Keys: ks, Purposes: signin.TokenPurposes("docs", nil), Items: items})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -23,18 +23,18 @@ func TestTheIdentityHeaderOnAWSKMSSignsAboutTwiceAMinute(t *testing.T) {
 	fake := kmstest.New()
 	fake.AddKey("alias/session/docs/identity-header-a")
 	choices, err := atoomx.ParseKeyChoices([]string{"client-assertion-a=awskms:" + fake.AddKey(""), "identity-header-a=awskms",
-		"client-assertion-b=awskms:" + fake.AddKey(""), "identity-header-b=awskms:" + fake.AddKey("")}, signin.Purposes())
+		"client-assertion-b=awskms:" + fake.AddKey(""), "identity-header-b=awskms:" + fake.AddKey("")}, signin.KeySlots("docs"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	ks, err := atoomx.OpenKeys(atoomx.KeyOptions{Purposes: signin.Purposes(), Choices: choices, AliasPrefix: "session/docs",
+	ks, err := atoomx.OpenKeys(atoomx.KeyOptions{Slots: signin.KeySlots("docs"), Choices: choices, AliasPrefix: "session", Installation: "docs",
 		KMS: func() (awskms.API, error) { return fake, nil }})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(ks.Stop)
 	ctx := context.Background()
-	b, err := sealertest.Tokens(t, ks, signin.TokenPurposes(nil))
+	b, err := sealertest.Tokens(t, ks, signin.TokenPurposes("docs", nil))
 	if err != nil {
 		t.Fatal(err)
 	}

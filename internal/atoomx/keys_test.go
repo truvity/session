@@ -25,15 +25,15 @@ import (
 
 // The key purposes of the signing keys are the slots of the rings (decision 0038).
 var (
-	caSlot = signin.Slot(signin.PurposeClientAssertion, signin.SlotA)
-	ihSlot = signin.Slot(signin.PurposeIdentityHeader, signin.SlotA)
+	caSlot = signin.Slot(signin.PurposeClientAssertion, "docs", signin.SlotA)
+	ihSlot = signin.Slot(signin.PurposeIdentityHeader, "docs", signin.SlotA)
 )
 
 func TestKeyChoicesNameADriverForEachPurpose(t *testing.T) {
 	got, err := atoomx.ParseKeyChoices([]string{
 		"client-assertion-a=awskms:arn:aws:kms:eu-west-1:111122223333:key/00000001-0000-4000-8000-000000000000",
 		"identity-header-a=awskms",
-	}, signin.Purposes())
+	}, signin.KeySlots("docs"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestKeyChoicesNameADriverForEachPurpose(t *testing.T) {
 		t.Fatalf("identity-header %+v", c)
 	}
 	// A purpose no value names is on the software driver.
-	got, err = atoomx.ParseKeyChoices([]string{"identity-header-a=awskms:alias/site/identity"}, signin.Purposes())
+	got, err = atoomx.ParseKeyChoices([]string{"identity-header-a=awskms:alias/site/identity"}, signin.KeySlots("docs"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestKeyChoicesNameADriverForEachPurpose(t *testing.T) {
 		{"client-assertion-a=awskms", "client-assertion-a=software"},
 		{"client-assertion=awskms"}, // a ring purpose: its keys are in slots
 	} {
-		if _, err := atoomx.ParseKeyChoices(bad, signin.Purposes()); err == nil {
+		if _, err := atoomx.ParseKeyChoices(bad, signin.KeySlots("docs")); err == nil {
 			t.Errorf("%q: accepted", bad)
 		}
 	}
@@ -79,12 +79,12 @@ func keyDir(t *testing.T) string {
 
 func open(t *testing.T, fake *kmstest.KMS, values []string, stateDir string) (*atoomx.KeySet, error) {
 	t.Helper()
-	choices, err := atoomx.ParseKeyChoices(values, signin.Purposes())
+	choices, err := atoomx.ParseKeyChoices(values, signin.KeySlots("docs"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	ks, err := atoomx.OpenKeys(atoomx.KeyOptions{Purposes: signin.Purposes(), Choices: choices, StateDir: stateDir,
-		AliasPrefix: "session/docs", KMS: func() (awskms.API, error) {
+	ks, err := atoomx.OpenKeys(atoomx.KeyOptions{Slots: signin.KeySlots("docs"), Choices: choices, StateDir: stateDir,
+		AliasPrefix: "session", Installation: "docs", KMS: func() (awskms.API, error) {
 			if fake == nil {
 				t.Fatal("the KMS client was asked for, with no purpose on AWS KMS")
 			}
@@ -100,7 +100,7 @@ func open(t *testing.T, fake *kmstest.KMS, values []string, stateDir string) (*a
 // the start's.
 func signers(t *testing.T, ks *atoomx.KeySet) (client, identity signin.Signer, err error) {
 	t.Helper()
-	b, err := sealertest.Tokens(t, ks, signin.TokenPurposes(nil))
+	b, err := sealertest.Tokens(t, ks, signin.TokenPurposes("docs", nil))
 	if err != nil {
 		return signin.Signer{}, signin.Signer{}, err
 	}
