@@ -66,8 +66,13 @@ A shape is the consumer's, not atoom's: atoom documents drivers and packages, an
 | Local or developer run | Software keys, file source, stdout audit; the store needs DynamoDB Local in a container | A memory store | A5 |
 | systemd package of session itself | None; the image only ([0028](0028-the-image.md)) | A package or unit, the consumer's choice | None |
 
-- **The core-node shape is decided.** Keys: atoom's `key/yubikey` linked in-process, or its card driver over a socket, with the PIN held for unattended signing (A6). Store: rqlite over a socket (A1). Audit: the spool sidecar that exists. The signing purposes need distinct card slots (two slots of each, and the wrapping key, per [0038](0038-signing-key-rotation-on-the-token-blocks-ring.md)).
-- **Infra blockers: to be confirmed.** A separate infrastructure check is running. If it finds a blocker, this record's order of work does not change; the blocker is recorded in Open and the shape waits.
+- **The core-node shape is decided.** Keys: atoom's card driver (`key/yubikeypiv`, a Go program with a thin main) over a socket. Its pure-Go sibling `key/yubikey` is a library with no thin main yet and no PIN release between nodes, so the shape does not plan on it. The PIN is held for unattended signing (A6). Store: rqlite over a socket (A1), through atoom's rqlite store thin main. Audit: the spool sidecar that exists. The signing purposes need distinct card slots (two slots of each, and the wrapping key, per [0038](0038-signing-key-rotation-on-the-token-blocks-ring.md)).
+- **Infra blockers: none that is hard (read-only check, 2026-12-08).** The infrastructure check found no blocker that stops the shape. The core nodes are not empty: the sluis installation on them already runs a test installation, with a three-voter rqlite cluster and atoom's `key/yubikeypiv` key driver on each card. What session needs on its side is two switches, and both are session or wiring work, not infrastructure:
+  - (a) a **store-over-socket** switch, to atoom's rqlite store thin main (today session wires only DynamoDB);
+  - (b) a **key-over-socket** switch, to the card key driver (today session's keys are `software` or `awskms`).
+- **The card has one exclusive holder, and the sluis installation's key driver holds it today** (design-owner default, owner may overturn). session is a second client of that key driver, with its own slots (four signing keys and one wrapping key per site). The card is not taken from sluis, and session does not open the card itself.
+- **This is a TEST shape.** The core nodes are a test stand. Production on them is a separate owner decision (Open), and it needs: real PIV provisioning of the cards; a person to unlock each card after a cold start; TLS and authentication on rqlite; memory limits on the units; an eMMC wear reading; and an ingress.
+- **The first step is off the nodes, in CI,** with no card, no PIN and no change to a node. It runs `rqlited`, the rqlite store thin main and the software key thin main over sockets, then session's conformance suite against them. It records session's resident memory, the p50 and p99 latency of a check (a linearizable read), and the behaviour when the rqlite leader is killed.
 - **Lambda stays one site** (default, owner may overturn): [0039](0039-several-sites-as-tenants-of-one-installation.md) D8 holds. Several sites in one installation therefore does not apply to the Lambda shape.
 - **[0006](0006-built-on-atoom.md) is amended by reference:** "drivers run in-process on every shape" becomes "a driver runs in-process or as a sidecar over a socket, as atoom's driver registry says". The rule that keys are per purpose and installation becomes per purpose and site, as 0039 says.
 
@@ -175,7 +180,7 @@ One line, in this order. Each step names what it waits for.
 | 3 | The deployment's "session installation" row kind | Its permission boundary is per project today. The row spans the sites of one vendor or customer, and carries one tag value for the keys and the table. Before phase 3 reaches a deployment |
 | 4 | The demo's entry pages: the demo fronts on one installation | After steps 1 to 3 |
 | 5 | The level-1 generator, and the small settings | After the sites, so the generator can write several sites. Its conformance scenario runs the generated files through Envoy Gateway, which the suite does not run today |
-| 6 | The core-node shape | A1 and A6, the selection layer, the slot plan, a run on a board. Infra blockers: to be confirmed |
+| 6 | The core-node shape | A1 and A6, the selection layer, the slot plan. First the off-node proof in CI (above), then a run on a core node as a test shape. No infra-hard blocker; production is an owner decision (Open) |
 
 In parallel and outside the line: the move of the pin to atoom v0.15.0 (its own record); the atoom asks A1 to A11; P2.8, which needs phase 3 and not the issuer's wildcard decision.
 
@@ -222,8 +227,8 @@ Checked and kept: [0004](0004-browser-session-contract.md) (S1 to S8, one site p
 
 ## Open
 
-- Infra blockers of the core-node shape: to be confirmed by the running infrastructure check. This record does not change if it finds one.
-- How many sites fit one card. Each site needs four signing keys and the installation needs one wrapping key, and a card holds a bounded number of key slots. To be counted from atom's slot plan, not assumed here.
+- Production on the core nodes. The shape stays a test shape until the owner decides otherwise, and then it needs real PIV provisioning, a person to unlock each card after a cold start, TLS and authentication on rqlite, memory limits on the units, an eMMC wear reading, and an ingress. Each is its own piece of work, and the first four are owner or infrastructure work, not session's.
+- How many sites fit one card. Each site needs four signing keys and one wrapping key, the sluis installation's key driver already uses part of the card, and a card holds a bounded number of key slots. To be counted from atoom's slot plan and the driver's slot map, not assumed here.
 - Whether the PIN of an unattended card is released by a pinned process, a second card or a person at start (A6).
 - The sluis wildcard redirect for P2.8: the three questions above.
 - The name and the home of the generator (a subcommand, or a tool beside it), and whether it reads a cluster or files.
