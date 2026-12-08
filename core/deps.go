@@ -97,6 +97,8 @@ type Event struct {
 	Route        string
 	Audience     string // the API audience of a token exchange
 	Reason       string // a short machine word
+	Client       string // the client of a bearer: the token's client_id or azp, a name the issuer made
+	JTI          string // the name of a bearer token, when it has one; never the token
 	PolicyDigest string // the digest of the policy set that decided, on a policy denial
 }
 
@@ -112,6 +114,7 @@ const (
 	EventDenied            EventKind = "denied"
 	EventExchange          EventKind = "token-exchange" // Reason empty when a token was issued, else why not
 	EventRefreshFailed     EventKind = "refresh-failed" // the sign-in token could not be refreshed; the session ended
+	EventBearer            EventKind = "bearer"         // a bearer token (decision 0040); Reason is why it was refused, empty when accepted
 )
 
 // Auditor takes security-audit events. A check never waits on it for a decision: the core emits and goes on, and counts an

@@ -159,6 +159,40 @@
           }
         },
         {
+          "name": "bearer",
+          "actor": "session",
+          "class": 3002,
+          "activities": [
+            {
+              "id": 99,
+              "name": "Bearer"
+            }
+          ],
+          "outcomes": [
+            "success",
+            "failure"
+          ],
+          "subject": "optional",
+          "fields": {
+            "client": {
+              "type": "text"
+            },
+            "issuer": {
+              "type": "text"
+            },
+            "jti": {
+              "type": "text"
+            },
+            "route": {
+              "type": "text"
+            },
+            "site": {
+              "type": "text",
+              "required": true
+            }
+          }
+        },
+        {
           "name": "signing-key",
           "actor": "session",
           "class": 6003,
@@ -203,6 +237,10 @@
       {
         "name": "back-channel-logout.schema.json",
         "json": "{\n  \"$schema\": \"https://json-schema.org/draft/2020-12/schema\",\n  \"properties\": {\n    \"activity_id\": {\n      \"enum\": [\n        2\n      ]\n    },\n    \"class_uid\": {\n      \"const\": 3002\n    },\n    \"metadata\": {\n      \"properties\": {\n        \"event_code\": {\n          \"const\": \"back-channel-logout\"\n        },\n        \"product\": {\n          \"properties\": {\n            \"name\": {\n              \"const\": \"session\"\n            },\n            \"version\": {\n              \"$ref\": \"defs.schema.json#/$defs/text\"\n            }\n          },\n          \"required\": [\n            \"name\",\n            \"version\"\n          ],\n          \"type\": \"object\"\n        }\n      },\n      \"required\": [\n        \"event_code\",\n        \"product\"\n      ],\n      \"type\": \"object\"\n    },\n    \"status_code\": {\n      \"$ref\": \"defs.schema.json#/$defs/reason\"\n    },\n    \"status_id\": {\n      \"enum\": [\n        1,\n        2\n      ]\n    },\n    \"unmapped\": {\n      \"additionalProperties\": false,\n      \"properties\": {\n        \"session\": {\n          \"additionalProperties\": false,\n          \"properties\": {\n            \"issuer\": {\n              \"$ref\": \"defs.schema.json#/$defs/text\"\n            },\n            \"lost\": {\n              \"$ref\": \"defs.schema.json#/$defs/lost\"\n            },\n            \"site\": {\n              \"$ref\": \"defs.schema.json#/$defs/text\"\n            }\n          },\n          \"required\": [\n            \"site\"\n          ],\n          \"type\": \"object\"\n        }\n      },\n      \"required\": [\n        \"session\"\n      ],\n      \"type\": \"object\"\n    },\n    \"user\": {\n      \"properties\": {\n        \"uid\": {\n          \"$ref\": \"defs.schema.json#/$defs/user_uid\"\n        }\n      },\n      \"required\": [\n        \"uid\"\n      ],\n      \"type\": \"object\"\n    }\n  },\n  \"required\": [\n    \"metadata\",\n    \"class_uid\",\n    \"activity_id\",\n    \"status_id\",\n    \"unmapped\",\n    \"user\"\n  ],\n  \"title\": \"session back-channel-logout\",\n  \"type\": \"object\"\n}\n"
+      },
+      {
+        "name": "bearer.schema.json",
+        "json": "{\n  \"$schema\": \"https://json-schema.org/draft/2020-12/schema\",\n  \"properties\": {\n    \"activity_id\": {\n      \"enum\": [\n        99\n      ]\n    },\n    \"class_uid\": {\n      \"const\": 3002\n    },\n    \"metadata\": {\n      \"properties\": {\n        \"event_code\": {\n          \"const\": \"bearer\"\n        },\n        \"product\": {\n          \"properties\": {\n            \"name\": {\n              \"const\": \"session\"\n            },\n            \"version\": {\n              \"$ref\": \"defs.schema.json#/$defs/text\"\n            }\n          },\n          \"required\": [\n            \"name\",\n            \"version\"\n          ],\n          \"type\": \"object\"\n        }\n      },\n      \"required\": [\n        \"event_code\",\n        \"product\"\n      ],\n      \"type\": \"object\"\n    },\n    \"status_code\": {\n      \"$ref\": \"defs.schema.json#/$defs/reason\"\n    },\n    \"status_id\": {\n      \"enum\": [\n        1,\n        2\n      ]\n    },\n    \"unmapped\": {\n      \"additionalProperties\": false,\n      \"properties\": {\n        \"session\": {\n          \"additionalProperties\": false,\n          \"properties\": {\n            \"client\": {\n              \"$ref\": \"defs.schema.json#/$defs/text\"\n            },\n            \"issuer\": {\n              \"$ref\": \"defs.schema.json#/$defs/text\"\n            },\n            \"jti\": {\n              \"$ref\": \"defs.schema.json#/$defs/text\"\n            },\n            \"lost\": {\n              \"$ref\": \"defs.schema.json#/$defs/lost\"\n            },\n            \"route\": {\n              \"$ref\": \"defs.schema.json#/$defs/text\"\n            },\n            \"site\": {\n              \"$ref\": \"defs.schema.json#/$defs/text\"\n            }\n          },\n          \"required\": [\n            \"site\"\n          ],\n          \"type\": \"object\"\n        }\n      },\n      \"required\": [\n        \"session\"\n      ],\n      \"type\": \"object\"\n    },\n    \"user\": {\n      \"properties\": {\n        \"uid\": {\n          \"$ref\": \"defs.schema.json#/$defs/user_uid\"\n        }\n      },\n      \"required\": [\n        \"uid\"\n      ],\n      \"type\": \"object\"\n    }\n  },\n  \"required\": [\n    \"metadata\",\n    \"class_uid\",\n    \"activity_id\",\n    \"status_id\",\n    \"unmapped\",\n    \"user\"\n  ],\n  \"title\": \"session bearer\",\n  \"type\": \"object\"\n}\n"
       },
       {
         "name": "defs.schema.json",

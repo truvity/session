@@ -37,7 +37,7 @@ var OwnedHeaders = []string{"authorization", "x-session-token", "x-session-ident
 type Decision struct {
 	Outcome     Outcome
 	Status      int
-	Reason      string // a short machine word: login_required, csrf, forbidden, no_route, bad_path, store, policy, exchange_refused, exchange, identity
+	Reason      string // a short machine word: login_required, invalid_token, csrf, forbidden, no_route, bad_path, store, policy, exchange_refused, exchange, identity, bearer
 	Location    string
 	ContentType string
 	Body        []byte
@@ -47,6 +47,9 @@ type Decision struct {
 	Remove []string
 	// SetCookies are Set-Cookie values for the response to the browser.
 	SetCookies []string
+	// Headers are response headers for a deny or a redirect: a name (lower-case) to its values. WWW-Authenticate of a bearer
+	// route's 401 is the first (decision 0040); the next header needs no new field.
+	Headers map[string][]string
 	// Subject is the session's subject on an allow, for the adapter's own log line; it is never a header of the answer.
 	Subject string
 }
@@ -194,13 +197,35 @@ func (c *Core) check(ctx context.Context, r Request) Decision {
 		return allow(nil, nil)
 	}
 	unauthenticated := func() Decision {
+		if route.callers() == CallersBearer {
+			// A caller without a browser cannot follow a sign-in page: a 401 and the challenge, never a redirect, and no login
+			// address, which would lead to a session this route never reads.
+			d := c.deny(http.StatusUnauthorized, "login_required", map[string]string{"error": "login_required"})
+			d.Headers = map[string][]string{"www-authenticate": {c.challenge(false)}}
+			return d
+		}
 		redirect := route.Unauthenticated == UnauthenticatedRedirect ||
 			(route.Unauthenticated == UnauthenticatedDefault && IsNavigation(r))
 		login := LoginURL(r.Path)
 		if redirect {
 			return Decision{Outcome: Redirect, Status: http.StatusFound, Reason: "login_required", Location: login}
 		}
-		return c.deny(http.StatusUnauthorized, "login_required", map[string]string{"error": "login_required", "login_url": login})
+		d := c.deny(http.StatusUnauthorized, "login_required", map[string]string{"error": "login_required", "login_url": login})
+		if route.acceptsBearer() {
+			d.Headers = map[string][]string{"www-authenticate": {c.challenge(false)}}
+		}
+		return d
+	}
+	// A presented bearer on a route that takes one is judged alone (decision 0040): the cookie is not read, and a bad token is a
+	// 401, never a fall back to the cookie. A request with no bearer takes the browser path below, CSRF included, unless the
+	// route is bearer only.
+	if route.acceptsBearer() {
+		if token, presented, malformed := bearerFrom(r.Header); presented {
+			return c.bearerCheck(ctx, r, route, path, token, malformed, allow)
+		}
+		if route.callers() == CallersBearer {
+			return unauthenticated()
+		}
 	}
 	if id == "" {
 		return unauthenticated()
