@@ -207,6 +207,8 @@ type standIssuer struct {
 	id, label     string
 	realm, issuer string
 	person        kctest.Person
+	// verifyOnly is an issuer of the site with login: false (decision 0040): a realm of robots, no client of the site, no person.
+	verifyOnly bool
 }
 
 // standConfig is what a stand may have besides the suite's: a second issuer, with the routes and the policy that tell the
@@ -215,6 +217,9 @@ type standConfig struct {
 	partner bool
 	// bearer adds the routes for bearer callers and a robot at each issuer (decision 0040).
 	bearer bool
+	// verifyOnly adds a last issuer that only vouches for bearer tokens (login: false): a realm with the robots, which the site has
+	// no client at. It needs bearer.
+	verifyOnly bool
 }
 
 // The routes of the stand of two issuers: the suite's, and a route for the people of each issuer only, which the policy keeps.
@@ -292,6 +297,9 @@ func newStand(t *testing.T, kc *kctest.Keycloak, cfgs ...standConfig) *stand {
 		st.issuers = append(st.issuers, standIssuer{id: "partner", label: "Example Partner",
 			person: kctest.Person{Username: "bob", Password: kctest.Password(), Email: "bob@partner.example.test", Groups: []string{"staff"}}})
 	}
+	if cfg.verifyOnly {
+		st.issuers = append(st.issuers, standIssuer{id: "robotsco", verifyOnly: true})
+	}
 	// Each issuer is a realm of its own, with the same client id and the same client keys: the site has one ring for every issuer.
 	// Keycloak reads them from the site's /_session/jwks by URL, through the proxy's plain port, as a deployment declares the
 	// client (decision 0038).
@@ -309,13 +317,25 @@ func newStand(t *testing.T, kc *kctest.Keycloak, cfgs ...standConfig) *stand {
 	for i := range st.issuers {
 		is := &st.issuers[i]
 		is.realm = "session-conformance-" + is.id + "-" + strings.ToLower(core.NewID()[:8])
-		is.issuer = kc.Realm(t, kctest.RealmSpec{
+		spec := kctest.RealmSpec{
 			Realm: is.realm, ClientID: "session-docs",
 			RedirectURI: st.origin + core.PathCallback, PostLogoutURI: st.origin + "/",
 			BackChannelURL: st.proxy + core.PathBackChannel, JWKSURL: st.proxy + core.PathJWKS,
 			People: []kctest.Person{is.person}, Audiences: []string{"billing"},
 			Robots: robots,
-		})
+		}
+		if is.verifyOnly {
+			// Nothing of the site's is declared at it: its robots are all the realm is for. (A realm cannot be made without a
+			// client of its own; this one is never used.)
+			spec = kctest.RealmSpec{Realm: is.realm, ClientID: "unused", RedirectURI: st.origin + "/unused", PostLogoutURI: st.origin + "/",
+				JWKSURL: st.proxy + core.PathJWKS, Robots: robots}
+		}
+		is.issuer = kc.Realm(t, spec)
+		if is.verifyOnly {
+			issuerURLs = append(issuerURLs, core.SiteIssuer{ID: is.id, Identifier: is.issuer, VerifyOnly: true})
+			signIns = append(signIns, signin.Issuer{ID: is.id, URL: is.issuer, VerifyOnly: true})
+			continue
+		}
 		ex, err := exchange.New(ctx, exchange.Options{Issuer: is.issuer, ClientID: "session-docs", Asserter: signer})
 		if err != nil {
 			t.Fatal(err)

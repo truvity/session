@@ -1,0 +1,141 @@
+package site_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/truvity/session/core"
+	"github.com/truvity/session/internal/site"
+)
+
+// Verify-only issuers (decision 0040, login: false): an issuer that only vouches for bearer tokens.
+
+const verifyOnlyIssuer = `  - id: robots
+    login: false
+    issuer: https://robots.example.test/realms/robots
+`
+
+const robotsOnlyRoute = `  - name: api
+    match: { prefix: /api/ }
+    mode: identity-header
+    callers: bearer
+    bearer:
+      audience: https://api.example.test/
+`
+
+// withVerifyOnly is the good file with a verify-only issuer after the login issuer, and a route that takes both kinds of caller.
+func withVerifyOnly(issuer string) string {
+	return strings.Replace(bearerFile(bothRoute), "session:", issuer+"session:", 1)
+}
+
+// siteOf is a file of the issuers given as they are (no login issuer unless they have one), with the routes given.
+func siteOf(issuers, routes string) string {
+	return "site: docs\nhost: docs.example.test\nissuers:\n" + issuers + "routes:\n" + routes
+}
+
+func TestAVerifyOnlyIssuerBesideALoginIssuer(t *testing.T) {
+	f, err := site.Parse([]byte(withVerifyOnly(strings.Replace(verifyOnlyIssuer, "https://robots.example.test/realms/robots\n",
+		"https://robots.example.test/realms/robots\n    bearer:\n      typ: JWT\n", 1))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !f.Issuers[0].CanLogin() || f.Issuers[1].CanLogin() || !f.HasLoginIssuer() {
+		t.Fatalf("%+v", f.Issuers)
+	}
+	r, err := f.Rules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := core.SiteIssuer{ID: "robots", Identifier: "https://robots.example.test/realms/robots", BearerTyp: core.BearerTypJWT, VerifyOnly: true}
+	if len(r.Issuers) != 2 || r.Issuers[0].VerifyOnly || r.Issuers[1] != want {
+		t.Fatalf("%+v", r.Issuers)
+	}
+	// login: true says what the absence of the key says.
+	f, err = site.Parse([]byte(strings.Replace(good, "    label: Example Corp\n", "    login: true\n    label: Example Corp\n", 1)))
+	if err != nil || !f.Issuers[0].CanLogin() {
+		t.Fatalf("login: true: %v", err)
+	}
+}
+
+// A site of verify-only issuers alone is a site of bearer callers: its routes take no browser.
+func TestASiteOfVerifyOnlyIssuersAloneServesBearerRoutesOnly(t *testing.T) {
+	f, err := site.Parse([]byte(siteOf(verifyOnlyIssuer, robotsOnlyRoute)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.HasLoginIssuer() {
+		t.Fatal("a login issuer")
+	}
+	// A public route needs no sign-in, so it is no browser route in this sense.
+	if _, err := site.Parse([]byte(siteOf(verifyOnlyIssuer, robotsOnlyRoute+"  - match: { prefix: /assets/ }\n    mode: public\n"))); err != nil {
+		t.Fatalf("a public route: %v", err)
+	}
+}
+
+// A route a browser may call, on a site nobody can sign in at, is refused at start: callers browser (also by default) and both.
+func TestABrowserRouteOnASiteWithNoLoginIssuerIsRefused(t *testing.T) {
+	cases := map[string]string{
+		"callers browser by default": robotsOnlyRoute + "  - match: { prefix: / }\n    mode: session\n",
+		"callers both":               strings.Replace(robotsOnlyRoute, "callers: bearer", "callers: both", 1),
+		"callers browser, named":     robotsOnlyRoute + "  - match: { prefix: / }\n    mode: session\n    callers: browser\n",
+	}
+	for name, routes := range cases {
+		_, err := site.Parse([]byte(siteOf(verifyOnlyIssuer, routes)))
+		if err == nil || !strings.Contains(err.Error(), "no issuer of the site can log people in") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// With a login issuer beside it the same routes are fine.
+	if _, err := site.Parse([]byte(withVerifyOnly(verifyOnlyIssuer))); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAVerifyOnlyIssuerHasNoClientScopesOrLabel(t *testing.T) {
+	cases := map[string]string{
+		"a client":       verifyOnlyIssuer + "    client:\n      id: session-docs\n      auth: private_key_jwt\n",
+		"a client's par": verifyOnlyIssuer + "    client:\n      par: unavailable\n",
+		"scopes":         verifyOnlyIssuer + "    scopes: [openid]\n",
+		"a label":        verifyOnlyIssuer + "    label: Robots\n",
+	}
+	for name, issuer := range cases {
+		_, err := site.Parse([]byte(withVerifyOnly(issuer)))
+		if err == nil || !strings.Contains(err.Error(), "login: false") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// The client is named in the message, so the person finds it.
+	_, err := site.Parse([]byte(withVerifyOnly(cases["a client"])))
+	if err == nil || !strings.Contains(err.Error(), "issuers[1].client") {
+		t.Fatalf("%v", err)
+	}
+}
+
+// The checks an issuer's entry always has: an id and an issuer once, an https issuer, and the bearer typ.
+func TestAVerifyOnlyIssuerKeepsTheChecksOfEveryIssuer(t *testing.T) {
+	cases := map[string]string{
+		"an http issuer":        strings.Replace(verifyOnlyIssuer, "https://", "http://", 1),
+		"a bad id":              strings.Replace(verifyOnlyIssuer, "id: robots", "id: Robots_1", 1),
+		"the id of another":     strings.Replace(verifyOnlyIssuer, "id: robots", "id: corp", 1),
+		"the issuer of another": strings.Replace(verifyOnlyIssuer, "https://robots.example.test/realms/robots", "https://issuer.example.test/realms/docs", 1),
+		"a bad typ":             verifyOnlyIssuer + "    bearer:\n      typ: jwt\n",
+		"login a string":        strings.Replace(verifyOnlyIssuer, "login: false", "login: no-way", 1),
+	}
+	for name, issuer := range cases {
+		if _, err := site.Parse([]byte(withVerifyOnly(issuer))); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// A route's bearer audience is never the client of an issuer people sign in at; a verify-only issuer has no client, so its empty
+// client id is no audience to refuse, and the rule still holds for the login issuer beside it.
+func TestTheAudienceRuleWithAVerifyOnlyIssuer(t *testing.T) {
+	text := withVerifyOnly(verifyOnlyIssuer)
+	if _, err := site.Parse([]byte(strings.Replace(text, "https://api.example.test/", "session-docs", 1))); err == nil {
+		t.Fatal("an audience that is the sign-in client")
+	}
+	if _, err := site.Parse([]byte(siteOf(verifyOnlyIssuer, strings.Replace(robotsOnlyRoute, "https://api.example.test/", "robots-api", 1)))); err != nil {
+		t.Fatalf("an exchange client's id: %v", err)
+	}
+}

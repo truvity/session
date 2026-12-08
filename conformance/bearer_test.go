@@ -33,6 +33,70 @@ func TestBearer(t *testing.T) {
 	}
 }
 
+// TestBearerVerifyOnlyIssuer runs the scenarios of a site with a verify-only issuer (decision 0040, login: false): a second realm of
+// robots that the site has no client at, beside the realm people sign in at. It runs through one host, Envoy over gRPC: what the
+// adapters carry is the check's decision, which the host-by-host suite of bearer callers already holds; the verify-only issuer is
+// the site's setting and the sign-in handler's.
+func TestBearerVerifyOnlyIssuer(t *testing.T) {
+	kc := kctest.Need(t)
+	st := newStand(t, kc, standConfig{bearer: true, verifyOnly: true})
+	hosts[0].start(t, st)
+	vo := st.issuers[len(st.issuers)-1]
+	if !vo.verifyOnly || len(st.issuers) != 2 {
+		t.Fatalf("the stand's issuers: %+v", st.issuers)
+	}
+	bearer := func(token string) []string { return []string{"Authorization", "Bearer " + token} }
+	get := func(path string, h ...string) answer {
+		t.Helper()
+		a, err := raw(st.proxy, http.MethodGet, path, st.host, h...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+
+	t.Run("a bearer of the verify-only issuer is accepted on a route for both, and its identity header names the issuer", func(t *testing.T) {
+		for _, path := range []string{"/api/either/x", "/api/robots/x"} {
+			a := get(path, bearer(st.robotToken(t, vo.issuer, robotClient))...)
+			if a.status != http.StatusOK {
+				t.Fatalf("%s: %d %v %s", path, a.status, a.header, a.body)
+			}
+			aud := map[string]string{"/api/either/x": "either-app", "/api/robots/x": "robots-app"}[path]
+			st.identityOfIdp(t, decodeSeen(t, a.body), aud, vo.id)
+		}
+		// The login issuer's own robots work as before, and a stranger of the verify-only issuer is refused as any is.
+		if a := get("/api/either/x", bearer(st.robotToken(t, st.issuer, robotClient))...); a.status != http.StatusOK {
+			t.Fatalf("a robot of the login issuer: %d", a.status)
+		}
+		if a := get("/api/either/x", bearer(st.robotToken(t, vo.issuer, strangerClient))...); a.status != http.StatusUnauthorized {
+			t.Fatalf("a robot of another audience: %d", a.status)
+		}
+	})
+
+	t.Run("the metadata lists it, as it lists every issuer of the site", func(t *testing.T) {
+		var meta struct {
+			AuthorizationServers []string `json:"authorization_servers"`
+		}
+		a := get(core.PathProtectedResource)
+		if a.status != http.StatusOK || json.Unmarshal([]byte(a.body), &meta) != nil ||
+			len(meta.AuthorizationServers) != 2 || meta.AuthorizationServers[0] != st.issuer || meta.AuthorizationServers[1] != vo.issuer {
+			t.Fatalf("%d %s", a.status, a.body)
+		}
+	})
+
+	t.Run("it is not on the sign-in, and the sign-in of the site's one login issuer is not made to wait for a choice", func(t *testing.T) {
+		a := get(core.PathSignIn + "?return_to=%2Fapp")
+		if a.status != http.StatusFound || a.header.Get("Location") != core.PathLogin+"?issuer="+st.issuers[0].id+"&return_to=%2Fapp" {
+			t.Fatalf("the sign-in: %d %v", a.status, a.header)
+		}
+		for _, p := range []string{core.PathSignIn, core.PathLogin} {
+			if a := get(p + "?issuer=" + vo.id); a.status != http.StatusBadRequest {
+				t.Errorf("%s?issuer=%s: %d", p, vo.id, a.status)
+			}
+		}
+	})
+}
+
 var resourceMetadata = regexp.MustCompile(`^Bearer resource_metadata="([^"]+)"(, error="invalid_token")?$`)
 
 // robotToken gets an access token for a robot of the stand with the client credentials grant, at the issuer's token endpoint as
@@ -219,6 +283,12 @@ func runBearer(t *testing.T, st *stand) {
 // issuer, the audience of the route, the robot as the subject with its group, and the site's id of the issuer in idp.
 func (st *stand) identityOf(t *testing.T, got seen, audience string) {
 	t.Helper()
+	st.identityOfIdp(t, got, audience, st.issuers[0].id)
+}
+
+// identityOfIdp is identityOf for a bearer of the issuer whose id in the site file is idp.
+func (st *stand) identityOfIdp(t *testing.T, got seen, audience, idp string) {
+	t.Helper()
 	id := got.Headers[http.CanonicalHeaderKey(core.IdentityHeader)]
 	if len(id) != 1 {
 		t.Fatalf("the site got %d identity headers", len(id))
@@ -244,7 +314,7 @@ func (st *stand) identityOf(t *testing.T, got seen, audience string) {
 		Iss, Aud, Idp, Sub string
 		Groups             []string
 	}
-	if json.Unmarshal(payload, &claims) != nil || claims.Iss != st.origin || claims.Aud != audience || claims.Idp != st.issuers[0].id ||
+	if json.Unmarshal(payload, &claims) != nil || claims.Iss != st.origin || claims.Aud != audience || claims.Idp != idp ||
 		claims.Sub == "" || len(claims.Groups) != 1 || claims.Groups[0] != "robots" {
 		t.Fatalf("identity claims: %s", payload)
 	}

@@ -166,8 +166,9 @@ func (c *Core) loadKey(ctx context.Context, key []byte) (*Session, error) {
 	if !now.Before(s.Expires) || !now.Before(s.IdleExpires(c.rules.Idle)) {
 		return nil, ErrNotFound
 	}
-	// A session of an issuer the site no longer names is no session (decision 0034).
-	if len(c.rules.Issuers) > 0 && c.rules.issuerID(s.Issuer) == "" {
+	// A session of an issuer the site no longer names is no session (decision 0034), and neither is one of an issuer that has
+	// become verify-only: nobody signs in there now (decision 0040).
+	if len(c.rules.Issuers) > 0 && c.rules.loginIssuerID(s.Issuer) == "" {
 		return nil, ErrNotFound
 	}
 	return s, nil
