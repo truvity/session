@@ -8,6 +8,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 
+	"github.com/truvity/session/core"
 	"github.com/truvity/session/internal/audit"
 )
 
@@ -210,5 +211,19 @@ func TestTheCatalogueCommandWritesTheReleasesCatalogue(t *testing.T) {
 	}
 	if err := catalogue([]string{"extra"}, &b); err == nil {
 		t.Fatal("an argument was taken")
+	}
+}
+
+// Decision 0040: API Gateway cannot serve a bearer route, so the authorizer refuses a site file that has one.
+func TestTheAuthorizerRefusesABearerRoute(t *testing.T) {
+	browser := core.Rules{Routes: []core.Route{{Prefix: "/", Mode: core.ModeSession}}}
+	if err := refuseBearerOnAPIGateway(browser); err != nil {
+		t.Fatalf("a site of browsers: %v", err)
+	}
+	for _, callers := range []core.Callers{core.CallersBearer, core.CallersBoth} {
+		r := core.Rules{Routes: []core.Route{{Prefix: "/", Mode: core.ModeSession}, {Prefix: "/api/", Mode: core.ModeSession, Callers: callers}}}
+		if err := refuseBearerOnAPIGateway(r); err == nil || !strings.Contains(err.Error(), "Envoy or nginx") {
+			t.Fatalf("callers %s: %v", callers, err)
+		}
 	}
 }

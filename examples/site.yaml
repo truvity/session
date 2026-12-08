@@ -11,6 +11,8 @@ issuers:                       # one or more (decision 0034); with several, /_se
       id: session-docs
       auth: private_key_jwt    # the key is the key port's purpose client-assertion, one key for every issuer; which driver holds it is a start-up setting
     scopes: [openid, profile, email]
+    # bearer:
+    #   typ: JWT               # the typ of this issuer's access tokens: at+jwt (RFC 9068, the default) or JWT (sluis v1)
   - id: partner
     label: Example Partner
     issuer: https://issuer.example.com/realms/partner-staff
@@ -49,6 +51,16 @@ routes:
     match: { prefix: /reports/ }
     mode: identity-header
     audience: reports
+  # Callers without a browser (decision 0040): robots, command-line tools, MCP clients. `callers` is browser (the default), bearer or
+  # both. The audience is an exchange client of the issuer (or the exact https resource URL), never the site's sign-in client.
+  # The check needs an issuer whose access tokens are JWTs with iat, exp and sub, and a proxy that sends `authorization` to it.
+  - name: robots
+    match: { prefix: /api/robots/ }
+    mode: identity-header      # the app gets the same X-Session-Identity as for a person
+    callers: both
+    bearer:
+      audience: https://api.example.com/
+      max_ttl: 10m             # the cap on exp - iat; at most 15m, which is the default
   - match: { prefix: /api/ }
     mode: session
     unauthenticated: "401"

@@ -132,7 +132,7 @@ func TestEveryRecordValidatesAgainstTheCatalogueAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(table.Names(), " "); got != "back-channel-logout denied logout refresh sign-in signing-key token-exchange" {
+	if got := strings.Join(table.Names(), " "); got != "back-channel-logout bearer denied logout refresh sign-in signing-key token-exchange" {
 		t.Fatalf("actions: %s", got)
 	}
 
@@ -145,6 +145,9 @@ func TestEveryRecordValidatesAgainstTheCatalogueAlone(t *testing.T) {
 		{Kind: core.EventDenied, Subject: subject, Issuer: issuer, Route: "/api/", Reason: "forbidden", PolicyDigest: digest},
 		{Kind: core.EventExchange, Subject: subject, Issuer: issuer, Audience: "https://billing.example.com"},
 		{Kind: core.EventRefreshFailed, Subject: subject, Issuer: issuer, Reason: "invalid_grant"},
+		{Kind: core.EventBearer, Issuer: issuer, Route: "/api/", Reason: "signature"},
+		{Kind: core.EventBearer, Subject: subject, Issuer: issuer, Route: "/api/", Client: "robot-1", JTI: "tok-1", Reason: "expired"},
+		{Kind: core.EventBearer, Subject: subject, Issuer: issuer, Route: "/api/", Client: "robot-1", JTI: "tok-1"},
 	} {
 		e.Site = "docs"
 		rec, err := a.Record(context.Background(), e)

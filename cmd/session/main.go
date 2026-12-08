@@ -275,8 +275,22 @@ func authorizer(args []string) error {
 		return err
 	}
 	defer app.close()
+	if err := refuseBearerOnAPIGateway(app.core.Rules()); err != nil {
+		return err
+	}
 	app.startRunners(ctx)
 	lambda.StartWithOptions((&apigateway.Authorizer{Core: app.core}).Handle, lambda.WithContext(ctx))
+	return nil
+}
+
+// refuseBearerOnAPIGateway refuses a site file with a route that takes a bearer (decision 0040): the HTTP API reserves Authorization,
+// the authorizer's identity source is the cookie, so API Gateway never calls the function for a request without one, and the
+// authorizer cannot set the WWW-Authenticate header that an MCP client needs. A site that needs bearer callers uses Envoy or nginx.
+func refuseBearerOnAPIGateway(r core.Rules) error {
+	if r.HasBearerRoutes() {
+		return errors.New("session authorizer: the site file has a route with callers bearer or both, which API Gateway cannot serve " +
+			"(decision 0040): run the site behind Envoy or nginx")
+	}
 	return nil
 }
 

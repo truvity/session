@@ -69,6 +69,10 @@ type Route struct {
 	// Audience is the API audience of the token for ModeExchange (required), and the aud claim of the identity header for
 	// ModeIdentityHeader (optional; the site's own origin when empty).
 	Audience string
+	// Callers is who may call the route (decision 0040): browser (the default), bearer or both.
+	Callers Callers
+	// Bearer is what a bearer must be for this route; required for the callers bearer and both, and for no other.
+	Bearer BearerRoute
 }
 
 func (r Route) matches(path string) bool {
@@ -112,6 +116,9 @@ type Rules struct {
 type SiteIssuer struct {
 	ID         string
 	Identifier string
+	// BearerTyp is the typ of the JWS header of this issuer's access tokens (decision 0040): at+jwt (RFC 9068, the default when
+	// empty) or JWT, for an issuer that does not use RFC 9068, such as sluis v1.
+	BearerTyp string
 }
 
 // issuerID is the site's id of the issuer identifier, or "" when the rules name no such issuer.
@@ -152,7 +159,15 @@ func (r Rules) WithDefaults() Rules {
 	if len(r.ErrorPage) == 0 {
 		r.ErrorPage = []byte(defaultErrorPage)
 	}
+	for i := range r.Issuers {
+		if r.Issuers[i].BearerTyp == "" {
+			r.Issuers[i].BearerTyp = BearerTypATJWT
+		}
+	}
 	for i := range r.Routes {
+		if r.Routes[i].acceptsBearer() && r.Routes[i].Bearer.MaxTTL == 0 {
+			r.Routes[i].Bearer.MaxTTL = MaxBearerTTL
+		}
 		if r.Routes[i].Name == "" {
 			r.Routes[i].Name = r.Routes[i].Prefix + r.Routes[i].Exact
 		}
@@ -197,6 +212,9 @@ func (r Rules) Validate() error {
 			errs = append(errs, fmt.Errorf("issuers[%d]: an id and an issuer identifier, each once", i))
 		}
 		seenIssuer["id "+iss.ID], seenIssuer[iss.Identifier] = true, true
+		if iss.BearerTyp != "" && iss.BearerTyp != BearerTypATJWT && iss.BearerTyp != BearerTypJWT {
+			errs = append(errs, fmt.Errorf("issuers[%d].bearer.typ %q: %s (the default) or %s", i, iss.BearerTyp, BearerTypATJWT, BearerTypJWT))
+		}
 	}
 	if len(r.Routes) == 0 {
 		errs = append(errs, errors.New("routes: at least one route"))
@@ -236,6 +254,7 @@ func (r Rules) Validate() error {
 		if rt.Mode == ModePublic && rt.Unauthenticated != UnauthenticatedDefault {
 			errs = append(errs, fmt.Errorf("%s: a public route needs no session, so it has no unauthenticated answer", at))
 		}
+		errs = append(errs, r.validateCallers(at, rt)...)
 		if names[rt.Name] {
 			errs = append(errs, fmt.Errorf("%s: the name %q is used twice", at, rt.Name))
 		}
@@ -264,4 +283,45 @@ func (r *Rules) match(path string) (Route, bool) {
 		}
 	}
 	return Route{}, false
+}
+
+// validateCallers checks a route's caller mode and its bearer settings (decision 0040).
+func (r Rules) validateCallers(at string, rt Route) []error {
+	var errs []error
+	switch rt.callers() {
+	case CallersBrowser:
+		if rt.Bearer != (BearerRoute{}) {
+			errs = append(errs, fmt.Errorf("%s: bearer settings on a route whose callers is browser: set callers to bearer or both, or remove them", at))
+		}
+		return errs
+	case CallersBearer, CallersBoth:
+	default:
+		return []error{fmt.Errorf("%s: callers %q: browser, bearer or both", at, rt.Callers)}
+	}
+	switch rt.Mode {
+	case ModePublic:
+		errs = append(errs, fmt.Errorf("%s: a public route takes no caller mode", at))
+	case ModeExchange:
+		// Open in decision 0040: what the issuer accepts as the subject token of an exchange from a bearer is the issuer's.
+		errs = append(errs, fmt.Errorf("%s: callers %s on a route of mode exchange is not offered yet (decision 0040)", at, rt.callers()))
+	}
+	if rt.callers() == CallersBearer && rt.Unauthenticated == UnauthenticatedRedirect {
+		errs = append(errs, fmt.Errorf("%s: a route for bearer callers never redirects: unauthenticated redirect is for browsers", at))
+	}
+	if len(r.Issuers) == 0 {
+		errs = append(errs, fmt.Errorf("%s: a route that takes a bearer needs the site's issuers", at))
+	}
+	a := rt.Bearer.Audience
+	switch {
+	case a == "":
+		errs = append(errs, fmt.Errorf("%s: bearer.audience: required when callers is %s", at, rt.callers()))
+	case len(a) > maxAudience || strings.ContainsAny(a, " \t\r\n"):
+		errs = append(errs, fmt.Errorf("%s: bearer.audience: at most %d characters, without white space", at, maxAudience))
+	case strings.Contains(a, "://") && !strings.HasPrefix(a, "https://"):
+		errs = append(errs, fmt.Errorf("%s: bearer.audience %q: an exchange client's id, or an https URL", at, a))
+	}
+	if rt.Bearer.MaxTTL < 0 || rt.Bearer.MaxTTL > MaxBearerTTL {
+		errs = append(errs, fmt.Errorf("%s: bearer.max_ttl %s: more than 0 and at most %s", at, rt.Bearer.MaxTTL, MaxBearerTTL))
+	}
+	return errs
 }

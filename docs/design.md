@@ -394,6 +394,14 @@ routes:
 | `exchange` | `Authorization: Bearer` with the token for the audience (`X-Session-Token` on the API Gateway HTTP API) |
 | `identity-header` | A signed identity header, `X-Session-Identity`. The route's optional `audience` is its `aud` |
 
+| Caller mode (`callers`) | Who is let in | The cookie | `Authorization` |
+| --- | --- | --- | --- |
+| `browser` (the default) | A person with a session | Read | Ignored and stripped |
+| `bearer` | A caller with an access token of one of the site's issuers | Never read | Read, verified, stripped |
+| `both` | Either | Read only when no bearer is presented | Read, verified, stripped |
+
+A route that takes a bearer ([0040](decisions/0040-bearer-callers-beside-browsers.md)) also names `bearer.audience`, which the token's `aud` must contain exactly (a declared exchange client of the issuer, or the exact `https` resource URL; the site file is refused when it equals the `client.id` of any of the site's issuers), and may name `bearer.max_ttl`, the cap on `exp - iat`: at most `15m`, which is the default. An issuer's entry may name `bearer.typ`, the `typ` of its access tokens: `at+jwt` (RFC 9068, the default) or `JWT` (sluis v1). The token's signature is checked against the issuer's key set, its `iss` must be one of the site's issuers, and an ID token (a `nonce` or an `at_hash`) is refused. A presented bearer is judged alone: a bad one is a 401 with `WWW-Authenticate: Bearer resource_metadata="<the site's /.well-known/oauth-protected-resource>"` and `error="invalid_token"`, never a redirect and never a fall back to the cookie. A route of mode `public` or `exchange` takes no caller mode other than `browser`, and `session authorizer` (API Gateway) refuses a site file with a `bearer` or `both` route.
+
 Routes are matched in order. The first match wins; a path that matches no route is a 404 `no_route`. A route of mode `exchange` must name its `audience`; the modes `public` and `session` take none. `error_page` names a document of the source port: the HTML page a navigation gets when an exchange is refused ([0016](decisions/0016-exchange-client-and-identity-header.md)). The site file is read through the `source` port as the document `site` (the file `site.jws`), the policy bundle as `policy-bundle` (`policy-bundle.jws`). The check matches on the normalised path, and the host proxy must route on the same normalised path (see the threat model). On Lambda the site file and the policy bundle are the configuration layer ([0012](decisions/0012-lambda.md)). Which store and key drivers run, and where the security-audit records go (`--audit-socket` or `--audit-stdout`, [0024](decisions/0024-audit-transport-is-an-explicit-switch.md)), is a start-up setting, not part of the site file.
 
 ## 11. Repository contents
