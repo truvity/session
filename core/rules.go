@@ -122,9 +122,13 @@ type SiteIssuer struct {
 	// BearerTyp is the typ of the JWS header of this issuer's access tokens (decision 0040): at+jwt (RFC 9068, the default when
 	// empty) or JWT, for an issuer that does not use RFC 9068, such as sluis v1.
 	BearerTyp string
+	// VerifyOnly says that the issuer only verifies bearer tokens (decision 0040, `login: false` in the site file): nobody signs in
+	// at it, it has no client, and no session of it is a session. Its id is still the idp of the identity header of its tokens.
+	VerifyOnly bool
 }
 
-// issuerID is the site's id of the issuer identifier, or "" when the rules name no such issuer.
+// issuerID is the site's id of the issuer identifier, or "" when the rules name no such issuer. It finds a verify-only issuer too:
+// the idp of a bearer's identity header names it.
 func (r *Rules) issuerID(identifier string) string {
 	for _, is := range r.Issuers {
 		if is.Identifier == identifier {
@@ -132,6 +136,31 @@ func (r *Rules) issuerID(identifier string) string {
 		}
 	}
 	return ""
+}
+
+// loginIssuerID is the site's id of the issuer identifier when the issuer can log people in, or "": a session of a verify-only
+// issuer is no session.
+func (r *Rules) loginIssuerID(identifier string) string {
+	for _, is := range r.Issuers {
+		if is.Identifier == identifier && !is.VerifyOnly {
+			return is.ID
+		}
+	}
+	return ""
+}
+
+// HasLoginIssuers says that the site has an issuer a person can sign in at. The rules with no issuers at all accept a session of
+// any issuer (see Issuers), so for them it says true.
+func (r Rules) HasLoginIssuers() bool {
+	if len(r.Issuers) == 0 {
+		return true
+	}
+	for _, is := range r.Issuers {
+		if !is.VerifyOnly {
+			return true
+		}
+	}
+	return false
 }
 
 // WithDefaults returns a copy of the rules with the defaults filled in.
@@ -229,6 +258,7 @@ func (r Rules) Validate() error {
 	if len(r.Routes) == 0 {
 		errs = append(errs, errors.New("routes: at least one route"))
 	}
+	loginRoutes := r.HasLoginIssuers()
 	names := map[string]bool{}
 	for i, rt := range r.Routes {
 		at := fmt.Sprintf("routes[%d]", i)
@@ -266,6 +296,12 @@ func (r Rules) Validate() error {
 		}
 		errs = append(errs, r.validateCallers(at, rt)...)
 		errs = append(errs, rt.validateDenyRedirect(at)...)
+		// Nobody could sign in on a site whose issuers are all verify-only, so a route a browser may call needs none of its own:
+		// a public route needs no sign-in, and a route for bearer callers never sends a person to one (decision 0040).
+		if !loginRoutes && rt.Mode != ModePublic && rt.callers() != CallersBearer {
+			errs = append(errs, fmt.Errorf("%s: callers %s, and no issuer of the site can log people in (every one has login: false): "+
+				"set callers to bearer, or give the site an issuer with a client", at, rt.callers()))
+		}
 		if names[rt.Name] {
 			errs = append(errs, fmt.Errorf("%s: the name %q is used twice", at, rt.Name))
 		}

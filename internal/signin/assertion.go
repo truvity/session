@@ -34,6 +34,18 @@ const (
 // RingPurposes are the purposes with a rotation ring, in the order of /_session/jwks: the client assertion first.
 var RingPurposes = []string{PurposeClientAssertion, PurposeIdentityHeader}
 
+// RingPurposesFor are the ring purposes of a site: all of them when people sign in at one of its issuers, and without the client
+// assertion's when every issuer is verify-only (decision 0040). A verify-only issuer has no client, so a site of such issuers makes
+// no client assertion and has no ring for one. The client assertion's key is one for the site, never one for each issuer, so a
+// verify-only issuer beside a login issuer changes nothing here. The key slots are the installation's and stay as they are
+// (decision 0039, D4): a verify-only site still has client-assertion keys provisioned but unused.
+func RingPurposesFor(login bool) []string {
+	if login {
+		return RingPurposes
+	}
+	return []string{PurposeIdentityHeader}
+}
+
 // The slots of a ring purpose (decision 0038, R2 B): two, a and b, both bound at every start. The key port's purposes session
 // declares to the key drivers are the slots of each site, not the purposes: <purpose>-<site>-a (decision 0039, D6). --key names a
 // slot, <purpose>-a, with or without the site it is of.
@@ -198,9 +210,16 @@ func CheckKeyFlags(values []string) error {
 // figures of FiguresOf, Bootstrap 0, AtOnce and Confirm off. The purposes keep their names in every site's block, so the JWKS and
 // the typ of each token are the same as with one site.
 func TokenPurposes(site string, current CurrentSlots) []token.Purpose {
+	return TokenPurposesFor(site, current, true)
+}
+
+// TokenPurposesFor are the token block's purposes of a site by RingPurposesFor: the identity header's alone when every issuer is
+// verify-only. `session ring` and the key set read the block's purposes, so a verify-only site lists no client-assertion ring.
+func TokenPurposesFor(site string, current CurrentSlots, login bool) []token.Purpose {
 	types := map[string]string{PurposeClientAssertion: clientAssertionType, PurposeIdentityHeader: core.IdentityType}
-	out := make([]token.Purpose, 0, len(RingPurposes))
-	for _, p := range RingPurposes {
+	ring := RingPurposesFor(login)
+	out := make([]token.Purpose, 0, len(ring))
+	for _, p := range ring {
 		letter := current[p]
 		if letter == "" {
 			letter = SlotA

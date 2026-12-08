@@ -41,6 +41,12 @@ func (l *lockedBuffer) String() string { l.mu.Lock(); defer l.mu.Unlock(); retur
 // ringBlocks runs the seal and token blocks as `session ring` does, with the ring changes audited as JSON lines into out.
 func ringBlocks(t *testing.T, out *lockedBuffer) (*sealer.Block, *audit.KeyRing) {
 	t.Helper()
+	return ringBlocksFor(t, out, true)
+}
+
+// ringBlocksFor is ringBlocks for a site whose issuers can log people in (login) or are all verify-only (decision 0040).
+func ringBlocksFor(t *testing.T, out *lockedBuffer, login bool) (*sealer.Block, *audit.KeyRing) {
+	t.Helper()
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: the key driver wants its state directory private
 		t.Fatal(err)
@@ -53,7 +59,7 @@ func ringBlocks(t *testing.T, out *lockedBuffer) (*sealer.Block, *audit.KeyRing)
 	items, stop := storetest.New(nil).Client()
 	t.Cleanup(stop)
 	kr := audit.NewKeyRing("docs")
-	b, err := sealertest.TokensOn(t, sealertest.Options{Keys: keys, Purposes: signin.TokenPurposes("docs", nil), Items: items, Observe: kr.Observe})
+	b, err := sealertest.TokensOn(t, sealertest.Options{Keys: keys, Purposes: signin.TokenPurposesFor("docs", nil, login), Items: items, Observe: kr.Observe})
 	if err != nil {
 		t.Fatal(err)
 	}

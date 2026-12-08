@@ -40,11 +40,15 @@ type File struct {
 	OldScopes any `yaml:"scopes"`
 }
 
-// Issuer is one issuer of the site and the site's client at it.
+// Issuer is one issuer of the site and, unless it is verify-only, the site's client at it.
 type Issuer struct {
 	// ID names the issuer in the site: ?issuer=<id> of the sign-in paths, and the remembered choice. 1 to 32 lower-case letters,
 	// digits and '-'.
 	ID string `yaml:"id"`
+	// Login says whether people sign in at the issuer: true (the default when the key is absent) or false, a verify-only issuer
+	// (decision 0040) that only vouches for bearer tokens. A verify-only issuer has an id, an issuer and bearer settings, and no
+	// label, client or scopes: it is not on the sign-in page, and the site has no client at it.
+	Login *bool `yaml:"login"`
 	// Label is what the sign-in page shows: "Sign in with <label>".
 	Label string `yaml:"label"`
 	// Issuer is the issuer identifier, an https URL; its discovery document is <issuer>/.well-known/openid-configuration.
@@ -58,6 +62,19 @@ type Issuer struct {
 	Resources []string `yaml:"resources"`
 	// Endpoints overrides endpoints of the issuer's discovery document (decision 0041).
 	Endpoints Endpoints `yaml:"endpoints"`
+}
+
+// CanLogin says that people sign in at the issuer: it is not verify-only.
+func (i Issuer) CanLogin() bool { return i.Login == nil || *i.Login }
+
+// HasLoginIssuer says that the site has an issuer people sign in at.
+func (f *File) HasLoginIssuer() bool {
+	for _, is := range f.Issuers {
+		if is.CanLogin() {
+			return true
+		}
+	}
+	return false
 }
 
 // IssuerBearer is the issuer's setting for bearer callers: the typ of its access tokens.
@@ -195,7 +212,8 @@ func (f *File) Remember() time.Duration {
 	return d
 }
 
-// checkIssuers checks the issuers: one or more, each id and issuer identifier once, each with its label, client and scopes.
+// checkIssuers checks the issuers: one or more, each id and issuer identifier once; each issuer that people sign in at with its
+// label, client and scopes, and each verify-only issuer (login: false) with none of them.
 func (f *File) checkIssuers() []error {
 	var errs []error
 	if f.OldIssuer != nil || f.OldClient != nil || f.OldScopes != nil {
@@ -214,7 +232,7 @@ func (f *File) checkIssuers() []error {
 			errs = append(errs, fmt.Errorf("%s.id %q: used twice", at, is.ID))
 		}
 		ids[is.ID] = true
-		if strings.TrimSpace(is.Label) == "" || len(is.Label) > 64 {
+		if is.CanLogin() && (strings.TrimSpace(is.Label) == "" || len(is.Label) > 64) {
 			errs = append(errs, fmt.Errorf("%s.label: the name the sign-in page shows, at most 64 characters", at))
 		}
 		if u, err := url.Parse(is.Issuer); err != nil || u.Scheme != "https" || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
@@ -227,6 +245,10 @@ func (f *File) checkIssuers() []error {
 			errs = append(errs, fmt.Errorf("%s.issuer %q: used twice", at, is.Issuer))
 		}
 		urls[is.Issuer] = true
+		if !is.CanLogin() {
+			errs = append(errs, verifyOnlyErrors(at, is)...)
+			continue
+		}
 		if is.Client.ID == "" {
 			errs = append(errs, fmt.Errorf("%s.client.id: required", at))
 		}
@@ -241,6 +263,23 @@ func (f *File) checkIssuers() []error {
 			errs = append(errs, fmt.Errorf("%s.scopes: must include openid", at))
 		}
 		errs = append(errs, checkIssuerSettings(at, is)...)
+	}
+	return errs
+}
+
+// verifyOnlyErrors are what is wrong with the entry of a verify-only issuer (login: false): it is only there to vouch for bearer
+// tokens, so a client, scopes or a label is a setting for a sign-in that never happens (decision 0040).
+func verifyOnlyErrors(at string, is Issuer) []error {
+	var errs []error
+	if is.Client != (Client{}) {
+		errs = append(errs, fmt.Errorf("%s.client: not allowed with login: false; a verify-only issuer has no client "+
+			"(remove it, or remove login: false to sign people in at the issuer)", at))
+	}
+	if len(is.Scopes) > 0 {
+		errs = append(errs, fmt.Errorf("%s.scopes: not allowed with login: false; nobody signs in at a verify-only issuer", at))
+	}
+	if is.Label != "" {
+		errs = append(errs, fmt.Errorf("%s.label: not allowed with login: false; a verify-only issuer is not on the sign-in page", at))
 	}
 	return errs
 }
@@ -271,11 +310,13 @@ func (f *File) Rules() (core.Rules, error) {
 	}
 	r := core.Rules{Site: f.Site, Host: f.Host, Idle: idle, Max: maxLife}
 	for _, is := range f.Issuers {
-		r.Issuers = append(r.Issuers, core.SiteIssuer{ID: is.ID, Identifier: is.Issuer, BearerTyp: is.Bearer.Typ})
+		r.Issuers = append(r.Issuers, core.SiteIssuer{ID: is.ID, Identifier: is.Issuer, BearerTyp: is.Bearer.Typ, VerifyOnly: !is.CanLogin()})
 	}
 	clients := map[string]bool{}
 	for _, is := range f.Issuers {
-		clients[is.Client.ID] = true
+		if is.Client.ID != "" {
+			clients[is.Client.ID] = true
+		}
 	}
 	for i, rt := range f.Routes {
 		route := core.Route{Name: rt.Name, Prefix: rt.Match.Prefix, Exact: rt.Match.Exact,

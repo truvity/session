@@ -30,6 +30,12 @@ issuers:                       # one or more (decision 0034); with several, /_se
       id: session-docs
       auth: private_key_jwt
     scopes: [openid, profile, email]
+  # A verify-only issuer (decision 0040, login: false): it only vouches for the access tokens of callers without a browser. It has an id, an
+  # issuer and `bearer`, and no label, client or scopes; it is not on the sign-in page, and the site makes no client assertion for it.
+  # A site whose issuers are all verify-only has no sign-in, and its routes are for bearer callers (or public).
+  # - id: robots
+  #   login: false
+  #   issuer: https://issuer.example.com/realms/robots
 # signin:
 #   remember_choice: 720h      # optional: remember the issuer a person picked for that long; unset remembers nothing
 #   post_logout_redirect: /loggedout  # optional: where the issuer sends the browser after its end-session: a path of the site, an https URL or none; unset is /

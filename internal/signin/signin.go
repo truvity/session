@@ -36,7 +36,7 @@ import (
 	"github.com/truvity/session/core"
 )
 
-// Issuer is one issuer of the site and the site's client at it (decision 0034).
+// Issuer is one issuer of the site and, unless it is verify-only, the site's client at it (decision 0034).
 type Issuer struct {
 	// ID names the issuer in the site: ?issuer=<id>, and the remembered choice.
 	ID string
@@ -54,6 +54,10 @@ type Issuer struct {
 	Resources []string
 	// Endpoints overrides the endpoints of the issuer's discovery document (decision 0041); an empty one is the discovery's.
 	Endpoints Endpoints
+	// VerifyOnly makes the issuer one that only vouches for bearer tokens (decision 0040, login: false): it is read from discovery
+	// for its key set and for nothing else. It has no client, no scopes and no label, is not on the sign-in page, and ?issuer=
+	// never names it, and the site makes no client assertion for it.
+	VerifyOnly bool
 }
 
 // Endpoints are the overrides of an issuer's endpoints.
@@ -64,9 +68,10 @@ type Endpoints struct {
 // Options configure the handler.
 type Options struct {
 	Core *core.Core
-	// Issuers are the site's issuers, one or more, in the order of the sign-in page.
+	// Issuers are the site's issuers, one or more, in the order of the sign-in page. The verify-only ones are not on the page.
 	Issuers []Issuer
-	// Signer signs the client assertion at every issuer: one key, the purpose client-assertion, published at /_session/jwks.
+	// Signer signs the client assertion at every issuer that people sign in at: one key, the purpose client-assertion, published at
+	// /_session/jwks. A site whose issuers are all verify-only has no sign-in and no such key: the zero Signer.
 	Signer Signer
 	// Identity is the signer of the identity header, whose public key /_session/jwks publishes too; nil publishes the client
 	// key alone.
@@ -106,13 +111,16 @@ type issuer struct {
 type Handler struct {
 	o       Options
 	core    *core.Core
-	origin  string // https://<site host>
-	issuers []*issuer
-	byID    map[string]*issuer
-	byURL   map[string]*issuer
-	page    *template.Template
-	log     *slog.Logger
-	jwks    jwksCopy
+	origin  string    // https://<site host>
+	issuers []*issuer // the issuers people sign in at: the sign-in page's
+	// verifyOnly are the issuers that only vouch for bearer tokens. They are in neither byID nor byURL, so no sign-in, no session
+	// and no logout of theirs is ever looked up.
+	verifyOnly []*issuer
+	byID       map[string]*issuer
+	byURL      map[string]*issuer
+	page       *template.Template
+	log        *slog.Logger
+	jwks       jwksCopy
 }
 
 // JWKSCopyAge is how old the copy of /_session/jwks that the process serves may be (decision 0038, R6 A): the key set of a ring
@@ -141,10 +149,12 @@ func New(ctx context.Context, o Options) (*Handler, error) {
 	}
 	h := &Handler{o: o, core: o.Core, origin: "https://" + o.Core.Rules().Host, byID: map[string]*issuer{}, byURL: map[string]*issuer{},
 		page: signInPage, log: o.Log}
+	seenID, seenURL := map[string]bool{}, map[string]bool{}
 	for _, is := range o.Issuers {
-		if is.ID == "" || h.byID[is.ID] != nil || h.byURL[is.URL] != nil {
+		if is.ID == "" || seenID[is.ID] || seenURL[is.URL] {
 			return nil, fmt.Errorf("signin: the issuer %q: an id and an issuer identifier, each once", is.ID)
 		}
+		seenID[is.ID], seenURL[is.URL] = true, true
 		p, err := oidc.NewProvider(oidc.ClientContext(ctx, o.HTTP), is.URL)
 		if err != nil {
 			return nil, fmt.Errorf("signin: discovery of the issuer %s: %w", is.ID, err)
@@ -155,6 +165,18 @@ func New(ctx context.Context, o Options) (*Handler, error) {
 		}
 		e.authURL, e.tokenURL = cmp.Or(is.Endpoints.Authorization, p.Endpoint().AuthURL), cmp.Or(is.Endpoints.Token, p.Endpoint().TokenURL)
 		e.endpoints.EndSession = cmp.Or(is.Endpoints.EndSession, e.endpoints.EndSession)
+		if is.VerifyOnly {
+			// Nobody signs in at it: its discovery gives its key set, and nothing else of it is read or checked (no PAR, no ID
+			// token verifier, no client).
+			if e.endpoints.JWKS == "" {
+				return nil, fmt.Errorf("signin: the verify-only issuer %s names no jwks_uri: its keys are all it is there for", is.ID)
+			}
+			h.verifyOnly = append(h.verifyOnly, e)
+			continue
+		}
+		if o.Signer.Tokens == nil {
+			return nil, fmt.Errorf("signin: the issuer %s is one people sign in at, and there is no client-assertion signer", is.ID)
+		}
 		switch {
 		case is.WithoutPAR && e.endpoints.PAR != "":
 			return nil, fmt.Errorf("signin: the issuer %s offers a pushed authorization request endpoint, and its client.par is "+
@@ -175,7 +197,7 @@ func New(ctx context.Context, o Options) (*Handler, error) {
 	// issuer's. A site with no route that takes a bearer needs none.
 	if h.core.Rules().HasBearerRoutes() {
 		verifiers := map[string]core.BearerVerifier{}
-		for _, e := range h.issuers {
+		for _, e := range append(append([]*issuer(nil), h.issuers...), h.verifyOnly...) {
 			if e.endpoints.JWKS == "" {
 				return nil, fmt.Errorf("signin: the issuer %s names no jwks_uri, and a route takes a bearer", e.ID)
 			}
@@ -291,6 +313,10 @@ func (h *Handler) post(ctx context.Context, is *issuer, endpoint string, v url.V
 func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	returnTo := safeReturnTo(r.URL.Query().Get("return_to"))
+	if len(h.issuers) == 0 {
+		h.fail(w, http.StatusNotFound, "login", "no_login_issuer")
+		return
+	}
 	is, ok := h.chosen(r)
 	if !ok {
 		h.fail(w, http.StatusBadRequest, "login", "issuer")
@@ -372,6 +398,10 @@ func (h *Handler) remembered(r *http.Request) *issuer {
 // it), and a site of one issuer has no page: both go to the login path at once.
 func (h *Handler) SignInPage(w http.ResponseWriter, r *http.Request) {
 	returnTo := safeReturnTo(r.URL.Query().Get("return_to"))
+	if len(h.issuers) == 0 {
+		h.fail(w, http.StatusNotFound, "signin", "no_login_issuer")
+		return
+	}
 	id := r.URL.Query().Get("issuer")
 	if id != "" && h.byID[id] == nil {
 		h.fail(w, http.StatusBadRequest, "signin", "issuer")
@@ -781,11 +811,22 @@ func (h *Handler) keySet(ctx context.Context) ([]byte, error) {
 	if h.jwks.body != nil && t.Sub(h.jwks.at) < JWKSCopyAge && !t.Before(h.jwks.at) {
 		return h.jwks.body, nil
 	}
-	purposes := []string{h.o.Signer.Purpose}
+	// The client assertion's key is published when the site signs people in; the identity header's, when it has one.
+	var purposes []string
+	tokens := h.o.Signer.Tokens
+	if h.o.Signer.Tokens != nil {
+		purposes = append(purposes, h.o.Signer.Purpose)
+	}
 	if h.o.Identity != nil {
 		purposes = append(purposes, h.o.Identity.Purpose)
+		if tokens == nil {
+			tokens = h.o.Identity.Tokens
+		}
 	}
-	res, err := h.o.Signer.Tokens.KeySet(ctx, connect.NewRequest(&tokenv1.KeySetRequest{Purposes: purposes}))
+	if tokens == nil {
+		return nil, errors.New("signin: the site has no key to publish")
+	}
+	res, err := tokens.KeySet(ctx, connect.NewRequest(&tokenv1.KeySetRequest{Purposes: purposes}))
 	if err != nil {
 		return nil, err
 	}
