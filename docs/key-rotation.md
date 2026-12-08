@@ -95,6 +95,16 @@ Run it where `session serve` runs, with the same image, role and flags (the site
 
 Each change of a ring, whichever instance or command made it, is one security-audit record of the action `signing-key` (API Activity, activity "Key Ring"): the site, the purpose, the kid, the change (`joined`, `activated`, `retired`, `dropped`, `forgotten`, `revoked`), the state after it, and `reason: shortcut` when a key skipped its lead. `session ring revoke` sends its record through the audit switch before it exits.
 
+## Several sites in one installation
+
+With `--site` (decision record 0039) the keys and rings are each site's own. What changes from the one-site text above:
+
+- The key port's purposes, and so the names in `session ring show`, are `<purpose>-<site>-<slot>`. On KMS the alias of a slot is `alias/<prefix>/<site>/<slot>` (`alias/session/docs/client-assertion-a` with the default prefix `session`, which is the alias a one-site installation had), and the wrapping key's is `alias/<prefix>/<installation>/wrapping`: one wrapping key for the installation, one pair of ring keys for each site and purpose. A deployment makes `4 x sites + 1` keys.
+- `--key [SITE/]SLOT=DRIVER[:KEY]` and `--signing-slot [SITE/]PURPOSE=a|b`: with `SITE/` it is that site's, without it it is that slot or purpose of every site. A `:KEY` needs `SITE/` when the installation has several sites, because a key is one site's. Rotating `docs` alone is `--signing-slot docs/client-assertion=b --signing-slot docs/identity-header=b`; the other sites' slots do not move.
+- The rings are items under `<site>/token-ring/`, and the node is `session/<site>`: a site's rotation, revocation and audit records touch that site only.
+- `session ring show` prints the rings of every site; `--ring-site NAME` names one. `session ring revoke` needs `--ring-site` when the installation has several sites, because a revocation touches one site's ring.
+- A key directory of the software driver keeps the slots as files named by the key port's purposes, `client-assertion-<site>-a` and so on; a key directory of an earlier release does not match, and new keys are made for the sites' slots.
+
 ## Local runs
 
 On the key file driver (`--key-dir`) the slots are files of their own, `client-assertion-a`, `client-assertion-b` and so on, made at the first start. A key directory of an earlier release keeps its keys under the purpose names, which the release with rings does not read: it makes new keys for the slots.

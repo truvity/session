@@ -1,15 +1,16 @@
-// Package sealer runs atoom's seal block (blocks/seal) for session (decision 0006): data keys per purpose and installation,
-// wrapped through the key port by the wrapping key (ECDH-P384) and kept in the store port, values sealed and opened under them,
-// and keyed hashes. The block is mounted in process and called through its generated client, as every port is; Sealer is
+// Package sealer runs atoom's seal block (blocks/seal) for session (decision 0006): data keys per purpose and site, wrapped
+// through the key port by the wrapping key (ECDH-P384) and kept in the store port, values sealed and opened under them, and keyed
+// hashes. An installation has one seal block per site, all over its one wrapping key (decision 0039, D6): the site is the seal
+// scope of every call and the start of every key the block writes, so one site's data keys never open another site's records. The block is mounted in process and called through its generated client, as every port is; Sealer is
 // core.Sealer over that client.
 //
 // Over the same seal block it runs atoom's token block (blocks/token) when the host names token purposes (Options.Tokens): the
 // compact JWS of session's client assertion and identity header, signed by the seal block's Sign, and the key set of their keys
 // (decision 0022). Each token purpose has a rotation ring (decision 0038): its keys are in the seal block's signing purposes of
-// its slots, and the ring is an item of session's store under token-ring/, for the node session/<site>.
+// its slots, and the ring is an item of session's store under <site>/token-ring/, for the node session/<site>.
 //
 // session declares its purposes to the block (Purposes) and hands it its rules (Rules): session's own code is the block's one
-// caller, and it may seal, open and hash under its own purposes in the installation's own scope (the audit emitter's pseudonyms
+// caller, and it may seal, open and hash under its own purposes in the site's scope and no other (the audit emitter's pseudonyms
 // among the hashes, decision 0023), sign and read the public key under its token purposes, and nothing else.
 package sealer
 
@@ -72,14 +73,26 @@ func KeyPurposes() []purpose.Declaration {
 	return seal.KeyPurposes(WrappingPurpose, ps)
 }
 
-// Rules are session's rules for the block: Seal, Open and Mac in the installation's own scope, making a missing data key on
-// first need; Sign and PublicKey under the signing purposes named (the slots of the token purposes' rings), which only the token
-// block calls. Rotate, Erase, Rewrap and
-// MarkCompromised are not session's, and are refused on its client.
-func Rules(signing ...string) seal.Rules {
+// KeySlots are the block's keys as --key names them: the wrapping key, which is the installation's and has no site.
+func KeySlots() []atoomx.KeySlot {
+	var out []atoomx.KeySlot
+	for _, d := range KeyPurposes() {
+		out = append(out, atoomx.KeySlot{Declaration: d, Slot: d.Name})
+	}
+	return out
+}
+
+// Rules are session's rules for the block of one site: Seal, Open and Mac in the scope of the site and in no other, making a
+// missing data key on first need; Sign and PublicKey under the signing purposes named (the slots of the token purposes' rings),
+// which only the token block calls and which take no scope. Rotate, Erase, Rewrap and MarkCompromised are not session's, and are
+// refused on its client (decision 0039, D6: `session site erase` is the one that will call Erase).
+func Rules(site string, signing ...string) seal.Rules {
 	return seal.RulesFunc(func(_ context.Context, r seal.Request) (seal.Decision, error) {
-		if r.Scope != "" {
-			return seal.Decision{}, errors.New("sealer: session uses the installation's own scope only")
+		switch r.Op {
+		case seal.OpSeal, seal.OpOpen, seal.OpMac:
+			if r.Scope != site {
+				return seal.Decision{}, fmt.Errorf("sealer: the scope %q is not the site's", r.Scope)
+			}
 		}
 		switch r.Op {
 		case seal.OpSeal, seal.OpMac:
@@ -95,8 +108,15 @@ func Rules(signing ...string) seal.Rules {
 	})
 }
 
-// RingPrefix is the prefix of the rings in session's store: atoom's default, beside s/, t/, x/, o/ and seal/ (decision 0038).
-const RingPrefix = token.DefaultRingPrefix
+// SealPrefix is the start of every item the seal block of a site writes: <site>/seal/ (decision 0039, D6).
+func SealPrefix(site string) string { return site + "/" + "seal/" }
+
+// RingPrefix is the prefix of a site's rings in session's store: <site>/token-ring/ (decisions 0038 and 0039).
+func RingPrefix(site string) string { return site + "/" + token.DefaultRingPrefix }
+
+// Node is the token block's node of a site: session/<site>. The replicas of an installation share a site's keys, so they are one
+// node (decision 0038); a site's node does not depend on its installation, so a promotion keeps it (decision 0039, D9).
+func Node(site string) string { return "session/" + site }
 
 // Options are what Open needs.
 type Options struct {
@@ -104,11 +124,15 @@ type Options struct {
 	// of the token purposes: one client, a key/route in front of the drivers when the purposes are on more than one
 	// (atoomx.KeySet.Route).
 	Keys keyv1alpha1connect.KeyStoreServiceClient
-	// Items is the client of the store where the wraps are kept, under the prefix seal/, and the token purposes' rings, under
-	// token-ring/: session's own store.
+	// Items is the client of the store where the wraps are kept, under the prefix <site>/seal/, and the token purposes' rings,
+	// under <site>/token-ring/: session's own store.
 	Items storev1alpha1connect.ItemServiceClient
-	// Installation names the installation in every wrap's key derivation: session/<site>.
+	// Installation names the installation in every wrap's key derivation: session/<installation>, the same for every site of the
+	// installation (decision 0039, D6).
 	Installation string
+	// Site is the site this block is for: the scope of every call, and the start of every key the block writes. Required, and a
+	// valid site name (core.ValidSiteName).
+	Site string
 	// Tokens are the token block's purposes (internal/signin.TokenPurposes). None runs no token block.
 	Tokens []token.Purpose
 	// Observe receives the token block's facts, the changes of its rings among them (decision 0038, audit action signing-key). It
@@ -132,6 +156,9 @@ type Block struct {
 // fails the start) and mounts it; then, with token purposes, makes the token block over its client (it reads the public key of
 // every token purpose at once) and mounts that.
 func Open(ctx context.Context, o Options) (*Block, error) {
+	if !core.ValidSiteName(o.Site) {
+		return nil, fmt.Errorf("sealer: %q is not a site name", o.Site)
+	}
 	purposes, err := Purposes(o.Tokens...)
 	if err != nil {
 		return nil, err
@@ -145,23 +172,24 @@ func Open(ctx context.Context, o Options) (*Block, error) {
 	for _, p := range sp {
 		signing = append(signing, p.Name)
 	}
-	b, err := seal.New(ctx, seal.Options{Keys: o.Keys, Items: o.Items, Purposes: purposes, Rules: Rules(signing...), Installation: o.Installation})
+	b, err := seal.New(ctx, seal.Options{Keys: o.Keys, Items: o.Items, Purposes: purposes, Rules: Rules(o.Site, signing...), Installation: o.Installation,
+		KeyPrefix: SealPrefix(o.Site)})
 	if err != nil {
 		return nil, err
 	}
 	path, h := b.Handler()
 	hc, stop := atoomx.Mount(path, h)
-	out := &Block{Sealer: &Sealer{C: sealv1alpha1connect.NewSealServiceClient(hc, "http://seal", call.ClientOptions()...)}, block: b,
+	out := &Block{Sealer: &Sealer{C: sealv1alpha1connect.NewSealServiceClient(hc, "http://seal", call.ClientOptions()...), Scope: o.Site}, block: b,
 		stops: []func(){func() { stop(); b.Close() }}}
 	if len(o.Tokens) == 0 {
 		return out, nil
 	}
 	// The token block's rules allow every call: its one caller is session's own code in this process, and the block refuses a
 	// type that is not its purpose's by itself. The seal block's rules above are what bound its signatures to the token purposes.
-	// The rings are items of session's own store, under atoom's default prefix token-ring/, and this instance is the node
-	// session/<site>, the installation: every replica of a site shares its keys, so the replicas are one node (decision 0038).
+	// The rings are items of session's own store, under <site>/token-ring/, and this instance is the node session/<site>: every
+	// replica of a site shares its keys, so the replicas are one node (decision 0038).
 	tb, err := token.New(ctx, token.Options{Seal: out.C, Purposes: o.Tokens, Rules: token.AllowAll(), Items: o.Items,
-		RingPrefix: RingPrefix, Node: o.Installation, Observe: o.Observe, Clock: o.Clock})
+		RingPrefix: RingPrefix(o.Site), Node: Node(o.Site), Observe: o.Observe, Clock: o.Clock})
 	if err != nil {
 		out.Stop()
 		return nil, err
@@ -180,10 +208,13 @@ func (b *Block) Stop() {
 	}
 }
 
-// Sealer is core.Sealer over a client of the seal block. The address of a value is one part: the store key it is kept under.
-// A keyed hash is labelled with its purpose.
+// Sealer is core.Sealer over a client of the seal block. The address of a value is one part: the store key it is kept under. A
+// keyed hash is labelled with its purpose. Every call is in the scope of the site (decision 0039, D6): the data keys of a site are
+// its own, so a record of one site never opens at another.
 type Sealer struct {
 	C sealv1alpha1connect.SealServiceClient
+	// Scope is the seal scope of every call: the site's name.
+	Scope string
 }
 
 var errAddress = errors.New("sealer: an address that is not UTF-8")
@@ -201,7 +232,7 @@ func (s *Sealer) Seal(ctx context.Context, p string, aad, plaintext []byte) ([]b
 	if err != nil {
 		return nil, err
 	}
-	res, err := s.C.Seal(ctx, connect.NewRequest(&sealv1.SealRequest{Purpose: p, Address: a, Plaintext: plaintext}))
+	res, err := s.C.Seal(ctx, connect.NewRequest(&sealv1.SealRequest{Purpose: p, Scope: s.Scope, Address: a, Plaintext: plaintext}))
 	if err != nil {
 		return nil, err
 	}
@@ -214,7 +245,7 @@ func (s *Sealer) Open(ctx context.Context, p string, aad, sealed []byte) ([]byte
 	if err != nil {
 		return nil, err
 	}
-	res, err := s.C.Open(ctx, connect.NewRequest(&sealv1.OpenRequest{Items: []*sealv1.OpenItem{{Purpose: p, Address: a, Envelope: sealed}}}))
+	res, err := s.C.Open(ctx, connect.NewRequest(&sealv1.OpenRequest{Items: []*sealv1.OpenItem{{Purpose: p, Scope: s.Scope, Address: a, Envelope: sealed}}}))
 	if err != nil {
 		return nil, err
 	}
@@ -225,9 +256,10 @@ func (s *Sealer) Open(ctx context.Context, p string, aad, sealed []byte) ([]byte
 }
 
 // Pseudonym is the keyed hash of a pseudonym's input under the data key of the epoch (generation) of the purpose pseudonym, with the
-// audit emitter's domain label bound in: HMAC-SHA384, 48 bytes. The installation's own scope: session names no tenant.
+// audit emitter's domain label bound in: HMAC-SHA384, 48 bytes. The site's scope: the same person has another pseudonym at another
+// site of the installation (decision 0039, D10).
 func (s *Sealer) Pseudonym(ctx context.Context, label string, input []byte, generation uint32) ([]byte, error) {
-	res, err := s.C.Mac(ctx, connect.NewRequest(&sealv1.MacRequest{Purpose: PseudonymPurpose, Label: label, Input: input, Generation: generation}))
+	res, err := s.C.Mac(ctx, connect.NewRequest(&sealv1.MacRequest{Purpose: PseudonymPurpose, Scope: s.Scope, Label: label, Input: input, Generation: generation}))
 	if err != nil {
 		return nil, err
 	}
@@ -236,7 +268,7 @@ func (s *Sealer) Pseudonym(ctx context.Context, label string, input []byte, gene
 
 // Mac is the keyed hash of data under the purpose: HMAC-SHA384, 48 bytes.
 func (s *Sealer) Mac(ctx context.Context, p string, data []byte) ([]byte, error) {
-	res, err := s.C.Mac(ctx, connect.NewRequest(&sealv1.MacRequest{Purpose: p, Label: p, Input: data}))
+	res, err := s.C.Mac(ctx, connect.NewRequest(&sealv1.MacRequest{Purpose: p, Scope: s.Scope, Label: p, Input: data}))
 	if err != nil {
 		return nil, err
 	}

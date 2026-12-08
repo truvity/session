@@ -19,6 +19,7 @@ import (
 	"github.com/truvity/atoom/key/purpose"
 
 	"github.com/truvity/session/core"
+	"github.com/truvity/session/internal/atoomx"
 )
 
 // The signing purposes of the token block (decision 0022). Each has its own keys, so the client assertion and the identity header
@@ -33,8 +34,9 @@ const (
 // RingPurposes are the purposes with a rotation ring, in the order of /_session/jwks: the client assertion first.
 var RingPurposes = []string{PurposeClientAssertion, PurposeIdentityHeader}
 
-// The slots of a ring purpose (decision 0038, R2 B): two, <purpose>-a and <purpose>-b, both bound at every start. The key
-// port's purposes session declares to the key drivers are the slots, not the purposes: --key names a slot.
+// The slots of a ring purpose (decision 0038, R2 B): two, a and b, both bound at every start. The key port's purposes session
+// declares to the key drivers are the slots of each site, not the purposes: <purpose>-<site>-a (decision 0039, D6). --key names a
+// slot, <purpose>-a, with or without the site it is of.
 const (
 	SlotA = "a"
 	SlotB = "b"
@@ -43,8 +45,13 @@ const (
 // Slots are the slot letters, in order.
 var Slots = []string{SlotA, SlotB}
 
-// Slot is the key port's purpose of one slot of a ring purpose: <purpose>-<letter>.
-func Slot(purposeName, letter string) string { return purposeName + "-" + letter }
+// SlotName is the name of a slot in --key and --signing-slot, without a site: <purpose>-<letter>.
+func SlotName(purposeName, letter string) string { return purposeName + "-" + letter }
+
+// Slot is the key port's purpose of one slot of a ring purpose at a site: <purpose>-<site>-<letter> (decision 0039, D6). The key
+// port and KMS refuse a dot, so the site joins the name with a dash; the slot letter is the last character, so a name cannot
+// belong to two sites. At most 51 characters for a site of 32.
+func Slot(purposeName, site, letter string) string { return purposeName + "-" + site + "-" + letter }
 
 // clientAssertionType is the JWS typ of the client assertion.
 const clientAssertionType = "JWT"
@@ -87,13 +94,25 @@ func FiguresOf(purposeName string) Figures {
 }
 
 // Purposes are the key purposes session declares for its signing keys, each to the driver that holds it: the two slots of each
-// ring purpose (decision 0038).
-func Purposes() []purpose.Declaration {
-	sign := []purpose.Operation{purpose.Sign}
+// ring purpose of each site (decisions 0038 and 0039).
+func Purposes(sites ...string) []purpose.Declaration {
 	var out []purpose.Declaration
-	for _, p := range RingPurposes {
-		for _, l := range Slots {
-			out = append(out, purpose.Declaration{Name: Slot(p, l), Algorithm: purpose.ES256, Operations: sign})
+	for _, k := range KeySlots(sites...) {
+		out = append(out, k.Declaration)
+	}
+	return out
+}
+
+// KeySlots are the signing keys of the sites as --key names them: each slot of each site, with its key port purpose.
+func KeySlots(sites ...string) []atoomx.KeySlot {
+	sign := []purpose.Operation{purpose.Sign}
+	var out []atoomx.KeySlot
+	for _, site := range sites {
+		for _, p := range RingPurposes {
+			for _, l := range Slots {
+				out = append(out, atoomx.KeySlot{Site: site, Slot: SlotName(p, l),
+					Declaration: purpose.Declaration{Name: Slot(p, site, l), Algorithm: purpose.ES256, Operations: sign}})
+			}
 		}
 	}
 	return out
@@ -102,14 +121,22 @@ func Purposes() []purpose.Declaration {
 // CurrentSlots names the current slot of each ring purpose, by purpose: SlotA or SlotB. A purpose it does not name is on SlotA.
 type CurrentSlots map[string]string
 
-// ParseSigningSlots reads the values of --signing-slot, each PURPOSE=a or PURPOSE=b. A purpose without a ring, a purpose named
-// twice and a letter that is not a slot are refused.
-func ParseSigningSlots(values []string) (CurrentSlots, error) {
-	out := CurrentSlots{}
+// ParseSigningSlots reads the values of --signing-slot, each [SITE/]PURPOSE=a or [SITE/]PURPOSE=b (decision 0039, D5), for the
+// sites given: a value without SITE/ is the current slot of that purpose at every site, one with it at that site only, and the
+// site's own wins. It returns the current slots of each site. A purpose without a ring, a site that is not served, a purpose named
+// twice for the same site and a letter that is not a slot are refused.
+func ParseSigningSlots(values []string, sites []string) (map[string]CurrentSlots, error) {
+	general := CurrentSlots{}
+	special := map[string]CurrentSlots{}
+	seen := map[string]bool{}
 	for _, v := range values {
 		name, letter, ok := strings.Cut(v, "=")
 		if !ok {
-			return nil, fmt.Errorf("--signing-slot %q: want PURPOSE=a or PURPOSE=b", v)
+			return nil, fmt.Errorf("--signing-slot %q: want [SITE/]PURPOSE=a or [SITE/]PURPOSE=b", v)
+		}
+		site, name := splitSite(name)
+		if site != "" && !slices.Contains(sites, site) {
+			return nil, fmt.Errorf("--signing-slot %q: %q is not a site this installation serves (%s)", v, site, strings.Join(sites, ", "))
 		}
 		if !slices.Contains(RingPurposes, name) {
 			return nil, fmt.Errorf("--signing-slot %q: %q is not a purpose with a ring (%s)", v, name, strings.Join(RingPurposes, ", "))
@@ -117,12 +144,39 @@ func ParseSigningSlots(values []string) (CurrentSlots, error) {
 		if !slices.Contains(Slots, letter) {
 			return nil, fmt.Errorf("--signing-slot %q: the slot is a or b", v)
 		}
-		if _, dup := out[name]; dup {
+		if seen[site+"/"+name] {
 			return nil, fmt.Errorf("--signing-slot %q: the purpose %q is named twice", v, name)
 		}
-		out[name] = letter
+		seen[site+"/"+name] = true
+		if site == "" {
+			general[name] = letter
+			continue
+		}
+		if special[site] == nil {
+			special[site] = CurrentSlots{}
+		}
+		special[site][name] = letter
+	}
+	out := map[string]CurrentSlots{}
+	for _, site := range sites {
+		cur := CurrentSlots{}
+		for k, v := range general {
+			cur[k] = v
+		}
+		for k, v := range special[site] {
+			cur[k] = v
+		}
+		out[site] = cur
 	}
 	return out, nil
+}
+
+// splitSite splits the SITE/ of a flag's name; the site is empty when there is none.
+func splitSite(name string) (site, rest string) {
+	if i := strings.IndexByte(name, '/'); i >= 0 {
+		return name[:i], name[i+1:]
+	}
+	return "", name
 }
 
 // CheckKeyFlags refuses a --key that names a ring purpose instead of one of its slots (decision 0038: --key names slots, a
@@ -130,18 +184,20 @@ func ParseSigningSlots(values []string) (CurrentSlots, error) {
 func CheckKeyFlags(values []string) error {
 	for _, v := range values {
 		name, _, _ := strings.Cut(v, "=")
+		_, name = splitSite(name)
 		if slices.Contains(RingPurposes, name) {
 			return fmt.Errorf("--key %q: %s has a rotation ring and its keys are in slots: name %s and %s (decision 0038); "+
-				"the existing key of %s is the slot %s", v, name, Slot(name, SlotA), Slot(name, SlotB), name, Slot(name, SlotA))
+				"the existing key of %s is the slot %s", v, name, SlotName(name, SlotA), SlotName(name, SlotB), name, SlotName(name, SlotA))
 		}
 	}
 	return nil
 }
 
-// TokenPurposes are the same purposes declared to atoom's token block (decisions 0022 and 0038): ES256, one type each, the kid
-// the key port's key_id (decisions 0016 and 0019), and a ring of two slots with the current slot of current, the figures of
-// FiguresOf, Bootstrap 0, AtOnce and Confirm off.
-func TokenPurposes(current CurrentSlots) []token.Purpose {
+// TokenPurposes are the same purposes declared to the token block of a site (decisions 0022, 0038 and 0039): ES256, one type each,
+// the kid the key port's key_id (decisions 0016 and 0019), and a ring of the site's two slots with the current slot of current, the
+// figures of FiguresOf, Bootstrap 0, AtOnce and Confirm off. The purposes keep their names in every site's block, so the JWKS and
+// the typ of each token are the same as with one site.
+func TokenPurposes(site string, current CurrentSlots) []token.Purpose {
 	types := map[string]string{PurposeClientAssertion: clientAssertionType, PurposeIdentityHeader: core.IdentityType}
 	out := make([]token.Purpose, 0, len(RingPurposes))
 	for _, p := range RingPurposes {
@@ -152,7 +208,7 @@ func TokenPurposes(current CurrentSlots) []token.Purpose {
 		f := FiguresOf(p)
 		out = append(out, token.Purpose{Name: p, Algorithm: purpose.ES256, Types: []string{types[p]}, Kid: token.KidKeyID,
 			Ring: &token.Ring{
-				Slots: []string{Slot(p, SlotA), Slot(p, SlotB)}, Current: Slot(p, letter),
+				Slots: []string{Slot(p, site, SlotA), Slot(p, site, SlotB)}, Current: Slot(p, site, letter),
 				Lead: f.Lead, Retain: f.Retain, CacheMaxAge: f.CacheMaxAge, TokenLifetime: f.TokenLifetime,
 				Bootstrap: 0, Overlap: f.Overlap, AtOnce: false, Confirm: false,
 			}})

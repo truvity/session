@@ -77,11 +77,15 @@ const SiteDocument = "site"
 
 // AppConfigSource mounts atoom's Go source/appconfig driver over the AppConfig data client, for one application and environment
 // (decision 0032). The site file is the configuration profile siteProfile; every other document the site file names (the policy
-// bundle, the error page) is the profile of its own name. The driver calls nothing until the first read, and polls AppConfig at
+// bundle, the error page) is the profile of its own name. With no siteProfile (an installation with --site, decision 0039) every
+// document is the profile of its name, the site files site-NAME among them. The driver calls nothing until the first read, and polls AppConfig at
 // most once in each interval AppConfig answers.
 func AppConfigSource(api appconfig.API, application, environment, siteProfile string) (*Source, error) {
-	svc, err := appconfig.New(appconfig.Options{AppConfig: api, Application: application, Environment: environment,
-		Profiles: map[string]string{SiteDocument: siteProfile}})
+	var profiles map[string]string
+	if siteProfile != "" {
+		profiles = map[string]string{SiteDocument: siteProfile}
+	}
+	svc, err := appconfig.New(appconfig.Options{AppConfig: api, Application: application, Environment: environment, Profiles: profiles})
 	if err != nil {
 		return nil, err
 	}

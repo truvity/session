@@ -1,6 +1,11 @@
 # An example site file (design section 10). session reads it through atoom's source port: the Go file driver serves the
 # document "site" from the file site.jws in the directory of --config-dir, so install this file as site.jws there.
 # `session check --site examples/site.yaml` validates it.
+#
+# Several sites in one installation (decision record 0039): start `session serve --installation NAME --site docs --site wiki`, and give
+# each site its own file, site-docs.jws and site-wiki.jws; the `site:` key of a file is its name, and its `host:` is what the proxy
+# routed on, matched exactly after lower-casing and dropping a port 443. `session check --site site-docs.yaml --site site-wiki.yaml`
+# validates the files together.
 site: docs
 host: docs.example.com
 issuers:                       # one or more (decision 0034); with several, /_session/signin shows one link for each

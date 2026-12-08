@@ -13,7 +13,7 @@ Status: being built (step 3 of the [plan](docs/design.md#16-status-and-next-step
 | Path | Content |
 | --- | --- |
 | `core/` | The session core: records, cookie, idle and absolute expiry, logout pointers and tombstones, the exchange cache and lock, the identity header, the check |
-| `cmd/session` | The service: `session serve`, `session check --site FILE`, `session catalogue` (the payload of session's audit catalogue), `session ring show` and `session ring revoke` (the signing keys' rotation rings) |
+| `cmd/session` | The service: `session serve` (`--site` and `--installation` for several sites), `session check --site FILE` (repeatable), `session catalogue` (the payload of session's audit catalogue), `session ring show` and `session ring revoke` (the signing keys' rotation rings) |
 | `internal/signin` | The sign-in handler: the sign-in page of a site of several issuers, login (PAR, PKCE, `private_key_jwt` through the key port) at the issuer chosen, callback, logout, back-channel logout, whoami, jwks; the JWT signer over the key port |
 | `internal/audit` | truvity/audit's emitter over atoom's transport port: session's action table, the pseudonyms, the transport client and a local driver of JSON lines, and the catalogue made from the table |
 | `deploy/audit/audit-catalogue.json` | session's committed audit catalogue for the release 0.0.0; `just check-catalogue` holds it to the table (decision 0036) |
@@ -23,10 +23,11 @@ Status: being built (step 3 of the [plan](docs/design.md#16-status-and-next-step
 | `internal/exchange` | The exchange client: the RFC 8693 token exchange and the refresh at the issuer's token endpoint, for the route mode `exchange` |
 | `examples/` | A site file and the payload of a policy bundle; `envoy/envoy.yaml` and `nginx/nginx.conf`, the Envoy and nginx configurations the tests run; `envoy-gateway/`, the same rules in Envoy Gateway's API (not run) |
 | `internal/atoomx` | atoom's drivers mounted in this process, called through their generated clients; the key driver of each key slot (`--key`: software or AWS KMS) |
-| `conformance/` | The conformance suite: the same scenarios in a headless browser through Envoy (gRPC and HTTP) and nginx, against Keycloak, and a site of two issuers (two realms) |
+| `conformance/` | The conformance suite: the same scenarios in a headless browser through Envoy (gRPC and HTTP) and nginx, against Keycloak, and a site of two issuers (two realms), and one installation of two sites (two hosts) |
 | `internal/kmstest` | A test double of AWS KMS for atoom's `key/awskms` driver (atoom's own is internal to its module); no AWS is called |
 | `internal/sealer` | atoom's `seal` block in this process, as the core's `Sealer`: session's purposes and rules, the wrapping key on the key port |
 | `internal/policy` | The Cedar route policy on atoom's loader: the signed bundle, the entities and their schema ([docs/policy.md](docs/policy.md)) |
+| `internal/sites` | The dispatcher of an installation of several sites (decision record 0039): the host table, the 404 of a host no site has, the 503 of a site not served, each site's cap of checks in flight |
 | `internal/site` | The site file: its issuers (one or more, decision 0034), lifetimes, policy and routes |
 | `internal/storetest` | A test double of the store port (atoom's memory store driver is Rust only) |
 

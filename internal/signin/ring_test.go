@@ -54,45 +54,75 @@ func TestTheFiguresHoldTheirInputs(t *testing.T) {
 	if signin.JWKSMaxAge != 300*time.Second {
 		t.Fatalf("the JWKS's max-age changed (%v): change the figures with it", signin.JWKSMaxAge)
 	}
-	ps := signin.TokenPurposes(signin.CurrentSlots{signin.PurposeIdentityHeader: signin.SlotB})
+	ps := signin.TokenPurposes("docs", signin.CurrentSlots{signin.PurposeIdentityHeader: signin.SlotB})
 	if len(ps) != 2 || ps[0].Name != signin.PurposeClientAssertion || ps[1].Name != signin.PurposeIdentityHeader {
 		t.Fatalf("purposes %+v", ps)
 	}
 	for _, p := range ps {
 		r := p.Ring
-		if r == nil || !slices.Equal(r.Slots, []string{p.Name + "-a", p.Name + "-b"}) || r.Bootstrap != 0 || r.Overlap != 10*time.Minute || r.AtOnce || r.Confirm {
+		if r == nil || !slices.Equal(r.Slots, []string{p.Name + "-docs-a", p.Name + "-docs-b"}) || r.Bootstrap != 0 || r.Overlap != 10*time.Minute || r.AtOnce || r.Confirm {
 			t.Fatalf("%s: ring %+v", p.Name, r)
 		}
 	}
-	if ps[0].Ring.Current != "client-assertion-a" || ps[1].Ring.Current != "identity-header-b" {
+	if ps[0].Ring.Current != "client-assertion-docs-a" || ps[1].Ring.Current != "identity-header-docs-b" {
 		t.Fatalf("current %s %s", ps[0].Ring.Current, ps[1].Ring.Current)
 	}
 	var names []string
-	for _, d := range signin.Purposes() {
+	for _, d := range signin.Purposes("docs") {
 		names = append(names, d.Name)
 	}
-	if strings.Join(names, " ") != "client-assertion-a client-assertion-b identity-header-a identity-header-b" {
+	if strings.Join(names, " ") != "client-assertion-docs-a client-assertion-docs-b identity-header-docs-a identity-header-docs-b" {
 		t.Fatalf("key purposes %v", names)
 	}
 }
 
 func TestTheSigningSlotAndKeyFlags(t *testing.T) {
-	got, err := signin.ParseSigningSlots([]string{"client-assertion=b", "identity-header=a"})
-	if err != nil || got[signin.PurposeClientAssertion] != "b" || got[signin.PurposeIdentityHeader] != "a" {
+	one := []string{"docs"}
+	got, err := signin.ParseSigningSlots([]string{"client-assertion=b", "identity-header=a"}, one)
+	if err != nil || got["docs"][signin.PurposeClientAssertion] != "b" || got["docs"][signin.PurposeIdentityHeader] != "a" {
 		t.Fatalf("%v %v", got, err)
 	}
 	for _, bad := range [][]string{{"client-assertion"}, {"client-assertion=c"}, {"wrapping=a"}, {"client-assertion-a=a"},
-		{"client-assertion=a", "client-assertion=b"}} {
-		if _, err := signin.ParseSigningSlots(bad); err == nil {
+		{"client-assertion=a", "client-assertion=b"}, {"wiki/client-assertion=a"}, {"docs/client-assertion=a", "docs/client-assertion=b"}} {
+		if _, err := signin.ParseSigningSlots(bad, one); err == nil {
 			t.Errorf("%q: accepted", bad)
 		}
 	}
-	if err := signin.CheckKeyFlags([]string{"client-assertion-a=awskms", "identity-header-b=awskms:alias/x", "wrapping=awskms"}); err != nil {
+	// Decision 0039, D5: without SITE/ a value is every site's, with it one site's, and the site's own wins.
+	two, err := signin.ParseSigningSlots([]string{"client-assertion=b", "wiki/client-assertion=a", "wiki/identity-header=b"}, []string{"docs", "wiki"})
+	if err != nil {
 		t.Fatal(err)
 	}
-	err = signin.CheckKeyFlags([]string{"identity-header=awskms"})
-	if err == nil || !strings.Contains(err.Error(), "identity-header-a and identity-header-b") || !strings.Contains(err.Error(), "0038") {
-		t.Fatalf("a bare purpose: %v", err)
+	if two["docs"][signin.PurposeClientAssertion] != "b" || two["wiki"][signin.PurposeClientAssertion] != "a" ||
+		two["wiki"][signin.PurposeIdentityHeader] != "b" || two["docs"][signin.PurposeIdentityHeader] != "" {
+		t.Fatalf("the slots of two sites: %v", two)
+	}
+	if err := signin.CheckKeyFlags([]string{"client-assertion-a=awskms", "identity-header-b=awskms:alias/x", "wrapping=awskms", "docs/identity-header-a=awskms"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"identity-header=awskms", "docs/identity-header=awskms"} {
+		err = signin.CheckKeyFlags([]string{bad})
+		if err == nil || !strings.Contains(err.Error(), "identity-header-a and identity-header-b") || !strings.Contains(err.Error(), "0038") {
+			t.Fatalf("a bare purpose %q: %v", bad, err)
+		}
+	}
+}
+
+// Decision 0039, D6: the key port's names of the slots carry the site, with a dash, never a dot; the longest, at a site of 32
+// characters, is 51 characters; and no name belongs to two sites.
+func TestTheSlotNamesCarryTheSite(t *testing.T) {
+	long := strings.Repeat("a", 32)
+	if n := signin.Slot(signin.PurposeClientAssertion, long, signin.SlotB); len(n) != 51 || strings.Contains(n, ".") {
+		t.Fatalf("the longest slot name %q (%d)", n, len(n))
+	}
+	seen := map[string]string{}
+	for _, site := range []string{"a", "a-a", "a-b", "b", "client-assertion", "docs"} {
+		for _, d := range signin.Purposes(site) {
+			if other, dup := seen[d.Name]; dup {
+				t.Fatalf("the name %q is the slot of %q and of %q", d.Name, other, site)
+			}
+			seen[d.Name] = site
+		}
 	}
 }
 
@@ -114,7 +144,7 @@ func newRingStand(t *testing.T) *ringStand {
 	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: the key driver wants its state directory private
 		t.Fatal(err)
 	}
-	keys, err := atoomx.OpenKeys(atoomx.KeyOptions{Purposes: signin.Purposes(), StateDir: dir, AliasPrefix: "session/test"})
+	keys, err := atoomx.OpenKeys(atoomx.KeyOptions{Slots: signin.KeySlots("docs"), StateDir: dir, AliasPrefix: "session", Installation: "docs"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +193,7 @@ func (r *ringStand) start(current signin.CurrentSlots) *replica {
 	r.t.Helper()
 	items, stop := r.mem.Client()
 	r.t.Cleanup(stop)
-	b, err := sealertest.TokensOn(r.t, sealertest.Options{Keys: r.keys, Purposes: signin.TokenPurposes(current), Items: items, Wrapping: r.wrapping,
+	b, err := sealertest.TokensOn(r.t, sealertest.Options{Keys: r.keys, Purposes: signin.TokenPurposes("docs", current), Items: items, Wrapping: r.wrapping,
 		Observe: r.observe, Clock: r.now})
 	if err != nil {
 		r.t.Fatal(err)
@@ -178,7 +208,7 @@ func (r *ringStand) start(current signin.CurrentSlots) *replica {
 // slotKid is the kid of the key a slot holds: the key port's key_id.
 func (r *ringStand) slotKid(p, letter string) string {
 	r.t.Helper()
-	sp := signin.Slot(p, letter)
+	sp := signin.Slot(p, "docs", letter)
 	res, err := r.keys.For(sp).PublicKey(context.Background(), connect.NewRequest(&keyv1.PublicKeyRequest{Purpose: sp}))
 	if err != nil {
 		r.t.Fatal(err)
@@ -189,7 +219,7 @@ func (r *ringStand) slotKid(p, letter string) string {
 // slotJWK is the public key a slot holds, as a JWK with its kid: what a deployment registers at an inline-key issuer.
 func (r *ringStand) slotJWK(p, letter string) jose.JSONWebKey {
 	r.t.Helper()
-	sp := signin.Slot(p, letter)
+	sp := signin.Slot(p, "docs", letter)
 	res, err := r.keys.For(sp).PublicKey(context.Background(), connect.NewRequest(&keyv1.PublicKeyRequest{Purpose: sp}))
 	if err != nil {
 		r.t.Fatal(err)
@@ -269,8 +299,8 @@ func TestAMigrationOntoAnEmptyRingKeepsTheKid(t *testing.T) {
 	if got := r.changes(signin.PurposeIdentityHeader); len(got) != 1 {
 		t.Fatalf("a restart changed the ring: %v", got)
 	}
-	if !slices.Contains(r.mem.Keys(), "token-ring/client-assertion") || !slices.Contains(r.mem.Keys(), "token-ring/identity-header") {
-		t.Fatalf("the rings are not in the store under token-ring/: %v", r.mem.Keys())
+	if !slices.Contains(r.mem.Keys(), "test/token-ring/client-assertion") || !slices.Contains(r.mem.Keys(), "test/token-ring/identity-header") {
+		t.Fatalf("the rings are not in the store under test/token-ring/: %v", r.mem.Keys())
 	}
 }
 

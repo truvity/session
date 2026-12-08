@@ -116,7 +116,7 @@ func (st *stand) ringNow() time.Time { return time.Now().Add(time.Duration(st.ri
 func (st *stand) rotate(t *testing.T) {
 	t.Helper()
 	b, err := sealertest.TokensOn(t, sealertest.Options{Keys: st.keys, Items: st.ringItems, Wrapping: st.wrapping, Clock: st.ringNow,
-		Purposes: signin.TokenPurposes(signin.CurrentSlots{signin.PurposeClientAssertion: signin.SlotB, signin.PurposeIdentityHeader: signin.SlotB})})
+		Purposes: signin.TokenPurposes("docs", signin.CurrentSlots{signin.PurposeClientAssertion: signin.SlotB, signin.PurposeIdentityHeader: signin.SlotB})})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,18 +264,18 @@ func newStand(t *testing.T, kc *kctest.Keycloak, cfgs ...standConfig) *stand {
 	if err := os.Chmod(keyDir, 0o700); err != nil { //nolint:gosec // G302: the key driver wants its state directory private
 		t.Fatal(err)
 	}
-	choices, err := atoomx.ParseKeyChoices(nil, signin.Purposes())
+	choices, err := atoomx.ParseKeyChoices(nil, signin.KeySlots("docs"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys, err := atoomx.OpenKeys(atoomx.KeyOptions{Purposes: signin.Purposes(), Choices: choices, StateDir: keyDir,
+	keys, err := atoomx.OpenKeys(atoomx.KeyOptions{Slots: signin.KeySlots("docs"), Choices: choices, StateDir: keyDir,
 		KMS: func() (awskms.API, error) { return nil, fmt.Errorf("the conformance suite runs without AWS") }})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(keys.Stop)
 	st.keys, st.wrapping, st.ringItems = keys, sealertest.Wrapping(t), items
-	blocks, err := sealertest.TokensOn(t, sealertest.Options{Keys: keys, Purposes: signin.TokenPurposes(nil), Items: items, Wrapping: st.wrapping,
+	blocks, err := sealertest.TokensOn(t, sealertest.Options{Keys: keys, Purposes: signin.TokenPurposes("docs", nil), Items: items, Wrapping: st.wrapping,
 		Clock: st.ringNow})
 	if err != nil {
 		t.Fatal(err)

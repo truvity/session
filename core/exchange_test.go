@@ -508,7 +508,7 @@ func (e *env) storeKeys(t *testing.T) []string {
 	var keys []string
 	var token []byte
 	for {
-		res, err := e.items.Query(context.Background(), connect.NewRequest(&storev1.QueryRequest{Prefix: []byte("s/"), PageToken: token, Linearizable: true}))
+		res, err := e.items.Query(context.Background(), connect.NewRequest(&storev1.QueryRequest{Prefix: []byte(e.core.StorePrefix() + "s/"), PageToken: token, Linearizable: true}))
 		if err != nil {
 			t.Fatal(err)
 		}

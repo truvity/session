@@ -188,6 +188,12 @@ func ValidSiteName(s string) bool {
 	return true
 }
 
+// NormalHost is a host as the installation compares it (decision 0039, D2): lower case, and a port 443 dropped. The host of a site
+// file names a port only when it is not the default, so the host of a request and the host of a site file are made the same way.
+func NormalHost(h string) string {
+	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(h)), ":443")
+}
+
 // Validate refuses rules the check cannot serve.
 func (r Rules) Validate() error {
 	var errs []error

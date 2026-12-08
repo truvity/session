@@ -40,6 +40,7 @@ type Options struct {
 // Core is the session block of one site.
 type Core struct {
 	rules    Rules
+	prefix   string // the site's name and a slash: the start of every store key (decision 0039, D7)
 	items    storev1alpha1connect.ItemServiceClient
 	seal     Sealer
 	policy   Policy
@@ -74,7 +75,7 @@ func New(o Options) (*Core, error) {
 	if needIdentity && o.Identity == nil {
 		return nil, errors.New("session core: a route of mode identity-header needs the identity signer")
 	}
-	c := &Core{rules: o.Rules, items: o.Items, seal: o.Seal, policy: o.Policy, issuers: o.Issuers, audit: o.Audit, metrics: o.Metrics, now: o.Now}
+	c := &Core{rules: o.Rules, prefix: o.Rules.Site + "/", items: o.Items, seal: o.Seal, policy: o.Policy, issuers: o.Issuers, audit: o.Audit, metrics: o.Metrics, now: o.Now}
 	if o.Identity != nil {
 		c.identity = newIdentityCache(o.Identity)
 	}

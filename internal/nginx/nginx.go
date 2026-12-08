@@ -69,6 +69,10 @@ type Handler struct {
 	// ErrorPage is the HTML page a navigation gets when the issuer refuses the exchange of its route (the core's
 	// Rules().ErrorPage: the site file's error_page, or the built-in page).
 	ErrorPage []byte
+	// Pages, when set, is the error page of the site of a host, for an installation of several sites (decision 0039): nginx's
+	// request of the page carries the host of the request that was refused, as the check does. A host with no page is a 404. It
+	// replaces ErrorPage.
+	Pages func(host string) ([]byte, bool)
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -76,10 +80,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case PathCheck:
 		h.check(w, r)
 	case PathErrorPage:
+		page := h.ErrorPage
+		if h.Pages != nil {
+			var ok bool
+			if page, ok = h.Pages(r.Host); !ok {
+				http.NotFound(w, r)
+				return
+			}
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusForbidden)
-		_, _ = w.Write(h.ErrorPage)
+		_, _ = w.Write(page)
 	default:
 		http.NotFound(w, r)
 	}

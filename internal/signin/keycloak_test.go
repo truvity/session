@@ -75,7 +75,7 @@ func (st *stand) ringNow() time.Time { return time.Now().Add(time.Duration(st.ri
 // replica with --signing-slot.
 func (st *stand) replica(t *testing.T, current signin.CurrentSlots) *sealer.Block {
 	t.Helper()
-	b, err := sealertest.TokensOn(t, sealertest.Options{Keys: st.ringKeys, Purposes: signin.TokenPurposes(current), Items: st.ringItems,
+	b, err := sealertest.TokensOn(t, sealertest.Options{Keys: st.ringKeys, Purposes: signin.TokenPurposes("docs", current), Items: st.ringItems,
 		Wrapping: st.wrapping, Clock: st.ringNow})
 	if err != nil {
 		t.Fatal(err)
@@ -166,18 +166,18 @@ func newStand(t *testing.T, opts ...func(*standConfig)) *stand {
 		keyFlags = []string{"client-assertion-a=awskms", "identity-header-a=awskms:" + cfg.kms.AddKey("")}
 		cfg.kms.AddKey("alias/session/docs/client-assertion-a")
 	}
-	choices, err := atoomx.ParseKeyChoices(keyFlags, signin.Purposes())
+	choices, err := atoomx.ParseKeyChoices(keyFlags, signin.KeySlots("docs"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys, err := atoomx.OpenKeys(atoomx.KeyOptions{Purposes: signin.Purposes(), Choices: choices, StateDir: keyDir,
-		AliasPrefix: "session/docs", KMS: func() (awskms.API, error) { return cfg.kms, nil }})
+	keys, err := atoomx.OpenKeys(atoomx.KeyOptions{Slots: signin.KeySlots("docs"), Choices: choices, StateDir: keyDir,
+		AliasPrefix: "session", Installation: "docs", KMS: func() (awskms.API, error) { return cfg.kms, nil }})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(keys.Stop)
 	st.ringItems, st.ringKeys, st.wrapping = items, keys, sealertest.Wrapping(t)
-	blocks, err := sealertest.TokensOn(t, sealertest.Options{Keys: keys, Purposes: signin.TokenPurposes(nil), Items: items, Wrapping: st.wrapping,
+	blocks, err := sealertest.TokensOn(t, sealertest.Options{Keys: keys, Purposes: signin.TokenPurposes("docs", nil), Items: items, Wrapping: st.wrapping,
 		Clock: st.ringNow})
 	if err != nil {
 		t.Fatal(err)

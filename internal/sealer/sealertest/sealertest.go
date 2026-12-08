@@ -1,6 +1,6 @@
 // Package sealertest runs the seal block for tests: the wrapping key on atoom's key/software in a temporary directory, and the
 // wraps in a store double of their own (New), so that a test that counts the items or the calls of session's store sees only
-// the core's, or in the given store (On), as a deployment keeps them under the prefix seal/. Tokens runs it with the token
+// the core's, or in the given store (On), as a deployment keeps them under the prefix <site>/seal/. Tokens runs it with the token
 // block over it, the signing keys on the drivers a test chose.
 package sealertest
 
@@ -21,6 +21,9 @@ import (
 	"github.com/truvity/session/internal/storetest"
 )
 
+// Site is the site of the blocks of this package: the seal scope of their calls and the start of their keys.
+const Site = "test"
+
 // New returns a sealer over a fresh wrapping key, with its wraps in a store double of their own.
 func New(t testing.TB) core.Sealer {
 	t.Helper()
@@ -32,7 +35,7 @@ func New(t testing.TB) core.Sealer {
 // On returns a sealer over a fresh wrapping key, with its wraps in the given store, as a deployment keeps them.
 func On(t testing.TB, items storev1alpha1connect.ItemServiceClient) core.Sealer {
 	t.Helper()
-	b, err := sealer.Open(context.Background(), sealer.Options{Keys: wrapping(t), Items: items, Installation: "session/test"})
+	b, err := sealer.Open(context.Background(), sealer.Options{Keys: wrapping(t), Items: items, Installation: "session/test", Site: Site})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,13 +82,16 @@ type Options struct {
 	Wrapping keyv1alpha1connect.KeyStoreServiceClient
 	Observe  func(context.Context, token.Event)
 	Clock    func() time.Time
+	// Site is the site of the blocks: the seal scope and the start of the rings' keys in the store. Site (the constant) when empty;
+	// a test of an installation of several sites gives each its own over one store.
+	Site string
 }
 
 // Wrapping is a fresh wrapping key on key/software in a temporary directory, for TokensOn.
 func Wrapping(t testing.TB) keyv1alpha1connect.KeyStoreServiceClient { return wrapping(t) }
 
 // TokensOn runs the seal and token blocks as Tokens does, on the given store, wrapping key, observer and clock: the rings are in
-// that store, under token-ring/, for the node session/test.
+// that store, under test/token-ring/, for the node session/test.
 func TokensOn(t testing.TB, o Options) (*sealer.Block, error) {
 	t.Helper()
 	w := o.Wrapping
@@ -104,8 +110,12 @@ func TokensOn(t testing.TB, o Options) (*sealer.Block, error) {
 	if err != nil {
 		return nil, err
 	}
-	b, err := sealer.Open(context.Background(), sealer.Options{Keys: routed, Items: o.Items, Installation: "session/test", Tokens: o.Purposes,
-		Observe: o.Observe, Clock: o.Clock})
+	site := o.Site
+	if site == "" {
+		site = Site
+	}
+	b, err := sealer.Open(context.Background(), sealer.Options{Keys: routed, Items: o.Items, Installation: "session/test", Site: site,
+		Tokens: o.Purposes, Observe: o.Observe, Clock: o.Clock})
 	if err != nil {
 		return nil, err
 	}
