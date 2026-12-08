@@ -5,6 +5,32 @@ Date: 2026-12-03
 
 Until now an installation of session is one site: one process serves one site file, and every name below the site (the seal block's installation `session/<site>`, the KMS aliases `alias/session/<site>/...`, the store items, the rings' node) assumes it. This record proposes how one installation serves several sites, each a tenant, and fits atoom as it is, on every installation shape, with no change to atoom. It changes no code. It keeps the behaviour contract of [0004](0004-browser-session-contract.md) (S1 to S8, one site per host), several issuers per site of [0034](0034-several-issuers-per-site.md), logout of [0031](0031-logout-across-hosts.md) and the rings of [0038](0038-signing-key-rotation-on-the-token-blocks-ring.md), each now per site. The records it would partly supersede are listed at the end.
 
+## The owner's decision of 2026-12-08, and what the review of the gap report found
+
+Added after the first version of this record, and nothing above it is changed. The direction is the one of [0041](0041-session-as-the-single-login-component.md): session is the single login component, and several sites per installation is built before the demo's entry pages. The owner accepts that the demo slips.
+
+**The choices.** The design owner takes T1 to T10 as recommended, and the owner may overturn each. One is moved forward.
+
+| | Choice | Note |
+| --- | --- | --- |
+| T1 | A | The host the proxy routed on |
+| T2 | A | `--site NAME`, repeatable |
+| T3 | **B**, right after phase 2 | Not at the end: one installation hosts several publishers' files. Phase 5 of the plan below follows phase 2, and phase 3 does not wait for it |
+| T4 | A | A seal block per site |
+| T5 | A | A token block per site |
+| T6 | B | A cap of checks in flight per site |
+| T7 | A | A bad site is refused alone |
+| T8 | A | Migration with one sign-in again |
+| T9 | A | Lambda stays one site |
+| T10 | A | The audit catalogue does not change |
+
+**Two findings that this record did not decide** (the gap report of 2026-12-08, section 4.4):
+
+1. **The deployment's permission boundary is per project.** It allows KMS and the table only when the resource's `project` tag equals the role's. One installation per vendor or customer that serves sites of several projects cannot satisfy that as written. The deployment needs a new row kind, a "session installation", with a tag value that spans its sites. This is decided and built before phase 3 reaches a deployment, and it is a step of its own in the order of work of 0041. Inferred from the deployment's operations page for session, not tested.
+2. **M1 of [0040](0040-bearer-callers-beside-browsers.md) overlaps phase 2 and comes first.** M1 changes `Rules`, `Route`, `SiteIssuer`, `signin.New` and the audit table. Phase 2 rewrites the same objects: the key prefix, `Rules.Site`, the store keys, and the seal and token construction. The order is M1 and M2 first, which are per core and so safe for every site, then phase 2 and the later phases stacked after M2. The catalogue of 0040 is published before the image that emits it. Both records also need, on each site's host, the route for `/.well-known/oauth-protected-resource` to session.
+
+The phases of the plan below keep their numbers. Their order of work, with the atoom asks that each waits for (a store decorator before phase 2, a measurement of one table's throughput before phase 3), is in 0041.
+
 ## Context
 
 ### The direction
