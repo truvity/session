@@ -288,3 +288,32 @@ func (f *File) Rules() (core.Rules, error) {
 	}
 	return r, nil
 }
+
+// HostOf reads the host of a site file that Parse refused, as far as the file can be read at all: the host a site that is not
+// served answers 503 on (decision 0039, D4). Empty when there is none to read.
+func HostOf(b []byte) string {
+	var f struct {
+		Host string `yaml:"host"`
+	}
+	_ = yaml.Unmarshal(b, &f)
+	return f.Host
+}
+
+// Distinct refuses the site files of one installation when two of them name one site or one host, so that no request can reach the
+// wrong one (decision 0039, D2 and D4). Hosts are compared as the installation compares them (core.NormalHost).
+func Distinct(files []*File) error {
+	var errs []error
+	names, hosts := map[string]bool{}, map[string]bool{}
+	for _, f := range files {
+		if names[f.Site] {
+			errs = append(errs, fmt.Errorf("the site %q is in two files", f.Site))
+		}
+		names[f.Site] = true
+		h := core.NormalHost(f.Host)
+		if hosts[h] {
+			errs = append(errs, fmt.Errorf("the host %q is used by two sites", f.Host))
+		}
+		hosts[h] = true
+	}
+	return errors.Join(errs...)
+}

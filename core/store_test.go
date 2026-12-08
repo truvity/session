@@ -29,8 +29,8 @@ func TestEverySignInGetsANewIDAndTheStoreKeyIsNotTheCookie(t *testing.T) {
 	}
 	// A store key used as a cookie finds nothing.
 	for _, k := range e.mem.Keys() {
-		if strings.HasPrefix(k, "s/") {
-			if _, err := e.core.Load(context.Background(), strings.TrimPrefix(k, "s/")); !errors.Is(err, core.ErrNotFound) {
+		if strings.HasPrefix(k, e.core.StorePrefix()+"s/") {
+			if _, err := e.core.Load(context.Background(), strings.TrimPrefix(k, e.core.StorePrefix()+"s/")); !errors.Is(err, core.ErrNotFound) {
 				t.Fatalf("a store key opened a session: %v", err)
 			}
 		}
@@ -63,7 +63,7 @@ func sessionKeyOf(t *testing.T, e *env, id string) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return []byte("s/" + b64(m))
+	return []byte(e.core.StorePrefix() + "s/" + b64(m))
 }
 
 // Back-channel logout (decisions 0010 and 0031): by sid it ends that sid's sessions only; by subject, all the subject's
@@ -126,7 +126,7 @@ func TestALogoutDuringTheSignInEndsTheNewSession(t *testing.T) {
 			}
 			if e.mem != nil {
 				for _, k := range e.mem.Keys() {
-					if strings.HasPrefix(k, "s/") {
+					if strings.HasPrefix(k, e.core.StorePrefix()+"s/") {
 						t.Fatalf("a refused session was left in the store: %s", k)
 					}
 				}

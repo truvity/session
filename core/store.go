@@ -77,14 +77,18 @@ func (c *Core) mac(ctx context.Context, purpose string, parts ...string) (string
 	return base64.RawURLEncoding.EncodeToString(m), nil
 }
 
+// StorePrefix is the leading part of every key the core writes to its store port (decision 0039, D7): the site's name and a
+// slash. A site's items are one prefix to list, to copy or to delete, and no site's key can be another's.
+func (c *Core) StorePrefix() string { return c.prefix }
+
 func (c *Core) sessionKey(ctx context.Context, id string) ([]byte, error) {
 	m, err := c.mac(ctx, PurposeSessionKey, id)
-	return []byte("s/" + m), err
+	return []byte(c.prefix + "s/" + m), err
 }
 
 func (c *Core) lookupKey(ctx context.Context, prefix string, parts ...string) ([]byte, error) {
 	m, err := c.mac(ctx, PurposeLookupKey, parts...)
-	return []byte(prefix + m), err
+	return []byte(c.prefix + prefix + m), err
 }
 
 func notFound(err error) bool { return connect.CodeOf(err) == connect.CodeNotFound }
@@ -411,7 +415,7 @@ func (c *Core) LogoutBy(ctx context.Context, iss, sid, sub string) (int, error) 
 	var keys [][]byte
 	var token []byte
 	for {
-		res, err := c.items.Query(ctx, connect.NewRequest(&storev1.QueryRequest{Prefix: []byte("s/"), Index: index, IndexValue: []byte(v),
+		res, err := c.items.Query(ctx, connect.NewRequest(&storev1.QueryRequest{Prefix: []byte(c.prefix + "s/"), Index: index, IndexValue: []byte(v),
 			PageSize: 100, PageToken: token, Linearizable: true}))
 		if err != nil {
 			return 0, err

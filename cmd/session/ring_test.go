@@ -45,7 +45,7 @@ func ringBlocks(t *testing.T, out *lockedBuffer) (*sealer.Block, *audit.KeyRing)
 	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: the key driver wants its state directory private
 		t.Fatal(err)
 	}
-	keys, err := atoomx.OpenKeys(atoomx.KeyOptions{Purposes: signin.Purposes(), StateDir: dir, AliasPrefix: "session/docs"})
+	keys, err := atoomx.OpenKeys(atoomx.KeyOptions{Slots: signin.KeySlots("docs"), StateDir: dir, AliasPrefix: "session", Installation: "docs"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func ringBlocks(t *testing.T, out *lockedBuffer) (*sealer.Block, *audit.KeyRing)
 	items, stop := storetest.New(nil).Client()
 	t.Cleanup(stop)
 	kr := audit.NewKeyRing("docs")
-	b, err := sealertest.TokensOn(t, sealertest.Options{Keys: keys, Purposes: signin.TokenPurposes(nil), Items: items, Observe: kr.Observe})
+	b, err := sealertest.TokensOn(t, sealertest.Options{Keys: keys, Purposes: signin.TokenPurposes("docs", nil), Items: items, Observe: kr.Observe})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,8 +117,8 @@ func TestTheRingCommands(t *testing.T) {
 	}
 	identityKid := res.Msg.GetRings()[1].GetSigningKid()
 	lines := strings.Split(strings.TrimSpace(show.String()), "\n")
-	if len(lines) != 3 || !strings.HasPrefix(lines[0], "PURPOSE") || !strings.Contains(lines[1], "client-assertion-a") ||
-		!strings.Contains(lines[2], "identity-header-a") || !strings.Contains(lines[2], "active") || !strings.Contains(lines[2], "yes") ||
+	if len(lines) != 3 || !strings.HasPrefix(lines[0], "PURPOSE") || !strings.Contains(lines[1], "client-assertion-docs-a") ||
+		!strings.Contains(lines[2], "identity-header-docs-a") || !strings.Contains(lines[2], "active") || !strings.Contains(lines[2], "yes") ||
 		!strings.HasSuffix(lines[2], identityKid) {
 		t.Fatalf("show:\n%s", show.String())
 	}

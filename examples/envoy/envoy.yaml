@@ -8,6 +8,10 @@
 #   /.well-known/oauth-protected-resource, the metadata of a site with a route for callers without a browser (decision 0040);
 # - the check sees only headers, never the body, and only the ones it needs (allowed_headers); authorization is one of them,
 #   for the bearer of such a route, and the proxy's access log must not print it;
+# - several sites of one installation (decision 0039) are several hosts of one session: the check carries the request's host
+#   (:authority in gRPC mode, Host in HTTP mode, which Envoy sets itself), and session finds the site by it, exactly; the one
+#   virtual host with domains ["*"] below serves every host, so a site's own host needs no listener of its own here. The
+#   conformance suite runs two sites through both modes (TestSites);
 # - fail closed: failure_mode_allow false, and 503 when the check cannot be reached; the timeout is longer than session's
 #   store timeout (1.5 s) plus its exchange timeout (2 s), so session's own 503 is the one the client sees, also on a route
 #   of mode exchange whose issuer is slow.
