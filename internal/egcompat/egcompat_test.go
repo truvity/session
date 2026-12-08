@@ -31,7 +31,7 @@ func read(t *testing.T, path string) *egcompat.Input {
 	return &in
 }
 
-// The golden cases are realistic Envoy Gateway policies: oidc alone, oidc with jwt, jwt alone, and one that has every field of
+// The golden cases are realistic Envoy Gateway policies: oidc alone, oidc with jwt, oidc with a jwt provider of another issuer, jwt alone, and one that has every field of
 // level 2. Each output is compared with the file under testdata/<case>/golden; `go test ./internal/egcompat -update` rewrites them.
 var cases = []struct {
 	name string
@@ -39,7 +39,8 @@ var cases = []struct {
 }{
 	{"oidc-only", egcompat.Options{}},
 	{"oidc-jwt", egcompat.Options{}},
-	{"jwt-only", egcompat.Options{ClientID: "session-api"}},
+	{"oidc-foreign-jwt", egcompat.Options{}},
+	{"jwt-only", egcompat.Options{}},
 	{"level2", egcompat.Options{ClientID: "shop-session"}},
 }
 
@@ -132,9 +133,18 @@ func TestTheOutputIsWellFormed(t *testing.T) {
 				t.Fatalf("authorization in headersToExtAuth is %v and a route takes a bearer is %v", has, bearer)
 			}
 			reg := string(files[egcompat.FileRegistration])
-			for _, want := range []string{"/_session/callback", "/_session/jwks", "private_key_jwt", "post-logout redirect URI"} {
-				if !strings.Contains(reg, want) {
-					t.Errorf("registration text has no %q:\n%s", want, reg)
+			if f.HasLoginIssuer() {
+				for _, want := range []string{"/_session/callback", "/_session/jwks", "private_key_jwt", "post-logout redirect URI"} {
+					if !strings.Contains(reg, want) {
+						t.Errorf("registration text has no %q:\n%s", want, reg)
+					}
+				}
+			} else {
+				// A site of verify-only issuers alone has no client: nothing to register, and no key set to publish.
+				for _, bad := range []string{"/_session/callback", "/_session/jwks", "private_key_jwt", "signing-slot", "client id"} {
+					if strings.Contains(reg, bad) {
+						t.Errorf("registration text of a site with no login issuer has %q:\n%s", bad, reg)
+					}
 				}
 			}
 			if strings.Contains(string(files[egcompat.FileSite]), "secret") {
@@ -402,5 +412,101 @@ spec:
 	}
 	if got := file(res, egcompat.FileSite); !strings.Contains(got, "exact: /.well-known/oauth-protected-resource") || !strings.Contains(got, "mode: public") {
 		t.Fatalf("no public route for the metadata:\n%s", got)
+	}
+}
+
+// A site file as the check reads it: the entries of issuers, by id.
+func parseSite(t *testing.T, res *egcompat.Result) *site.File {
+	t.Helper()
+	f, err := site.Parse([]byte(file(res, egcompat.FileSite)))
+	if err != nil {
+		t.Fatalf("the generated site file does not pass the site file's check: %v\n%s", err, file(res, egcompat.FileSite))
+	}
+	return f
+}
+
+// A jwt provider whose issuer the oidc filter does not name signs nobody in: it is a verify-only entry (login: false) with an id, an
+// issuer and bearer settings, and the provider that names the oidc issuer stays the one login entry. The output goes through the real
+// parser of the site file, which refuses a client, scopes, a label, resources or endpoints on a verify-only entry.
+func TestAForeignJWTProviderIsAVerifyOnlyIssuer(t *testing.T) {
+	res, err := egcompat.Generate(read(t, "testdata/oidc-foreign-jwt/input.yaml"), egcompat.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := parseSite(t, res)
+	if len(f.Issuers) != 2 {
+		t.Fatalf("%d issuers: %+v", len(f.Issuers), f.Issuers)
+	}
+	login, robots := f.Issuers[0], f.Issuers[1]
+	if !login.CanLogin() || login.ID != "login" || login.Client.ID != "portal-envoy" || login.Label == "" || len(login.Scopes) == 0 {
+		t.Errorf("the oidc issuer, which the corp provider shares, is the one login entry: %+v", login)
+	}
+	if robots.CanLogin() || robots.Login == nil || robots.ID != "robots" || robots.Issuer != "https://robots.example.net/realms/robots" {
+		t.Errorf("the foreign provider is a verify-only entry: %+v", robots)
+	}
+	if robots.Client != (site.Client{}) || robots.Label != "" || len(robots.Scopes) != 0 || len(robots.Resources) != 0 || robots.Endpoints != (site.Endpoints{}) {
+		t.Errorf("a verify-only entry has nothing of a sign-in: %+v", robots)
+	}
+	if !f.HasLoginIssuer() {
+		t.Error("the site has the oidc issuer to sign people in at")
+	}
+	// The registration text asks for one client, at the login issuer; and the rules keep the verify-only flag.
+	reg := file(res, egcompat.FileRegistration)
+	if strings.Count(reg, "client id ") != 1 || !strings.Contains(reg, "portal-envoy") || !strings.Contains(reg, "verify-only: no client") {
+		t.Errorf("registration:\n%s", reg)
+	}
+	r, err := f.Rules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Issuers[0].VerifyOnly || !r.Issuers[1].VerifyOnly {
+		t.Errorf("rules: %+v", r.Issuers)
+	}
+}
+
+// A policy with a jwt filter and no oidc has no login issuer at all, so every issuer is verify-only. That is a valid site, as its routes
+// take a bearer only; the text it prints has nothing of a client, a redirect or a key set, and a --client-id has nothing to name.
+func TestAJWTOnlyPolicyIsAllVerifyOnly(t *testing.T) {
+	res, err := generate(t, `apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata: { name: api }
+spec:
+  targetRefs: [{ group: gateway.networking.k8s.io, kind: HTTPRoute, name: api }]
+  jwt:
+    providers:
+    - { name: corp, issuer: "https://issuer.example.com", audiences: [api], remoteJWKS: { uri: "https://issuer.example.com/jwks" } }
+`+strings.Replace(routeDoc, "name: app", "name: api", 1), egcompat.Options{ClientID: "ignored"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := parseSite(t, res)
+	if f.HasLoginIssuer() || len(f.Issuers) != 1 || f.Issuers[0].CanLogin() {
+		t.Fatalf("issuers: %+v", f.Issuers)
+	}
+	for _, r := range f.Routes {
+		if r.Callers != "bearer" {
+			t.Errorf("a route a browser could call on a site nobody signs in at: %+v", r)
+		}
+	}
+	got := file(res, egcompat.FileSite)
+	for _, bad := range []string{"client:", "scopes:", "label:", "ignored", "signin:"} {
+		if strings.Contains(got, bad) {
+			t.Errorf("%q in the site file of verify-only issuers:\n%s", bad, got)
+		}
+	}
+	// What the generator prints names no client to register, no key set, and no flag for the client-assertion keys.
+	for _, name := range []string{egcompat.FileRegistration, egcompat.FileReport} {
+		text := file(res, name)
+		for _, bad := range []string{"--signing-slot", "signing-slot", "/_session/callback", "post-logout redirect URI", "private_key_jwt (no client secret"} {
+			if strings.Contains(text, bad) {
+				t.Errorf("%s has %q:\n%s", name, bad, text)
+			}
+		}
+		if strings.Contains(text, "Register the client again") || strings.Contains(text, "The client is registered again") {
+			t.Errorf("%s asks to register a client:\n%s", name, text)
+		}
+	}
+	if !strings.Contains(file(res, egcompat.FileReport), "--client-id") {
+		t.Error("the report does not say that --client-id is not used")
 	}
 }

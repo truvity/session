@@ -2,7 +2,7 @@
 
 Every field of the policy has a line. Records are cited by number: they are in docs/decisions of the session repository, and 0041 sets what "drop-in" promises.
 
-5 carried, 0 mapped with a difference, 3 not carried, 0 refused (level 2), 2 open (a setting not built yet), 7 notes.
+5 carried, 0 mapped with a difference, 3 not carried, 0 refused (level 2), 2 open (a setting not built yet), 6 notes.
 
 ## Not carried
 
@@ -26,19 +26,16 @@ Every field of the policy has a line. Records are cited by number: they are in d
 ## Notes and things to do
 
 - `targetRefs`: the policy targets the Gateway "api-gateway": its only HTTPRoute in the input, api, is used
-- `jwt.providers[0].issuer`: https://issuer.example.com/realms/corp is no login issuer of this site (the oidc filter names another, or there is none): it becomes issuers[0], id corp, for its tokens only. A verify-only entry (login: false, no client) is an amendment of record 0040 that 0041 decides and this change does not build, so the entry carries a login client, session-api, which must exist at that issuer or be taken out once the amendment lands, and the sign-in page lists it (record 0040, record 0041)
-- `jwt.providers[1].issuer`: https://partner.example.net is no login issuer of this site (the oidc filter names another, or there is none): it becomes issuers[1], id partner, for its tokens only. A verify-only entry (login: false, no client) is an amendment of record 0040 that 0041 decides and this change does not build, so the entry carries a login client, session-api, which must exist at that issuer or be taken out once the amendment lands, and the sign-in page lists it (record 0040, record 0041)
+- `jwt.providers[0].issuer`: https://issuer.example.com/realms/corp is no login issuer of this site (the oidc filter names another, or there is none): it becomes issuers[0], id corp, verify-only (login: false): it has no client, is not on the sign-in page, and is trusted for the access tokens of callers alone, which are verified by the key set of its discovery document (record 0040, record 0041)
+- `jwt.providers[1].issuer`: https://partner.example.net is no login issuer of this site (the oidc filter names another, or there is none): it becomes issuers[1], id partner, verify-only (login: false): it has no client, is not on the sign-in page, and is trusted for the access tokens of callers alone, which are verified by the key set of its discovery document (record 0040, record 0041)
 - `issuers[].bearer.typ`: Envoy Gateway does not say what an issuer's access tokens look like; session wants the typ of the JWS header, at+jwt (RFC 9068) by default. An issuer whose tokens say JWT (sluis v1) needs issuers[].bearer.typ: JWT (record 0040)
-- `issuers[].client.par`: session asks the issuer for a pushed authorization request (PAR) and refuses to start at an issuer that has none; for an issuer with no PAR endpoint (sluis v1) set client.par: unavailable. The generator reads no issuer, so it cannot tell (record 0005, record 0033)
-- `session`: session.idle and session.max are left to their defaults (30m and 8h): Envoy Gateway's token lifetimes are not session lifetimes (record 0016)
+- `issuers`: every issuer is verify-only (the policy has no oidc): nobody signs in at this site, so the site file has no client, no label and no scopes, and there is no client to register, no client-assertion key set and no session lifetime to set. The routes take a bearer only (record 0040, record 0041)
 - `targetRefs`: the policy is on the Gateway, so the check also sees the request for /.well-known/oauth-protected-resource, which session serves: the site file has a public route for it. /_session/ needs none, the check lets its own prefix through (record 0040)
 
 ## What stays different after the move
 
 These hold for every policy; they are not gaps of the generator (record 0041, "what stays different after the generator").
 
-- The client is registered again at the issuer with session's key set and private_key_jwt, in place of the client secret (records 0005, 0033). See client-registration.txt.
-- The callback is https://<host>/_session/callback and the logout is POST /_session/logout. There is no /oauth2/callback alias and no /logout alias (record 0041, the design-owner defaults).
-- A front-end sends X-Requested-With: XMLHttpRequest on every state-changing request (record 0015).
-- The tokens are never in cookies: one sealed session cookie (__Host-<site>) replaces Envoy Gateway's token cookies (records 0004, 0006).
-- An app that read the sign-in token in Authorization moves to an exchange route or to the signed identity header X-Session-Identity (records 0016, 0035, 0041).
+- Every issuer of this site is verify-only (login: false): nobody signs in, so there is no client to register, no callback, no logout, no cookie and no client-assertion key set (records 0040, 0041). See client-registration.txt.
+- The routes take a bearer only: Authorization: Bearer <token> from an issuer of the site, with the aud the route names. A token in a query parameter or a cookie is not read (record 0040).
+- A policy with claimToHeaders gets route mode identity-header: the upstream reads the claims in X-Session-Identity, a JWS signed by session, in place of one header for each claim (records 0016, 0035).

@@ -1,36 +1,11 @@
-Client registration for the site api-jwt (api.example.com), at each issuer below.
-Made by `session from-securitypolicy` (record 0041). Register the client again; do not change the policy before the issuer has the new key set.
+Client registration for the site api-jwt (api.example.com): none.
+Made by `session from-securitypolicy` (record 0041). Every issuer of this site is verify-only (login: false): nobody signs in, so there is no
+client to register, no redirect URI, no client assertion and no key set to publish for one. The issuers below are trusted for the access
+tokens of callers, which session verifies with the key set of each issuer's discovery document.
+This site has no client-assertion ring: no client-assertion key is made or published for it.
 
 Issuer https://issuer.example.com/realms/corp (corp)
-  client id                  session-api
-  application type           web, confidential (a client that holds a key, not a secret)
-  redirect URI               https://api.example.com/_session/callback
-  post-logout redirect URI   https://api.example.com/
-  back-channel logout URI    https://api.example.com/_session/backchannel-logout
-                             (the logout token carries sid; session ends the sessions of it, or of the subject)
-  token endpoint auth        private_key_jwt (no client secret: delete the old one when the move is done)
-  JWKS                       https://api.example.com/_session/jwks
-                             (the client assertion's key, ES256; an issuer that cannot read a JWKS URL gets the key set pasted)
-  grant types                authorization_code, refresh_token
-  PAR                        required (a pushed authorization request); an issuer without it needs client.par: unavailable in the site file
-  PKCE                       S256
-  scopes                     openid
-  note                       this issuer is only trusted for the access tokens of callers; the client is needed by the site file until a
-                             verify-only entry exists (record 0041), and no person need sign in with it
+  verify-only: no client, nothing to register; its access tokens are verified by its discovery's key set
 
 Issuer https://partner.example.net (partner)
-  client id                  session-api
-  application type           web, confidential (a client that holds a key, not a secret)
-  redirect URI               https://api.example.com/_session/callback
-  post-logout redirect URI   https://api.example.com/
-  back-channel logout URI    https://api.example.com/_session/backchannel-logout
-                             (the logout token carries sid; session ends the sessions of it, or of the subject)
-  token endpoint auth        private_key_jwt (no client secret: delete the old one when the move is done)
-  JWKS                       https://api.example.com/_session/jwks
-                             (the client assertion's key, ES256; an issuer that cannot read a JWKS URL gets the key set pasted)
-  grant types                authorization_code, refresh_token
-  PAR                        required (a pushed authorization request); an issuer without it needs client.par: unavailable in the site file
-  PKCE                       S256
-  scopes                     openid
-  note                       this issuer is only trusted for the access tokens of callers; the client is needed by the site file until a
-                             verify-only entry exists (record 0041), and no person need sign in with it
+  verify-only: no client, nothing to register; its access tokens are verified by its discovery's key set
