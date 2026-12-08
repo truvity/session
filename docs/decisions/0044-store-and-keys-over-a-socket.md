@@ -42,5 +42,5 @@ A run on a core node, the card driver (`key/yubikeypiv`) with a real card, an un
 
 ## Open
 
-- The slot plan of a card: five purposes for each site, and the slots the other client of the driver already uses.
+- The slot plan of a card: the signing purposes of each site and the slots the other client of the driver already uses. Corrected 2026-12-08: this line said "five purposes for each site", which is wrong. The code declares four signing purposes for each site (`identity-header-<site>-a` and `-b`, `client-assertion-<site>-a` and `-b`; two for a verify-only site, since a site declares only the purposes it uses) and one wrapping purpose, `wrapping-<installation>`, for each installation, not for each site. [0045](0045-keys-on-a-card-working-keys-sealed-to-every-nodes-card.md) proposes that the signing keys are not on a card at all.
 - The shape's limits of availability (the figures of the pull request that adds this record are of one cluster in containers, not of a board).
