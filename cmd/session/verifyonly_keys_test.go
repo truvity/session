@@ -10,11 +10,11 @@ import (
 	"github.com/truvity/session/internal/kmstest"
 )
 
-// A site whose issuers are all verify-only (decision 0040, login: false) never reads its client-assertion keys: the key slots are
-// the installation's and stay declared (decision 0039, D4), but the awskms driver is lazy, openSigning leaves the client assertion's
-// ring out of such a site, and the seal block ensures only the wrapping key and the purposes of the rings it has. So a verify-only
-// site's client-assertion keys may be provisioned later, or stay provisioned and unused, and the start does not call KMS for them.
-// The control is the login site beside it, whose client-assertion keys are read.
+// A site whose issuers are all verify-only (decision 0040, login: false) never reads its client-assertion keys: it declares
+// no client-assertion slot (signin.KeySlotsFor), openSigning leaves the client assertion's ring out of such a site, and the seal
+// block ensures only the wrapping key and the purposes of the rings it has. So a verify-only site's client-assertion keys, if the
+// deployment still has them, are never named, and the start does not call KMS for them. The control is the login site beside it,
+// whose client-assertion keys are read.
 func TestAVerifyOnlySiteNeverCallsKMSForItsClientAssertionKeys(t *testing.T) {
 	fake := kmstest.New()
 	arns := map[string]string{}

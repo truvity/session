@@ -60,6 +60,9 @@ type app struct {
 	// legacyDoc is the site file of an installation without --site (the YAML, verified when a publisher is pinned), read once to
 	// learn the site's name.
 	legacyDoc *site.Signed
+	// files are the site files openInstallation read to learn which purposes each site uses, by site, so that loadSite does not read
+	// them twice.
+	files map[string]siteRead
 	// pubs are the publisher keys pinned for the site files (--site-publisher, decision 0039, T3 B).
 	pubs    *site.Publishers
 	sites   []*siteApp
@@ -70,6 +73,12 @@ type app struct {
 	erase string
 	// auditOut is where the lines driver (--audit-stdout) writes; os.Stdout when nil.
 	auditOut io.Writer
+}
+
+// siteRead is a site file as openInstallation read it: the document, or the reason it could not be read.
+type siteRead struct {
+	doc site.Signed
+	err error
 }
 
 // siteApp is one site as the process runs it: its core and sign-in handler, its blocks and the runners beside the servers.
@@ -147,7 +156,7 @@ func build(ctx context.Context, f serveFlags, serve bool) (*app, error) {
 }
 
 // openInstallation mounts what the sites share: the source, the store, the key drivers and the one key client over them, and the
-// audit transport. It reads nothing of any site except, without --site, the name of the one site.
+// audit transport. It reads the site files only to learn which key purposes each site uses (a.logins), and, without --site, the name of the one site.
 func (a *app) openInstallation(ctx context.Context) error {
 	f := a.f
 	names, err := f.siteNames()
@@ -216,12 +225,22 @@ func (a *app) openInstallation(ctx context.Context) error {
 	}
 	a.store = st
 	a.closers = append(a.closers, st.Stop)
-	slots := append(sealer.KeySlots(a.installation), signin.KeySlots(names...)...)
+	// A site declares only the key purposes it uses: the identity header's always, and the client assertion's when it has an issuer
+	// people sign in at.
+	slots := append(sealer.KeySlots(a.installation), signin.KeySlotsFor(a.logins(ctx, names))...)
+	keyFlags, ignored, err := signin.UsedKeyFlags(f.keys, slots)
+	if err != nil {
+		return err
+	}
+	if len(ignored) > 0 {
+		slog.Info("--key names a key slot no site uses (the issuers of every site are verify-only, so there is no client assertion); ignored",
+			"keys", strings.Join(ignored, ","))
+	}
 	defaultDriver := atoomx.DriverSoftware
 	if f.keySocket != "" {
 		defaultDriver = atoomx.DriverSocket
 	}
-	choices, err := atoomx.ParseKeyChoicesOn(f.keys, slots, defaultDriver)
+	choices, err := atoomx.ParseKeyChoicesOn(keyFlags, slots, defaultDriver)
 	if err != nil {
 		return err
 	}
@@ -243,6 +262,34 @@ func (a *app) openInstallation(ctx context.Context) error {
 		return err
 	}
 	return nil
+}
+
+// logins say, for each of the sites, whether it has an issuer people sign in at, which decides whether it uses the client assertion's
+// keys. It reads the site files, once: loadSite takes them from a.files. A site whose file cannot be read or parsed is not served
+// (loadSite says why), and declares all its purposes here as it did before. The offboarding of a site reads no site file, and
+// declares them all.
+func (a *app) logins(ctx context.Context, names []string) map[string]bool {
+	out := make(map[string]bool, len(names))
+	a.files = map[string]siteRead{}
+	for _, n := range names {
+		out[n] = true
+		if a.erase != "" || a.src == nil {
+			continue
+		}
+		doc := a.legacyDoc
+		if doc == nil {
+			d, err := a.siteText(ctx, n)
+			a.files[n] = siteRead{doc: d, err: err}
+			if err != nil {
+				continue
+			}
+			doc = &d
+		}
+		if sf, err := site.Parse(doc.Text); err == nil {
+			out[n] = sf.HasLoginIssuer()
+		}
+	}
+	return out
 }
 
 // openKMS makes the KMS client of the awskms key driver. A test replaces it with the in-process double (internal/kmstest).
@@ -331,8 +378,8 @@ type signing struct {
 // block over it and the site's audit emitter: what serve, the authorizer and `session ring` share. Its closers go to s. The
 // start of the seal block ensures every key of the site, so a missing or wrong key fails this site's load and no other.
 func (a *app) openSigning(ctx context.Context, s *siteApp, bundle string) (*signing, error) {
-	// A site whose issuers are all verify-only (login: false) has no client, so no client-assertion ring (decision 0040). Its key
-	// slots are the installation's and stay declared (decision 0039, D4), so its client-assertion keys are provisioned and unused.
+	// A site whose issuers are all verify-only (login: false) has no client, so no client-assertion ring (decision 0040). It
+	// declares no client-assertion key slot either (openInstallation, signin.KeySlotsFor).
 	login := s.file.HasLoginIssuer()
 	current := a.current[s.name]
 	if _, set := current[signin.PurposeClientAssertion]; set && !login {
@@ -378,7 +425,11 @@ func (a *app) loadSite(ctx context.Context, name string, serve bool) (*siteApp, 
 	st := &sites.Site{Name: name, MaxInflight: a.f.siteMaxInflight}
 	doc := a.legacyDoc
 	if doc == nil {
-		d, err := a.siteText(ctx, name)
+		r, ok := a.files[name]
+		if !ok {
+			r.doc, r.err = a.siteText(ctx, name)
+		}
+		d, err := r.doc, r.err
 		if err != nil {
 			// A file that could not be read, or whose signature is refused, names no host: nothing of it is trusted, so its host is a
 			// 404 like any host no site has, and a forged file cannot take another site's host from it.

@@ -48,8 +48,8 @@ func ringsOf(t *testing.T, s *siteApp) []string {
 }
 
 // A site of verify-only issuers alone has no client assertion and no ring for one, beside a site with a login issuer in the same
-// installation. The key slots are the installation's (decision 0039, D4): both sites declare the client assertion's, and
-// `--key client-assertion-a=...` stays valid.
+// installation. Only the login site declares the client assertion's key slots, and
+// `--key client-assertion-a=...` is for it.
 func TestAVerifyOnlySiteBesideALoginSiteInOneInstallation(t *testing.T) {
 	issuer := discovery(t)
 	a, err := installation(t, map[string]string{

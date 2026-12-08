@@ -8,7 +8,7 @@ import (
 )
 
 // A site whose issuers are all verify-only (decision 0040, login: false) has no client and makes no client assertion: `session ring
-// show` lists the identity header's ring and no ring of the client assertion, and the start's records name no client-assertion ring. Its client-assertion keys are still provisioned, unused (decision 0039, D4).
+// show` lists the identity header's ring and no ring of the client assertion, and the start's records name no client-assertion ring. It declares no client-assertion keys.
 func TestTheRingCommandsSkipTheClientAssertionOfAVerifyOnlySite(t *testing.T) {
 	out := &lockedBuffer{}
 	b, kr := ringBlocksFor(t, out, false)
