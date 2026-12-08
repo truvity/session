@@ -46,6 +46,7 @@ Each record stands alone: status and date, context, decision, consequences and r
 | [0039](0039-several-sites-as-tenants-of-one-installation.md) | Several sites as tenants of one installation: placement, how a request finds its site, and what each site keeps to itself (proposed) |
 | [0040](0040-bearer-callers-beside-browsers.md) | Bearer callers beside browsers: a route that takes an issuer's access token from a caller without a browser, its answers, audit and threat model (proposed) |
 | [0041](0041-session-as-the-single-login-component.md) | session as the single login component: browsers and bearer callers, on atoom, on every shape, with several sites; level-1 drop-in for Envoy Gateway's OIDC filter; the asks of atoom and the order of work |
+| [0042](0042-atoom-0.15.0.md) | atoom 0.15.0: a pin move, and the in-memory transport from atoom's `socket.InProcess` |
 
 ## How the records are kept
 

@@ -5,6 +5,14 @@ What changed in session, newest first. Each entry names the pull request's step 
 
 ## Unreleased
 
+### atoom 0.15.0
+
+A pin move ([0042](docs/decisions/0042-atoom-0.15.0.md)), with no change of behaviour. Not breaking.
+
+- **Every atoom module at 0.15.0**, one version (`go list -m all` lists one). atoom 0.13.0 to 0.15.0 break none of the modules session links; `signed`, the signed document's verifier that `policy` re-exports since 0.14.0, joins the build as an indirect module. `spike/` keeps its pins. `truvity/audit/emitter` stays at 0.21.0.
+- `store/dynamodb` 0.13.0 needs `dynamodb:UpdateItem` for the store port's `Add`; session never calls `Add`, so the role's grants stay as they are.
+- `internal/atoomx.Mount` calls atoom's `socket.InProcess`, and its own copy of the in-memory listener is gone. The stale comment that said atoom ships no helper is gone with it.
+
 ### Bearer callers beside browsers: the adapters and the metadata document
 
 The second part of [0040](docs/decisions/0040-bearer-callers-beside-browsers.md) (proposed; the maintainer's review is open): what puts the core's answers on the wire. Not breaking: a site file without `callers` answers exactly as before, and the new path is served only by a site that has a route for bearer callers. **Do not roll the core's part without this one to a site that turns bearer on**: the challenge of the 401 would not reach the client, and the address it names would be a 404.
