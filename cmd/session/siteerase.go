@@ -78,8 +78,8 @@ func runSiteErase(ctx context.Context, f serveFlags, name, confirm string, w, au
 	if !core.ValidSiteName(name) {
 		return errors.New("site erase: --erase-site NAME is required: 1 to 32 lower-case letters, digits and '-'")
 	}
-	if f.table == "" {
-		return errors.New("site erase: --dynamodb-table is required")
+	if err := f.storeChoice(); err != nil {
+		return fmt.Errorf("site erase: %w", err)
 	}
 	if _, err := f.siteNames(); err != nil {
 		return err
@@ -121,7 +121,11 @@ func runSiteErase(ctx context.Context, f serveFlags, name, confirm string, w, au
 	if err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(w, "site %s: %d items under %s in the table %s\n", name, tally.Total, offboard.Prefix(name), f.table)
+	where := "the table " + f.table
+	if f.storeSocket != "" {
+		where = "the store on the socket " + f.storeSocket
+	}
+	_, _ = fmt.Fprintf(w, "site %s: %d items under %s in %s\n", name, tally.Total, offboard.Prefix(name), where)
 	for _, k := range tally.Kinds() {
 		_, _ = fmt.Fprintf(w, "  %-12s %d\n", k, tally.ByKind[k])
 	}

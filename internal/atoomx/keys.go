@@ -21,6 +21,9 @@ const (
 	DriverSoftware = "software"
 	// DriverAWSKMS is atoom's key/awskms: a key that lives in AWS KMS and never leaves it.
 	DriverAWSKMS = "awskms"
+	// DriverSocket is a key driver that runs as a process of its own and is reached over a UNIX socket (--key-socket): atoom's
+	// key/software or key/yubikeypiv thin main. session is one more client of it, and holds no key itself (decision 0044).
+	DriverSocket = "socket"
 )
 
 // KeySlot is one key of the installation as --key names it: the key port's purpose that is declared to a driver, and the slot name
@@ -51,9 +54,15 @@ type KeyChoice struct {
 // a site that is not there, a site on the wrapping key, a driver session does not know and a key for the software driver are
 // refused.
 func ParseKeyChoices(values []string, slots []KeySlot) (map[string]KeyChoice, error) {
+	return ParseKeyChoicesOn(values, slots, DriverSoftware)
+}
+
+// ParseKeyChoicesOn is ParseKeyChoices for an installation whose default driver is def, the driver of a purpose that no value
+// names: software, or socket when --key-socket is given. The driver socket takes no key and needs the socket (KeyOptions.Socket).
+func ParseKeyChoicesOn(values []string, slots []KeySlot, def string) (map[string]KeyChoice, error) {
 	out := make(map[string]KeyChoice, len(slots))
 	for _, k := range slots {
-		out[k.Declaration.Name] = KeyChoice{Driver: DriverSoftware}
+		out[k.Declaration.Name] = KeyChoice{Driver: def}
 	}
 	sites := map[string]bool{}
 	for _, k := range slots {
@@ -101,6 +110,10 @@ func ParseKeyChoices(values []string, slots []KeySlot) (map[string]KeyChoice, er
 			if key != "" {
 				return nil, fmt.Errorf("--key %q: the software driver takes no key (its keys are in --key-dir)", v)
 			}
+		case DriverSocket:
+			if key != "" {
+				return nil, fmt.Errorf("--key %q: the socket driver takes no key (it holds the keys of the purposes it declares)", v)
+			}
 		case DriverAWSKMS:
 			if strings.Contains(spec, ":") && key == "" {
 				return nil, fmt.Errorf("--key %q: an empty KMS key", v)
@@ -109,7 +122,7 @@ func ParseKeyChoices(values []string, slots []KeySlot) (map[string]KeyChoice, er
 				return nil, fmt.Errorf("--key %q: a key is one site's: name the site, SITE/%s=awskms:KEY", v, slot)
 			}
 		default:
-			return nil, fmt.Errorf("--key %q: unknown key driver %q (software or awskms)", v, driver)
+			return nil, fmt.Errorf("--key %q: unknown key driver %q (software, awskms or socket)", v, driver)
 		}
 		s := setting{name: name, c: KeyChoice{Driver: driver, Key: key}, of: of}
 		if site == "" {
@@ -154,6 +167,9 @@ type KeyOptions struct {
 	Choices map[string]KeyChoice
 	// StateDir is the software driver's, when a purpose is on it.
 	StateDir string
+	// Socket is the UNIX socket of the key driver that holds the purposes on the driver socket (--key-socket). OpenKeys dials
+	// nothing; the seal block's first call at start is the first.
+	Socket string
 	// KMS returns the KMS client, when a purpose is on AWS KMS. It is called once, and only then, so an install without AWS needs
 	// no AWS configuration.
 	KMS func() (awskms.API, error)
@@ -219,7 +235,7 @@ func OpenKeys(o KeyOptions) (*KeySet, error) {
 		if !has {
 			c = KeyChoice{Driver: DriverSoftware}
 		}
-		if c.Driver != DriverSoftware && c.Driver != DriverAWSKMS {
+		if c.Driver != DriverSoftware && c.Driver != DriverAWSKMS && c.Driver != DriverSocket {
 			return nil, fmt.Errorf("atoomx: unknown key driver %q", c.Driver)
 		}
 		byDriver[c.Driver] = append(byDriver[c.Driver], d)
@@ -242,6 +258,15 @@ func OpenKeys(o KeyOptions) (*KeySet, error) {
 		ks.stops = append(ks.stops, k.Stop)
 		for _, d := range ds {
 			ks.clients[d.Name] = k.Keys
+		}
+	}
+	if ds := byDriver[DriverSocket]; len(ds) > 0 {
+		if o.Socket == "" {
+			return nil, fmt.Errorf("--key-socket is required: the purposes %s are on the key driver over a socket", strings.Join(names(ds), ", "))
+		}
+		c := KeySocket(o.Socket)
+		for _, d := range ds {
+			ks.clients[d.Name] = c
 		}
 	}
 	if ds := byDriver[DriverAWSKMS]; len(ds) > 0 {

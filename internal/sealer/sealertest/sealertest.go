@@ -24,6 +24,9 @@ import (
 // Site is the site of the blocks of this package: the seal scope of their calls and the start of their keys.
 const Site = "test"
 
+// Installation is the installation of the blocks of this package: the wrapping key's purpose is sealer.WrappingPurpose(Installation).
+const Installation = "test"
+
 // New returns a sealer over a fresh wrapping key, with its wraps in a store double of their own.
 func New(t testing.TB) core.Sealer {
 	t.Helper()
@@ -35,7 +38,7 @@ func New(t testing.TB) core.Sealer {
 // On returns a sealer over a fresh wrapping key, with its wraps in the given store, as a deployment keeps them.
 func On(t testing.TB, items storev1alpha1connect.ItemServiceClient) core.Sealer {
 	t.Helper()
-	b, err := sealer.Open(context.Background(), sealer.Options{Keys: wrapping(t), Items: items, Installation: "session/test", Site: Site})
+	b, err := sealer.Open(context.Background(), sealer.Options{Keys: wrapping(t), Items: items, Installation: sealer.InstallationPrefix + Installation, Site: Site})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +53,7 @@ func wrapping(t testing.TB) keyv1alpha1connect.KeyStoreServiceClient {
 	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: the key driver wants its state directory private
 		t.Fatal(err)
 	}
-	keys, err := atoomx.SoftwareKeys(dir, sealer.KeyPurposes())
+	keys, err := atoomx.SoftwareKeys(dir, sealer.KeyPurposes(Installation))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +101,7 @@ func TokensOn(t testing.TB, o Options) (*sealer.Block, error) {
 	if w == nil {
 		w = wrapping(t)
 	}
-	byPurpose := map[string]keyv1alpha1connect.KeyStoreServiceClient{sealer.WrappingPurpose: w}
+	byPurpose := map[string]keyv1alpha1connect.KeyStoreServiceClient{sealer.WrappingPurpose(Installation): w}
 	sp, err := token.SealPurposes(o.Purposes)
 	if err != nil {
 		return nil, err
@@ -114,7 +117,7 @@ func TokensOn(t testing.TB, o Options) (*sealer.Block, error) {
 	if site == "" {
 		site = Site
 	}
-	b, err := sealer.Open(context.Background(), sealer.Options{Keys: routed, Items: o.Items, Installation: "session/test", Site: site,
+	b, err := sealer.Open(context.Background(), sealer.Options{Keys: routed, Items: o.Items, Installation: sealer.InstallationPrefix + Installation, Site: site,
 		Tokens: o.Purposes, Observe: o.Observe, Clock: o.Clock})
 	if err != nil {
 		return nil, err

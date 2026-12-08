@@ -105,6 +105,7 @@ With `--site` (decision record 0039) the keys and rings are each site's own. Wha
 - `session ring show` prints the rings of every site; `--ring-site NAME` names one. `session ring revoke` needs `--ring-site` when the installation has several sites, because a revocation touches one site's ring.
 - A key directory of the software driver keeps the slots as files named by the key port's purposes, `client-assertion-<site>-a` and so on; a key directory of an earlier release does not match, and new keys are made for the sites' slots.
 - A site that leaves the installation is offboarded with `session site erase` ([sites.md](sites.md#offboarding-a-site)), which leaves its four signing keys to the deployment: schedule their deletion once the issuers no longer trust their kids. A site that is promoted keeps them (sites.md, promotion).
+- The wrapping key's purpose in the key port is `wrapping-<installation>` (decision record 0044), named by `--installation` (without it, the one site's name): a software key directory keeps it as the file of that name, and a key driver over a socket declares it (`session purposes --installation NAME --site ...`), so that two installations on one driver have a key each. The alias above and the `--key wrapping=...` slot are the same as before.
 
 ## Local runs
 

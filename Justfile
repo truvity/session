@@ -11,12 +11,18 @@ nats_image := "nats:2.15.2-alpine@sha256:afae2fdbe2e326c65e1246cb83b9d05d3191887
 # sluis v1, the issuer without PAR and with private_key_jwt (decision 0033): the first release with private_key_jwt is 1.88.0; the test runs 1.88.3.
 sluis_v1_image := "ghcr.io/truvity/sluis/sluis:1.88.3@sha256:58eaee7d9dd58d13c700f7de3522d5d45aa90c747eec7ac3807abbbcb1295b2c"
 dynamodb_image := "amazon/dynamodb-local@sha256:6ada631ec7aa5fc83446855eb17233e3dad184fec47477e8140c6c569cfe0c86"
+# The drivers of the off-node proof (decision 0044): rqlite as atoom pins it for its own tests (v10.6.6), and atoom's own images of the rqlite
+# store and the software key driver, release 0.15.0 (the digests are atoom's release-images.txt). They are the thin mains that a tier-0 core
+# node runs as processes beside session.
+rqlite_image := "rqlite/rqlite:10.6.6@sha256:e98baaf915dcbb0abb43f6ef0c1ba7c1dc35efb3d0e63ecd42f313f7fecb7f0d"
+atoom_store_rqlite_image := "ghcr.io/truvity/atoom-store-rqlite:0.15.0@sha256:0a0016e078696dea64abc8b58203d904d7236d43cbac8ec27906e7d7a4f6cb98"
+atoom_key_software_image := "ghcr.io/truvity/atoom-key-software:0.15.0@sha256:66b64bd9032bbcba1c79a60f7a3378f3f844eee6967b014388ddbea1dd6dbac6"
 
 default:
     @just --list
 
 # Everything CI runs.
-check: lint check-catalogue build test test-dynamodb test-nats test-keycloak test-sluis-v1 test-envoy test-nginx test-conformance vuln
+check: lint check-catalogue build test test-dynamodb test-nats test-keycloak test-sluis-v1 test-envoy test-nginx test-conformance test-socket-drivers vuln
 
 # Build every package. CGO is off: the binary is static.
 build:
@@ -167,6 +173,83 @@ test-conformance:
       SESSION_TEST_ENVOY_IMAGE="{{ envoy_image }}" SESSION_TEST_NGINX_IMAGE="{{ nginx_image }}" SESSION_TEST_BROWSER_IMAGE="{{ browser_image }}" \
       go test -count=1 -v ./conformance/... 2>&1 \
       | awk '!/^=== (RUN|PAUSE|CONT|NAME)/ && !/^[[:space:]]*--- PASS/ && !/^PASS$/' ; test "${PIPESTATUS[0]}" -eq 0
+
+# The off-node proof of the tier-0 core-node shape (decision 0044): session on drivers that are processes of their own, reached over
+# UNIX sockets with --store-socket and --key-socket. A three-node rqlite cluster, atoom's store-rqlite thin main in front of one
+# follower, and atoom's key-software thin main declaring `session purposes` of two installations, all in containers on a bridge network, run as the host's
+# own uid so that atoom's socket guard admits session (its default is the uid of the server). Then, against them: the conformance
+# suite (the stands' store and keys are those drivers; every scenario runs), and the real session binary beside a second replica,
+# which measures its resident memory and the latency of a check and kills the rqlite leader under load. No card, no PIN, no hardware.
+# The figures go to $SESSION_TEST_REPORT_OUT when set (the CI job puts them on its summary), and always to the log.
+test-socket-drivers:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    work=$(mktemp -d "${TMPDIR:-/tmp}/session-sock.XXXXXX")
+    net="session-sock-$$"
+    me="$(id -u):$(id -g)"
+    cleanup() {
+        for c in $(docker ps -aq --filter "label=session-test=$net"); do docker rm -f "$c" >/dev/null 2>&1 || true; done
+        docker network rm "$net" >/dev/null 2>&1 || true
+        rm -rf "$work"
+    }
+    trap cleanup EXIT
+    mkdir -p "$work/run" "$work/keys"
+    chmod 700 "$work/keys"
+    for i in {{ atoom_store_rqlite_image }} {{ atoom_key_software_image }} {{ rqlite_image }}; do docker pull -q "$i" >/dev/null; done
+    CGO_ENABLED=0 go build -o "$work/session" ./cmd/session
+    # One key driver, two installations (the conformance suite's, `test`, and the binary's, `bench`): the wrapping key of each is its own
+    # purpose, wrapping-<installation>, so that they share the driver and not a key.
+    "$work/session" purposes --installation test --site docs --site wiki > "$work/purposes-test.json"
+    "$work/session" purposes --installation bench --site bench > "$work/purposes-bench.json"
+    jq -s '{purposes: (map(.purposes) | add)}' "$work/purposes-test.json" "$work/purposes-bench.json" > "$work/purposes.json"
+    docker network create "$net" >/dev/null
+    # The cluster: three voters, as on the core nodes. Nothing reaches rqlite from the host: its probes run inside its containers.
+    for n in n1 n2 n3; do
+        docker run -d --rm --label "session-test=$net" --name "$net-$n" --network "$net" --network-alias "$n" --hostname "$n" \
+          {{ rqlite_image }} -bootstrap-expect 3 -join n1:4002,n2:4002,n3:4002 >/dev/null
+    done
+    rq() { local n=$1; shift; docker exec "$net-$n" wget -q -T 3 -O - "http://127.0.0.1:4001/$1" 2>/dev/null; }
+    leader=""
+    for _ in $(seq 1 120); do
+        ok=1
+        for n in n1 n2 n3; do rq "$n" readyz >/dev/null || ok=""; done
+        if [ -n "$ok" ]; then leader=$(rq n1 status | jq -r '.store.leader.node_id // empty'); [ -n "$leader" ] && break; fi
+        sleep 1
+    done
+    [ -n "$leader" ] || { for n in n1 n2 n3; do docker logs --tail 20 "$net-$n" 2>&1; done; echo "the rqlite cluster did not form" >&2; exit 1; }
+    # session's node is a follower: the cluster's leader is the one to kill.
+    node=n1; [ "$leader" != n1 ] || node=n2
+    echo "rqlite: three voters, the leader is $leader, the store driver is on $node"
+    docker run -d --rm --label "session-test=$net" --name "$net-store" --network "$net" --user "$me" -v "$work/run:/run/atoom" \
+      {{ atoom_store_rqlite_image }} serve --socket /run/atoom/store.sock --rqlite-url "http://$node:4001" --namespace durable >/dev/null
+    docker run -d --rm --label "session-test=$net" --name "$net-key" --network "$net" --user "$me" -v "$work/run:/run/atoom" \
+      -v "$work/keys:/var/lib/atoom-keys" -v "$work/purposes.json:/etc/atoom/purposes.json:ro" \
+      {{ atoom_key_software_image }} serve --socket /run/atoom/key.sock --state-dir /var/lib/atoom-keys --purposes /etc/atoom/purposes.json >/dev/null
+    for _ in $(seq 1 120); do [ -S "$work/run/store.sock" ] && [ -S "$work/run/key.sock" ] && break; sleep 0.5; done
+    if ! [ -S "$work/run/store.sock" ] || ! [ -S "$work/run/key.sock" ]; then
+        docker logs "$net-store" 2>&1 | tail -20; docker logs "$net-key" 2>&1 | tail -20; echo "a driver did not come up" >&2; exit 1
+    fi
+    # The command the test runs to kill the leader (SIGKILL, as a power cut is), asked of the store driver's own node.
+    cat > "$work/kill-leader.sh" <<EOF
+    #!/usr/bin/env bash
+    set -euo pipefail
+    leader=\$(docker exec "$net-$node" wget -q -T 3 -O - http://127.0.0.1:4001/status | jq -r '.store.leader.node_id')
+    [ "\$leader" != "$node" ] || { echo "the leader is the store driver's own node" >&2; exit 1; }
+    docker kill "$net-\$leader" >/dev/null
+    echo "node \$leader"
+    EOF
+    chmod +x "$work/kill-leader.sh"
+    export SESSION_TEST_STORE_SOCKET="$work/run/store.sock" SESSION_TEST_KEY_SOCKET="$work/run/key.sock"
+    # The conformance suite on the drivers: the stands' store and keys are the sockets (conformance/drivers_test.go).
+    {{ just_executable() }} --justfile "{{ justfile() }}" test-conformance
+    # The binary and a second replica: the figures, and the leader's death. The report is the file of the run.
+    report="$work/report.md"
+    : > "$report"
+    SESSION_TEST_SESSION_BIN="$work/session" SESSION_TEST_KILL_LEADER="$work/kill-leader.sh" SESSION_TEST_REPORT="$report" \
+      go test -count=1 -timeout 15m -v -run '^TestSessionOnSocketDrivers$' ./cmd/session/ 2>&1 \
+      | awk '!/^[{]/ && !/^20[0-9][0-9]\//' ; test "${PIPESTATUS[0]}" -eq 0
+    echo; echo "figures of the off-node proof:"; cat "$report"
+    if [ -n "${SESSION_TEST_REPORT_OUT:-}" ]; then cp "$report" "$SESSION_TEST_REPORT_OUT"; fi
 
 # Settings are KEY=VALUE arguments, each one becoming SESSION_REMOTE_<KEY>:
 #   just test-remote HOST=docs.devel.example.com ISSUER=corp IDP=mimic HINT=alice

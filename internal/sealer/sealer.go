@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -38,8 +39,14 @@ import (
 	"github.com/truvity/session/internal/atoomx"
 )
 
-// WrappingPurpose is the key port's purpose of the wrapping key: atoom's default name, ECDH-P384.
-const WrappingPurpose = seal.DefaultWrappingPurpose
+// WrappingSlot is the name --key gives the wrapping key (atoom's default purpose name): the same in every installation.
+const WrappingSlot = seal.DefaultWrappingPurpose
+
+// WrappingPurpose is the key port's purpose of the wrapping key (ECDH-P384) of an installation: wrapping-<installation>
+// (decision 0044). A key driver holds the purposes its host declared and scopes nothing by caller, so the plain name `wrapping`
+// would be one key for two installations, or for session and another client of the driver. The KMS alias is unchanged,
+// alias/<prefix>/<installation>/wrapping, and so is the slot --key names.
+func WrappingPurpose(installation string) string { return WrappingSlot + "-" + installation }
 
 // PseudonymPurpose is the keyed-hash purpose of the pseudonyms of the security-audit records (decision 0023): truvity/audit's
 // name, whose generation is the caller's, the epoch YYYYMM of the record (audit record 0011, "Pseudonyms").
@@ -66,18 +73,19 @@ func Purposes(tokens ...token.Purpose) ([]seal.Purpose, error) {
 	return append(out, signing...), nil
 }
 
-// KeyPurposes is the block's declaration to the key driver that holds the wrapping key. The token purposes' keys are declared to
-// their own drivers by the host (internal/signin.Purposes).
-func KeyPurposes() []purpose.Declaration {
+// KeyPurposes is the block's declaration to the key driver that holds the wrapping key of the installation. The token purposes'
+// keys are declared to their own drivers by the host (internal/signin.Purposes).
+func KeyPurposes(installation string) []purpose.Declaration {
 	ps, _ := Purposes() // no token purpose: no error
-	return seal.KeyPurposes(WrappingPurpose, ps)
+	return seal.KeyPurposes(WrappingPurpose(installation), ps)
 }
 
-// KeySlots are the block's keys as --key names them: the wrapping key, which is the installation's and has no site.
-func KeySlots() []atoomx.KeySlot {
+// KeySlots are the block's keys as --key names them: the wrapping key of the installation, which has no site. Its slot is
+// `wrapping` whatever the installation, and its purpose in the key port is WrappingPurpose(installation).
+func KeySlots(installation string) []atoomx.KeySlot {
 	var out []atoomx.KeySlot
-	for _, d := range KeyPurposes() {
-		out = append(out, atoomx.KeySlot{Declaration: d, Slot: d.Name})
+	for _, d := range KeyPurposes(installation) {
+		out = append(out, atoomx.KeySlot{Declaration: d, Slot: WrappingSlot})
 	}
 	return out
 }
@@ -142,7 +150,7 @@ func Erase(ctx context.Context, o EraseOptions) (int, error) {
 		return 0, err
 	}
 	b, err := seal.New(ctx, seal.Options{Keys: o.Keys, Items: o.Items, Purposes: purposes, Rules: EraseRules(o.Site), Installation: o.Installation,
-		KeyPrefix: SealPrefix(o.Site)})
+		WrappingPurpose: WrappingPurpose(strings.TrimPrefix(o.Installation, InstallationPrefix)), KeyPrefix: SealPrefix(o.Site)})
 	if err != nil {
 		return 0, err
 	}
@@ -164,6 +172,10 @@ func SealPrefix(site string) string { return site + "/" + "seal/" }
 // RingPrefix is the prefix of a site's rings in session's store: <site>/token-ring/ (decisions 0038 and 0039).
 func RingPrefix(site string) string { return site + "/" + token.DefaultRingPrefix }
 
+// InstallationPrefix starts the name of an installation in the seal block's key derivation: Options.Installation is
+// InstallationPrefix + <installation>.
+const InstallationPrefix = "session/"
+
 // Node is the token block's node of a site: session/<site>. The replicas of an installation share a site's keys, so they are one
 // node (decision 0038); a site's node does not depend on its installation, so a promotion keeps it (decision 0039, D9).
 func Node(site string) string { return "session/" + site }
@@ -178,7 +190,7 @@ type Options struct {
 	// under <site>/token-ring/: session's own store.
 	Items storev1alpha1connect.ItemServiceClient
 	// Installation names the installation in every wrap's key derivation: session/<installation>, the same for every site of the
-	// installation (decision 0039, D6).
+	// installation (decision 0039, D6). The wrapping key's purpose is WrappingPurpose(<installation>).
 	Installation string
 	// Site is the site this block is for: the scope of every call, and the start of every key the block writes. Required, and a
 	// valid site name (core.ValidSiteName).
@@ -223,7 +235,7 @@ func Open(ctx context.Context, o Options) (*Block, error) {
 		signing = append(signing, p.Name)
 	}
 	b, err := seal.New(ctx, seal.Options{Keys: o.Keys, Items: o.Items, Purposes: purposes, Rules: Rules(o.Site, signing...), Installation: o.Installation,
-		KeyPrefix: SealPrefix(o.Site)})
+		WrappingPurpose: WrappingPurpose(strings.TrimPrefix(o.Installation, InstallationPrefix)), KeyPrefix: SealPrefix(o.Site)})
 	if err != nil {
 		return nil, err
 	}

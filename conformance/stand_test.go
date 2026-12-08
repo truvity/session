@@ -26,7 +26,6 @@ import (
 	"google.golang.org/grpc"
 
 	tokenv1 "github.com/truvity/atoom/blocks/token/gen/atoom/token/v1alpha1"
-	"github.com/truvity/atoom/key/awskms"
 	"github.com/truvity/atoom/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
 	"github.com/truvity/atoom/store/gen/atoom/store/v1alpha1/storev1alpha1connect"
 
@@ -41,7 +40,6 @@ import (
 	"github.com/truvity/session/internal/policy/policytest"
 	"github.com/truvity/session/internal/sealer/sealertest"
 	"github.com/truvity/session/internal/signin"
-	"github.com/truvity/session/internal/storetest"
 )
 
 // siteName is the host name the browser uses for the site. The browser maps it to the loopback (--host-resolver-rules), so the
@@ -92,7 +90,7 @@ type stand struct {
 	// issuers are the site's issuers, the first one first: one, or two on the stand of several issuers (decision 0034).
 	issuers []standIssuer
 	core    *core.Core
-	mem     *storetest.Store
+	drivers *drivers     // the store and the keys: in-process doubles, or drivers over sockets (decision 0044)
 	ahead   atomic.Int64 // how far the core's clock runs ahead of the wall clock, in nanoseconds
 	origin  string       // https://docs.example.test:PORT, the browser's address of the site
 	host    string       // docs.example.test:PORT
@@ -261,25 +259,9 @@ func newStand(t *testing.T, kc *kctest.Keycloak, cfgs ...standConfig) *stand {
 	st.host = fmt.Sprintf("%s:%d", siteName, front.Listener.Addr().(*net.TCPAddr).Port)
 	st.origin = "https://" + st.host
 
-	mem := storetest.New(nil)
-	items, stopItems := mem.Client()
-	t.Cleanup(stopItems)
-	st.mem = mem
-	keyDir := t.TempDir()
-	if err := os.Chmod(keyDir, 0o700); err != nil { //nolint:gosec // G302: the key driver wants its state directory private
-		t.Fatal(err)
-	}
-	choices, err := atoomx.ParseKeyChoices(nil, signin.KeySlots("docs"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	keys, err := atoomx.OpenKeys(atoomx.KeyOptions{Slots: signin.KeySlots("docs"), Choices: choices, StateDir: keyDir,
-		KMS: func() (awskms.API, error) { return nil, fmt.Errorf("the conformance suite runs without AWS") }})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(keys.Stop)
-	st.keys, st.wrapping, st.ringItems = keys, sealertest.Wrapping(t), items
+	st.drivers = openDrivers(t, "docs", "docs")
+	items, keys := st.drivers.items, st.drivers.keys
+	st.keys, st.wrapping, st.ringItems = keys, st.drivers.wrapping, items
 	blocks, err := sealertest.TokensOn(t, sealertest.Options{Keys: keys, Purposes: signin.TokenPurposes("docs", nil), Items: items, Wrapping: st.wrapping,
 		Clock: st.ringNow})
 	if err != nil {

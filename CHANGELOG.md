@@ -26,6 +26,18 @@ The rest of [0039](docs/decisions/0039-several-sites-as-tenants-of-one-installat
 - `docs/sites.md`: adding a site, the signed site file and its migration, the migration of an installation of one site, offboarding, promotion and demotion, and what the 404 and 503 of a host mean.
 - Go API: `internal/site.Publishers`, `Pin`, `ParsePin`, `NewPublishers`, `Open`, `Kind`, `NameOf`; `internal/offboard` (`Count`, `Delete`); `internal/sealer.Erase` and `EraseRules`; `audit.SiteErasure`; `policytest.Publisher.SignKind` (test helper).
 
+### The store and the keys over a socket
+
+The first step of the tier-0 core-node shape ([0044](docs/decisions/0044-store-and-keys-over-a-socket.md), proposed): session can be a client of a store driver and a key driver that run as processes of their own, which atoom's thin mains serve on UNIX sockets. Not breaking beyond the several-sites entry: `--dynamodb-table` and the key drivers in the process work as before. The deployment's review applies (AGENTS.md: the start-up flags and the key slots).
+
+- New flag `--store-socket PATH`: the item port over the socket of a store driver (atoom's `store-rqlite serve --socket`). Exactly one of `--dynamodb-table` and `--store-socket`; `--dynamodb-table` is required only without the socket, and `--dynamodb-endpoint` is refused with it.
+- New flag `--key-socket PATH`: every key slot that `--key` does not name is held by the key driver on the socket (atoom's `key/software` or `key/yubikeypiv` thin main). `--key SLOT=socket` names a slot on it, to mix drivers. The start dials the socket; a driver that is not up fails the start.
+- New command `session purposes [--installation NAME] --site NAME ... [--slot PURPOSE=HH ...]`: the declaration of session's key purposes (four signing slots of each site and `wrapping-<installation>`) in the JSON that a key driver's `--purposes` takes. atoom's key server scopes nothing by caller: a driver serves exactly the purposes declared to it. `--installation` is required with two or more `--site`; with one it is the site's name, as for `session serve`.
+- **The wrapping key's purpose is installation-scoped: `wrapping-<installation>`** (it was `wrapping`), so that two installations, or session and another client of one key driver, do not share a key. The installation is `--installation`, or the one site's name without it (as 0039's D11 takes it for an installation of one site), so no flag changes. The KMS alias (`alias/<prefix>/<installation>/wrapping`) and the slot `--key wrapping=...` names are unchanged, so a deployment on AWS KMS notices nothing. A software key directory of an earlier release gets a new wrapping key (local runs and tests only; the sessions end at that roll anyway, see the several-sites entry), and a key driver over a socket must declare the new name: run `session purposes` again.
+- `just test-socket-drivers` and a CI job: a three-voter rqlite cluster, atoom's store-rqlite and key-software images (0.15.0, by digest), the conformance suite on them (the stands' store and keys are the sockets; `SESSION_TEST_STORE_SOCKET`, `SESSION_TEST_KEY_SOCKET`), and the real binary beside a second replica with its memory, check latency and the behaviour when the leader is killed. No card, no PIN.
+- `session site erase` takes `--store-socket` in place of `--dynamodb-table` as `session serve` does, and its seal block uses the installation's wrapping purpose `wrapping-<installation>` (it asked the driver for `wrapping`).
+- Go API: `internal/atoomx.StoreSocket`, `KeySocket`, `SocketKeys`, `DriverSocket`, `ParseKeyChoicesOn`, `KeyOptions.Socket`.
+
 ### atoom 0.15.0
 
 A pin move ([0042](docs/decisions/0042-atoom-0.15.0.md)), with no change of behaviour. Not breaking.

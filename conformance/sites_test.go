@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -18,11 +17,8 @@ import (
 	"github.com/go-jose/go-jose/v4"
 	"google.golang.org/grpc"
 
-	"github.com/truvity/atoom/key/awskms"
-
 	"github.com/truvity/session/conformance/echo"
 	"github.com/truvity/session/core"
-	"github.com/truvity/session/internal/atoomx"
 	"github.com/truvity/session/internal/audit"
 	"github.com/truvity/session/internal/envoy"
 	"github.com/truvity/session/internal/exchange"
@@ -31,7 +27,6 @@ import (
 	"github.com/truvity/session/internal/sealer/sealertest"
 	"github.com/truvity/session/internal/signin"
 	"github.com/truvity/session/internal/sites"
-	"github.com/truvity/session/internal/storetest"
 )
 
 // Several sites of one installation behind one proxy (decision 0039): one session service, one store, one set of listeners, and two
@@ -77,30 +72,13 @@ func newSitesStand(t *testing.T, kc *kctest.Keycloak) (docs, wiki *stand) {
 		return srv.URL
 	}
 
-	mem := storetest.New(nil)
-	items, stopItems := mem.Client()
-	t.Cleanup(stopItems)
-	keyDir := t.TempDir()
-	if err := os.Chmod(keyDir, 0o700); err != nil { //nolint:gosec // G302: the key driver wants its state directory private
-		t.Fatal(err)
-	}
-	slots := signin.KeySlots("docs", "wiki")
-	choices, err := atoomx.ParseKeyChoices(nil, slots)
-	if err != nil {
-		t.Fatal(err)
-	}
-	keys, err := atoomx.OpenKeys(atoomx.KeyOptions{Slots: slots, Choices: choices, StateDir: keyDir, Installation: "vendor",
-		KMS: func() (awskms.API, error) { return nil, fmt.Errorf("the conformance suite runs without AWS") }})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(keys.Stop)
-	wrapping := sealertest.Wrapping(t)
+	d := openDrivers(t, "vendor", "docs", "wiki")
+	items, keys, wrapping := d.items, d.keys, d.wrapping
 	secret := kctest.Password()
 
 	var list []*sites.Site
 	build := func(name string, routeList []core.Route, robots []kctest.Robot) *stand {
-		st := &stand{kc: kc, mem: mem, robotSecret: secret, proxy: proxy, keys: keys, wrapping: wrapping, ringItems: items}
+		st := &stand{kc: kc, drivers: d, robotSecret: secret, proxy: proxy, keys: keys, wrapping: wrapping, ringItems: items}
 		st.host = fmt.Sprintf("%s.example.test:%d", name, frontPort)
 		st.origin = "https://" + st.host
 		person := kctest.Person{Username: "user-" + name, Password: kctest.Password(), Email: "user@" + name + ".example.test", Groups: []string{"staff"}}
@@ -299,7 +277,10 @@ func runSites(t *testing.T, docs, wiki *stand) {
 	})
 
 	t.Run("the installation's store keeps every site under its own prefix", func(t *testing.T) {
-		for _, k := range docs.mem.Keys() {
+		if docs.drivers.mem == nil {
+			t.Skip("the store is a driver over a socket: the double's list of keys is not there")
+		}
+		for _, k := range docs.drivers.mem.Keys() {
 			if !strings.HasPrefix(k, "docs/") && !strings.HasPrefix(k, "wiki/") {
 				t.Errorf("a key outside both prefixes: %q", k)
 			}

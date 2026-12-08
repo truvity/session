@@ -216,8 +216,12 @@ func (a *app) openInstallation(ctx context.Context) error {
 	}
 	a.store = st
 	a.closers = append(a.closers, st.Stop)
-	slots := append(sealer.KeySlots(), signin.KeySlots(names...)...)
-	choices, err := atoomx.ParseKeyChoices(f.keys, slots)
+	slots := append(sealer.KeySlots(a.installation), signin.KeySlots(names...)...)
+	defaultDriver := atoomx.DriverSoftware
+	if f.keySocket != "" {
+		defaultDriver = atoomx.DriverSocket
+	}
+	choices, err := atoomx.ParseKeyChoicesOn(f.keys, slots, defaultDriver)
 	if err != nil {
 		return err
 	}
@@ -225,7 +229,7 @@ func (a *app) openInstallation(ctx context.Context) error {
 	if prefix == "" {
 		prefix = "session"
 	}
-	keys, err := atoomx.OpenKeys(atoomx.KeyOptions{Slots: slots, Choices: choices, StateDir: f.keyDir, AliasPrefix: prefix,
+	keys, err := atoomx.OpenKeys(atoomx.KeyOptions{Slots: slots, Choices: choices, StateDir: f.keyDir, Socket: f.keySocket, AliasPrefix: prefix,
 		Installation: a.installation, KMS: func() (awskms.API, error) {
 			return awskmsapi.NewFromConfig(cfg, func(o *awskmsapi.Options) {
 				if f.kmsEndpoint != "" {
@@ -249,6 +253,10 @@ func (a *app) openInstallation(ctx context.Context) error {
 
 // openStore mounts the store driver. A test replaces it with the in-process store double.
 var openStore = func(cfg aws.Config, f serveFlags) (*atoomx.Store, error) {
+	if f.storeSocket != "" {
+		slog.Info("store", "driver", "socket", "socket", f.storeSocket)
+		return atoomx.StoreSocket(f.storeSocket), nil
+	}
 	return atoomx.DynamoDB(newDynamoDB(cfg, f.endpoint), f.table)
 }
 
@@ -341,7 +349,7 @@ func (a *app) openSigning(ctx context.Context, s *siteApp, bundle string) (*sign
 	// assertion and the identity header on the rings of decision 0038, kept in the same store under <site>/token-ring/. Its start
 	// brings each ring in line with the slots' keys; the changes are audited once the emitter exists (audit.KeyRing).
 	kr := audit.NewKeyRing(s.name)
-	sb, err := sealer.Open(ctx, sealer.Options{Keys: a.routed, Items: a.store.Items, Installation: "session/" + a.installation, Site: s.name,
+	sb, err := sealer.Open(ctx, sealer.Options{Keys: a.routed, Items: a.store.Items, Installation: sealer.InstallationPrefix + a.installation, Site: s.name,
 		Tokens: tokens, Observe: kr.Observe})
 	if err != nil {
 		return nil, err
