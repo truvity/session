@@ -7,7 +7,7 @@ What changed in session, newest first. Each entry names the pull request's step 
 
 ### atoom 0.15.0
 
-A pin move ([0041](docs/decisions/0041-atoom-0.15.0.md)), with no change of behaviour. Not breaking.
+A pin move ([0042](docs/decisions/0042-atoom-0.15.0.md)), with no change of behaviour. Not breaking.
 
 - **Every atoom module at 0.15.0**, one version (`go list -m all` lists one). atoom 0.13.0 to 0.15.0 break none of the modules session links; `signed`, the signed document's verifier that `policy` re-exports since 0.14.0, joins the build as an indirect module. `spike/` keeps its pins. `truvity/audit/emitter` stays at 0.21.0.
 - `store/dynamodb` 0.13.0 needs `dynamodb:UpdateItem` for the store port's `Add`; session never calls `Add`, so the role's grants stay as they are.
