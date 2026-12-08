@@ -23,6 +23,7 @@ issuers:                       # one or more (decision 0034); with several, /_se
     #   end_session: https://issuer.example.com/realms/corp-staff/protocol/openid-connect/logout
     # bearer:
     #   typ: JWT               # the typ of this issuer's access tokens: at+jwt (RFC 9068, the default) or JWT (sluis v1)
+    #   audit: accepted        # optional: a record of each accepted bearer of this issuer, for an issuer whose mints the installation's audit does not hold; unset writes none
   - id: partner
     label: Example Partner
     issuer: https://issuer.example.com/realms/partner-staff

@@ -38,6 +38,7 @@ Added after the amendment above, and nothing above it is changed, except that ea
   ```
 
   With `bearer.audit: accepted` session writes a record of the action `bearer` with status success for each accepted bearer of that issuer, with the members the refusal has (the subject, the issuer, the route, the `client` and the `jti`) and never the token. Without it, nothing changes: no record, and the metric. The key name is proposed, and the code is not written: a separate pull request adds the key, the record and its tests. Until it is merged, an accepted bearer is a metric for every issuer.
+- **Note of 2026-12-08, later that day: the opt-in is built.** The key `bearer.audit: accepted` of an issuer's entry is in the site file, off by default and refused with any other value when the file is loaded, and the check writes the record described above for each accepted bearer of an issuer that has it (`core/bearer.go`, `internal/site/site.go`; [CHANGELOG](../../CHANGELOG.md), "Unreleased"). The action table and the catalogue do not change: the row of `bearer` already allows both outcomes and has the members. Where this note and the text above differ, the text above is the decision.
 - **Before a site turns on bearer,** it says, for each issuer, whose mints the installation's audit holds. An issuer whose mints it holds needs nothing more. An issuer whose mints it does not hold is either opted in, once the key is built, or accepted as unaudited on the site's own decision.
 
 ## Context

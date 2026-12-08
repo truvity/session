@@ -145,3 +145,62 @@ func TestTheAudienceRuleWithAVerifyOnlyIssuer(t *testing.T) {
 		t.Fatalf("an exchange client's id: %v", err)
 	}
 }
+
+// The issuer's `bearer.audit` (decision 0040, the opt-in of 2026-12-08): "accepted" asks for a record of each accepted bearer, on a
+// verify-only issuer or a login issuer. Unset, the default, asks for none, so a file without the key is as before.
+func TestAnIssuersBearerAuditIsRead(t *testing.T) {
+	audited := strings.Replace(verifyOnlyIssuer, "https://robots.example.test/realms/robots\n",
+		"https://robots.example.test/realms/robots\n    bearer:\n      typ: JWT\n      audit: accepted\n", 1)
+	f, err := site.Parse([]byte(withVerifyOnly(audited)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := f.Rules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := core.SiteIssuer{ID: "robots", Identifier: "https://robots.example.test/realms/robots", BearerTyp: core.BearerTypJWT,
+		BearerAudit: core.BearerAuditAccepted, VerifyOnly: true}
+	if len(r.Issuers) != 2 || r.Issuers[0].BearerAudit != "" || r.Issuers[1] != want {
+		t.Fatalf("%+v", r.Issuers)
+	}
+	// On a login issuer too.
+	f, err = site.Parse([]byte(strings.Replace(bearerFile(bothRoute), "    scopes: [openid, profile, email]\n",
+		"    scopes: [openid, profile, email]\n    bearer:\n      audit: accepted\n", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err = f.Rules(); err != nil || r.Issuers[0].BearerAudit != core.BearerAuditAccepted {
+		t.Fatalf("%+v %v", r.Issuers, err)
+	}
+	// Without the key, none: the file of every site before this key.
+	f, err = site.Parse([]byte(withVerifyOnly(verifyOnlyIssuer)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, _ = f.Rules(); r.Issuers[0].BearerAudit != "" || r.Issuers[1].BearerAudit != "" {
+		t.Fatalf("%+v", r.Issuers)
+	}
+}
+
+// An unknown value is an error when the file is loaded, as an unknown typ is.
+func TestAnUnknownBearerAuditIsRefused(t *testing.T) {
+	for _, value := range []string{"all", "Accepted", "true", "none", "refused", `""`} {
+		issuer := verifyOnlyIssuer + "    bearer:\n      audit: " + value + "\n"
+		_, err := site.Parse([]byte(withVerifyOnly(issuer)))
+		if value == `""` {
+			// An empty value says what no key says.
+			if err != nil {
+				t.Errorf("an empty audit: %v", err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), "bearer.audit") {
+			t.Errorf("audit: %s: %v", value, err)
+		}
+	}
+	// A key that is not a setting is refused as ever: the file is read with its known keys.
+	if _, err := site.Parse([]byte(withVerifyOnly(verifyOnlyIssuer + "    bearer:\n      auditing: accepted\n"))); err == nil {
+		t.Error("an unknown key under bearer")
+	}
+}

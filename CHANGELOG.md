@@ -5,6 +5,18 @@ What changed in session, newest first. Each entry names the pull request's step 
 
 ## Unreleased
 
+### Bearer: an opt-in audit record of each accepted bearer
+
+Not breaking. A site file without the new key behaves as before: an accepted bearer is the metric `allow/bearer` and writes no audit record. Record [0040](docs/decisions/0040-bearer-callers-beside-browsers.md#decision-of-2026-12-08-the-accepted-bearer-is-audited-where-it-is-minted) decided that the issuer audits a token where it mints it, and that a site may ask session for the per-request record for an issuer whose mints the installation's audit does not hold. This is that key.
+
+- New site-file key `issuers[].bearer.audit`, unset (the default) or `accepted`. Any other value is refused when the site file is loaded (`core.Rules.Validate`, as `bearer.typ` is). It is allowed on a login issuer and on a verify-only one.
+- With `accepted`, the check writes one record of the action `bearer`, status success, for each bearer of that issuer that it accepts: the subject (the pseudonym), the issuer, the route, the `client` and the `jti`, the members a refusal has, and never the token or the header. There is one record for each accepted request, with no sampling. The record is written after the verdict and does not change it: an Auditor that refuses it is counted in `session_audit_dropped_total`, as for the refusal. A bearer the policy denies is the record of `denied`, not of an accept. A refused bearer is audited as before, with or without the key.
+- The action table and the catalogue (`deploy/audit/audit-catalogue.json`) do not change: the row of `bearer` already allows both outcomes and has these members. Nothing to publish.
+- What the deployment must change: nothing, unless it turns the key on for an issuer; then the audit it keeps gains one record for each accepted request of that issuer's tokens, which is a record for each use and not for each grant.
+- Comments made true: `core/bearer.go` and `internal/audit/table.go` said that an accepted bearer is a metric and never a record; they now say that this is so unless the issuer's entry says `bearer.audit: accepted`.
+- Tests: no record without the key, for either issuer and either route, and the same answer with the key on; a record for each request with it, for the issuer that has it and none for another issuer of the same site; a refusal unchanged; a policy denial no accept; a record the Auditor refuses does not change the answer; the key read from the site file on both kinds of issuer and an unknown value refused.
+- Docs: `docs/design.md`, `examples/site.yaml` and a dated note in record 0040 (its Status is unchanged).
+
 ### Tests: the store-failure test no longer races its own setup
 
 No behaviour change. `TestStoreFailureIs503` signed in under the 150 ms store timeout that it sets to provoke the failure, so on a loaded machine the sign-in itself ran out of time and the test failed before it reached the 503 checks (issue #61). The sign-in now runs on the default store timeout, and only the two checks run on a second core with the short one (`env.withStoreTimeout`, over the same store, sealer, audit and clock). What the test asserts is unchanged: a store that is down, and a store that is slow, are each answered with 503, and counted.
@@ -28,7 +40,7 @@ No behaviour change. [Record 0045](docs/decisions/0045-keys-on-a-card-working-ke
 No behaviour change. The owner decided on 2026-12-08, and [record 0040](docs/decisions/0040-bearer-callers-beside-browsers.md#decision-of-2026-12-08-the-accepted-bearer-is-audited-where-it-is-minted) now says: audit at mint, not per request. A token the site's own issuer mints for a machine caller is audited once, by the issuer, when it issues it. Session keeps a refused bearer as a record of the action `bearer`, a policy denial as `denied`, and an accepted bearer as the metric `allow/bearer`, as it does today.
 
 - Docs: the open point "an accepted bearer: an audit record or a metric" is closed in 0040 (the amendment, "Audit" and "Open"), in 0041's list of 0040's open points, and in `docs/design.md` (the bearer answer and the status table).
-- Planned, not built: a per-issuer opt-in in the site file, `bearer.audit: accepted`, for an issuer whose mints are not in the installation's audit, which would write a record of each accepted bearer of that issuer. A separate pull request adds it.
+- Built since: the per-issuer key `bearer.audit: accepted`, in the entry "Bearer: an opt-in audit record of each accepted bearer" at the top of this section.
 
 ### Tests and docs: a verify-only site's client-assertion keys are never read
 

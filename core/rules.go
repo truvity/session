@@ -122,6 +122,9 @@ type SiteIssuer struct {
 	// BearerTyp is the typ of the JWS header of this issuer's access tokens (decision 0040): at+jwt (RFC 9068, the default when
 	// empty) or JWT, for an issuer that does not use RFC 9068, such as sluis v1.
 	BearerTyp string
+	// BearerAudit is the issuer's `bearer.audit` (decision 0040, the opt-in for a foreign issuer): BearerAuditAccepted writes one
+	// audit record for each bearer of this issuer that the check accepts. Empty, the default, writes none.
+	BearerAudit string
 	// VerifyOnly says that the issuer only verifies bearer tokens (decision 0040, `login: false` in the site file): nobody signs in
 	// at it, it has no client, and no session of it is a session. Its id is still the idp of the identity header of its tokens.
 	VerifyOnly bool
@@ -253,6 +256,9 @@ func (r Rules) Validate() error {
 		seenIssuer["id "+iss.ID], seenIssuer[iss.Identifier] = true, true
 		if iss.BearerTyp != "" && iss.BearerTyp != BearerTypATJWT && iss.BearerTyp != BearerTypJWT {
 			errs = append(errs, fmt.Errorf("issuers[%d].bearer.typ %q: %s (the default) or %s", i, iss.BearerTyp, BearerTypATJWT, BearerTypJWT))
+		}
+		if iss.BearerAudit != "" && iss.BearerAudit != BearerAuditAccepted {
+			errs = append(errs, fmt.Errorf("issuers[%d].bearer.audit %q: %s, or leave it out for none", i, iss.BearerAudit, BearerAuditAccepted))
 		}
 	}
 	if len(r.Routes) == 0 {
