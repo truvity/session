@@ -36,7 +36,7 @@ The phases of the plan below keep their numbers. Their order of work, with the a
 ### The direction
 
 - **Placement.** session is placed one installation per vendor or customer, that is per edge Gateway, by default. The sites of that vendor or customer are tenants inside it. A site is promoted to its own installation when it needs isolation. There is never one installation per cluster.
-- **atoom as designed, with no atoom change, on every installation shape** (a cluster on AWS, the boards):
+- **atoom as designed, with no atoom change, on every installation shape** (a cluster on AWS, the core nodes):
   - **Sealing:** a seal scope per site. atoom's seal block binds the scope into each data key's wrap derivation, under one wrapping key for the installation (on AWS a KMS `ECC_NIST_P384` key-agreement key through `key/awskms`), and its `Erase` drops one scope's keys. No KMS `GenerateDataKey` and no KMS encryption context per site: atoom keeps its one ECDH wrap method.
   - **Signing:** per-site signing keys on the token block's rotation ring, each site its own KMS keys and its own rings, so that a rotation or a revocation touches one site.
   - **Store:** the site as the leading part of every key session writes to its store port, in the installation's one table. IAM is per table, so per installation: IAM does not separate the sites of one installation; the seal scopes and the per-site keys do.
