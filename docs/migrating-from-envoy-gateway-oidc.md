@@ -18,7 +18,7 @@ It reads the `SecurityPolicy` and the `HTTPRoute` it protects (any number of fil
 | `client-registration.txt` | What to ask of the issuer's administrator, for each issuer: the redirect URI, the post-logout redirect URI, the back-channel logout URI, the JWKS URL, `private_key_jwt` |
 | `report.md` | A line for every field of the policy: carried, carried with a difference, not carried, refused, open, and why, with the record. Read it first |
 
-Flags: `--name` picks one policy when the input has several (one run makes one site), `--site` and `--host` say what the manifests do not (the site's name, its host), `--client-id` names the client you register at the issuer, `--session-service` is the name of session's Service. It makes no network call and reads no cluster.
+Flags: `--name` picks one policy when the input has several (one run makes one site), `--site` and `--host` say what the manifests do not (the site's name, its host), `--client-id` names the client you register at the issuer (it has no use in a policy with no `oidc`), `--session-service` is the name of session's Service. It makes no network call and reads no cluster.
 
 The report is the contract of the migration. A field of level 2 (below) is refused with its reason and the rest is still written. A field the generator does not know is named and not guessed at.
 
@@ -91,7 +91,7 @@ Each field of `oidc` and `jwt`, and what the generator does with it. "Built" mea
 | EG field | session | Outcome |
 | --- | --- | --- |
 | `providers[].name` | `issuers[].id`, the `idp` claim of the identity header | carried |
-| `providers[].issuer` | the issuer of the token's `iss`; one of the site's issuers. A provider with none is left out | carried, or not carried |
+| `providers[].issuer` | the issuer of the token's `iss`; one of the site's issuers: the `oidc` issuer's entry when it is the same, else a verify-only entry (`login: false`, below). A provider with none is left out | carried, or not carried |
 | `providers[].audiences` | `routes[].bearer.audiences` (built), up to 8; one for the whole route, not for each provider | carried with a difference |
 | `providers[].remoteJWKS.uri` | the issuer's discovery `jwks_uri` | open (a key-set URI override is not built) |
 | `providers[].remoteJWKS.cacheDuration`, `failedRefetchDuration` | session's own cache rules (the issuer's `Cache-Control`, a floor of 10 seconds) | not carried |
@@ -102,7 +102,19 @@ Each field of `oidc` and `jwt`, and what the generator does with it. "Built" mea
 | `providers[].extractFrom.cookies`, `.params`, and the default's `access_token` query parameter | a token in a cookie or a URL is not read | not carried |
 | `optional`, `failOpen` | session fails closed; a route that takes no token is a `public` route | not carried |
 
-A `jwt` provider whose issuer is no login issuer becomes an issuer entry with a login client, because a verify-only entry (`login: false`) is an amendment of record 0040 that this change does not build. The client of that entry must exist at the issuer, or the entry goes once the amendment lands.
+An issuer is a login issuer when the policy's `oidc` section signs people in through it. A `jwt` provider whose issuer is the `oidc` issuer stays that one entry: it signs people in and verifies bearers. A `jwt` provider whose issuer no `oidc` provider names becomes a verify-only entry ([record 0040's amendment of 2026-12-08](decisions/0040-bearer-callers-beside-browsers.md#amendment-of-2026-12-08-verify-only-issuers-the-audience-list-and-what-is-on-master), record 0041):
+
+```yaml
+  - id: robots
+    login: false
+    issuer: https://robots.example.net/realms/robots
+```
+
+It has an `id` (from the provider's `name`), an `issuer` and, as a comment to uncomment, `bearer.typ`. It has no `client`, `scopes`, `label`, `resources` or `endpoints`: nobody signs in at it, it is not on the sign-in page, and `client-registration.txt` has nothing to register at it. Its discovery document is read at start for the `jwks_uri` that verifies its tokens.
+
+A policy with `jwt` and no `oidc` has no login issuer, so every issuer is verify-only, and the site serves bearer routes (and the public route for the metadata) only. Such a site has no client, no sign-in and no client-assertion ring: `--client-id` has nothing to name (the report says so), `client-registration.txt` says that there is nothing to register, and the report's notes about a client, a callback and cookies are replaced by notes about the bearer.
+
+An earlier version of the generator wrote a login client for such a provider. The output for a policy with a foreign `jwt` provider changed with this change: regenerate it, and take the client of that issuer out of the installation if it was made for it.
 
 ### Other fields of the policy
 
@@ -151,4 +163,4 @@ The test inputs and the generator's output for them are under [internal/egcompat
 
 ## Not done
 
-Open points of record 0041 that stay open here: the address override, the default token lifetime, the key-set URI override and the local key set; verify-only issuers; several sites from several policies in one run (0039); a conformance scenario that runs the generated files through Envoy Gateway, which the suite does not run today.
+Open points of record 0041 that stay open here: the address override, the default token lifetime, the key-set URI override and the local key set; several sites from several policies in one run (0039); a conformance scenario that runs the generated files through Envoy Gateway, which the suite does not run today.

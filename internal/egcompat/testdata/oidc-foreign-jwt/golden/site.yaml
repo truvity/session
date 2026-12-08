@@ -1,0 +1,34 @@
+# Made by `session from-securitypolicy` from the SecurityPolicy "portal-auth" (record 0041, the level-1 drop-in). Read report.md with it: it
+# names every field of the policy that was not carried over, and why.
+# Install it as the site document (examples/site.yaml says how) and check it with `session check --site site.yaml`.
+site: portal-auth
+host: portal.example.com
+issuers:
+  - id: login
+    label: issuer.example.com
+    issuer: https://issuer.example.com/realms/corp
+    client:
+      id: portal-envoy
+      auth: private_key_jwt
+      # par: unavailable          # for an issuer with no pushed authorization request endpoint (record 0033)
+    scopes: [openid, profile, email]
+    # bearer:
+    #   typ: JWT                     # when the issuer's access tokens say JWT, not at+jwt (sluis v1)
+  - id: robots
+    login: false
+    issuer: https://robots.example.net/realms/robots
+    # bearer:
+    #   typ: JWT                     # when the issuer's access tokens say JWT, not at+jwt (sluis v1)
+routes:
+  - match: { prefix: /api/ }
+    mode: session
+    unauthenticated: redirect
+    callers: both
+    bearer:
+      audience: https://api.example.com/
+  - match: { exact: /api }
+    mode: session
+    unauthenticated: redirect
+    callers: both
+    bearer:
+      audience: https://api.example.com/

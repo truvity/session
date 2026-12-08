@@ -1,0 +1,47 @@
+# A site that signs people in at one issuer (the oidc filter) and also takes the tokens of robots from another (the jwt filter):
+# the second issuer signs nobody in, so it becomes a verify-only entry. The corp provider is the oidc issuer itself and stays one entry.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: portal
+spec:
+  parentRefs:
+  - name: site-gateway
+  hostnames:
+  - portal.example.com
+  rules:
+  - matches:
+    - path: { type: PathPrefix, value: /api }
+    backendRefs:
+    - name: portal-api
+      port: 8080
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: portal-auth
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: portal
+  oidc:
+    provider:
+      issuer: https://issuer.example.com/realms/corp
+    clientID: portal-envoy
+    clientSecret:
+      name: portal-oidc-client
+    scopes: [profile, email]
+    passThroughAuthHeader: true
+  jwt:
+    providers:
+    - name: corp
+      issuer: https://issuer.example.com/realms/corp
+      audiences: [https://api.example.com/]
+      remoteJWKS:
+        uri: https://issuer.example.com/realms/corp/protocol/openid-connect/certs
+    - name: robots
+      issuer: https://robots.example.net/realms/robots
+      audiences: [https://api.example.com/]
+      remoteJWKS:
+        uri: https://robots.example.net/realms/robots/protocol/openid-connect/certs

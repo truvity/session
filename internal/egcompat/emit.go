@@ -49,21 +49,23 @@ func (p *plan) siteYAML(policy string) []byte {
 	fmt.Fprintf(&b, "# Install it as the site document (examples/site.yaml says how) and check it with `session check --site site.yaml`.\n")
 	fmt.Fprintf(&b, "site: %s\nhost: %s\nissuers:\n", q(p.site), q(p.host))
 	for _, is := range p.issuers {
-		fmt.Fprintf(&b, "  - id: %s\n    label: %s\n    issuer: %s\n", q(is.id), q(is.label), q(is.url))
 		if !is.login {
-			fmt.Fprintf(&b, "    # Only this issuer's access tokens are wanted, but an entry needs a client until a verify-only entry exists (record 0041).\n")
-		}
-		fmt.Fprintf(&b, "    client:\n      id: %s\n      auth: private_key_jwt\n", q(is.client))
-		fmt.Fprintf(&b, "      # par: unavailable          # for an issuer with no pushed authorization request endpoint (record 0033)\n")
-		fmt.Fprintf(&b, "    scopes: %s\n", qlist(is.scopes))
-		if len(is.resources) > 0 {
-			fmt.Fprintf(&b, "    resources: %s\n", qlist(is.resources))
-		}
-		if is.authz != "" || is.token != "" || is.endSess != "" {
-			b.WriteString("    endpoints:\n")
-			for _, e := range []struct{ k, v string }{{"authorization", is.authz}, {"token", is.token}, {"end_session", is.endSess}} {
-				if e.v != "" {
-					fmt.Fprintf(&b, "      %s: %s\n", e.k, q(e.v))
+			// A verify-only issuer: an id, an issuer and bearer settings, and nothing of a sign-in (internal/site refuses the rest).
+			fmt.Fprintf(&b, "  - id: %s\n    login: false\n    issuer: %s\n", q(is.id), q(is.url))
+		} else {
+			fmt.Fprintf(&b, "  - id: %s\n    label: %s\n    issuer: %s\n", q(is.id), q(is.label), q(is.url))
+			fmt.Fprintf(&b, "    client:\n      id: %s\n      auth: private_key_jwt\n", q(is.client))
+			fmt.Fprintf(&b, "      # par: unavailable          # for an issuer with no pushed authorization request endpoint (record 0033)\n")
+			fmt.Fprintf(&b, "    scopes: %s\n", qlist(is.scopes))
+			if len(is.resources) > 0 {
+				fmt.Fprintf(&b, "    resources: %s\n", qlist(is.resources))
+			}
+			if is.authz != "" || is.token != "" || is.endSess != "" {
+				b.WriteString("    endpoints:\n")
+				for _, e := range []struct{ k, v string }{{"authorization", is.authz}, {"token", is.token}, {"end_session", is.endSess}} {
+					if e.v != "" {
+						fmt.Fprintf(&b, "      %s: %s\n", e.k, q(e.v))
+					}
 				}
 			}
 		}
@@ -206,13 +208,26 @@ func (p *plan) routesYAML(pol *Doc, route *Doc, svc string) []byte {
 	return []byte(b.String())
 }
 
-// registration is what to ask of the issuer's administrator for each issuer of the site.
+// registration is what to ask of the issuer's administrator for each issuer of the site that people sign in at. A verify-only issuer
+// has no client, so it has nothing to register.
 func (p *plan) registration() []byte {
 	var b strings.Builder
+	if !p.hasLogin() {
+		fmt.Fprintf(&b, "Client registration for the site %s (%s): none.\n", p.site, p.host)
+		b.WriteString("Made by `session from-securitypolicy` (record 0041). Every issuer of this site is verify-only (login: false): nobody signs in, so there is no\n")
+		b.WriteString("client to register, no redirect URI, no client assertion and no key set to publish for one. The issuers below are trusted for the access\n")
+		b.WriteString("tokens of callers, which session verifies with the key set of each issuer's discovery document.\n")
+		b.WriteString("This site has no client-assertion ring: no client-assertion key is made or published for it.\n")
+		p.verifyOnlyList(&b)
+		return []byte(b.String())
+	}
 	fmt.Fprintf(&b, "Client registration for the site %s (%s), at each issuer below.\n", p.site, p.host)
 	b.WriteString("Made by `session from-securitypolicy` (record 0041). Register the client again; do not change the policy before the issuer has the new key set.\n")
 	postParam, _ := core.PostLogoutTarget(p.origin(), p.postLogout)
 	for _, is := range p.issuers {
+		if !is.login {
+			continue
+		}
 		fmt.Fprintf(&b, "\nIssuer %s (%s)\n", is.url, is.id)
 		fmt.Fprintf(&b, "  client id                  %s\n", is.client)
 		b.WriteString("  application type           web, confidential (a client that holds a key, not a secret)\n")
@@ -237,10 +252,16 @@ func (p *plan) registration() []byte {
 		if is.login && p.oidcRedirect != "" {
 			fmt.Fprintf(&b, "  to remove afterwards       the redirect URI %s of the Envoy Gateway filter\n", p.oidcRedirect)
 		}
+	}
+	p.verifyOnlyList(&b)
+	return []byte(b.String())
+}
+
+// verifyOnlyList names the verify-only issuers of the site, which need no registration.
+func (p *plan) verifyOnlyList(b *strings.Builder) {
+	for _, is := range p.issuers {
 		if !is.login {
-			b.WriteString("  note                       this issuer is only trusted for the access tokens of callers; the client is needed by the site file until a\n")
-			b.WriteString("                             verify-only entry exists (record 0041), and no person need sign in with it\n")
+			fmt.Fprintf(b, "\nIssuer %s (%s)\n  verify-only: no client, nothing to register; its access tokens are verified by its discovery's key set\n", is.url, is.id)
 		}
 	}
-	return []byte(b.String())
 }

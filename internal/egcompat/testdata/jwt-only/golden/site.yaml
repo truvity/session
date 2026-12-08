@@ -5,25 +5,13 @@ site: api-jwt
 host: api.example.com
 issuers:
   - id: corp
-    label: issuer.example.com
+    login: false
     issuer: https://issuer.example.com/realms/corp
-    # Only this issuer's access tokens are wanted, but an entry needs a client until a verify-only entry exists (record 0041).
-    client:
-      id: session-api
-      auth: private_key_jwt
-      # par: unavailable          # for an issuer with no pushed authorization request endpoint (record 0033)
-    scopes: [openid]
     # bearer:
     #   typ: JWT                     # when the issuer's access tokens say JWT, not at+jwt (sluis v1)
   - id: partner
-    label: partner.example.net
+    login: false
     issuer: https://partner.example.net
-    # Only this issuer's access tokens are wanted, but an entry needs a client until a verify-only entry exists (record 0041).
-    client:
-      id: session-api
-      auth: private_key_jwt
-      # par: unavailable          # for an issuer with no pushed authorization request endpoint (record 0033)
-    scopes: [openid]
     # bearer:
     #   typ: JWT                     # when the issuer's access tokens say JWT, not at+jwt (sluis v1)
 routes:

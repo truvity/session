@@ -18,8 +18,8 @@ type Options struct {
 	Site string
 	// Host is the site's host; default: the first hostname of the HTTPRoute, else the host of oidc.redirectURL.
 	Host string
-	// ClientID is the site's client id at the issuer; default: oidc.clientID. A policy that names its client by clientIDRef, or a
-	// jwt-only policy, needs it, or gets session-<site>.
+	// ClientID is the site's client id at the issuer; default: oidc.clientID. A policy that names its client by clientIDRef needs it,
+	// or gets session-<site>. A policy with no oidc has no client: every issuer is verify-only, and the option is not used.
 	ClientID string
 	// PolicyName picks one SecurityPolicy when the input has several.
 	PolicyName string
@@ -60,7 +60,7 @@ type issuerPlan struct {
 	id, label, url, client string
 	scopes, resources      []string
 	authz, token, endSess  string
-	login                  bool // from oidc: the issuer that signs people in
+	login                  bool // from oidc: the issuer that signs people in; false is a verify-only issuer (login: false), which has no label, client, scopes, resources or endpoints
 }
 
 type headerMatch struct{ name, kind, value string }
@@ -150,7 +150,7 @@ func Generate(in *Input, o Options) (*Result, error) {
 	}
 	if jwt != nil {
 		if bearer {
-			claimHeaders, err = p.jwt(jwt, rep, o)
+			claimHeaders, err = p.jwt(jwt, rep)
 			if err != nil {
 				return nil, err
 			}
@@ -158,6 +158,9 @@ func Generate(in *Input, o Options) (*Result, error) {
 			jwt.skip("providers")
 			rep.add(NotCarried, "jwt", "no route takes a bearer in the generated site (see oidc.passThroughAuthHeader), so the jwt providers have nothing to do", rec0040)
 		}
+	}
+	if oidc == nil && o.ClientID != "" {
+		rep.add(Note, "--client-id", "not used: the policy has no oidc, so no issuer of the site is one people sign in at and none has a client", "0041")
 	}
 	p.mode = string(core.ModeSession)
 	if forwardID || (bearer && claimHeaders) {
@@ -174,6 +177,7 @@ func Generate(in *Input, o Options) (*Result, error) {
 
 	p.routes = routesOf(route, rep)
 	p.finish(rep)
+	rep.NoLogin = !p.hasLogin()
 
 	res := &Result{Site: p.site, Host: p.host, Policy: pol.Name, Report: rep}
 	siteYAML := p.siteYAML(pol.Name)
@@ -332,6 +336,11 @@ func (p *plan) name(o Options, pol *Doc, route *Doc, oidc *obj) error {
 		return errors.New("the site's host is not in the input (no HTTPRoute with a plain hostname, no literal oidc.redirectURL): pass --host")
 	}
 	return nil
+}
+
+// hasLogin says that an issuer of the site signs people in: the one of the oidc filter. Without it every issuer is verify-only.
+func (p *plan) hasLogin() bool {
+	return slices.ContainsFunc(p.issuers, func(is issuerPlan) bool { return is.login })
 }
 
 func (p *plan) origin() string { return "https://" + p.host }
@@ -539,7 +548,7 @@ func (p *plan) denyRedirect(dr *obj, rep *Report) {
 }
 
 // jwt reads spec.jwt for a route that takes a bearer. It returns whether a provider asks for claimToHeaders.
-func (p *plan) jwt(jwt *obj, rep *Report, o Options) (claimHeaders bool, err error) {
+func (p *plan) jwt(jwt *obj, rep *Report) (claimHeaders bool, err error) {
 	if v, set := jwt.flag("optional"); set && !v {
 		rep.add(Carried, "jwt.optional", "false is what session does: a route that takes a bearer needs one", rec0040)
 	}
@@ -575,12 +584,16 @@ func (p *plan) jwt(jwt *obj, rep *Report, o Options) (claimHeaders bool, err err
 				is = &p.issuers[j]
 			}
 		}
-		if is == nil {
-			p.issuers = append(p.issuers, issuerPlan{id: p.uniqueID(name, i), label: hostOf(iss), url: iss, client: p.verifyClient(o), scopes: []string{"openid"}})
+		switch {
+		case is == nil:
+			// No oidc provider signs people in at this issuer: it only vouches for tokens, a verify-only entry (login: false, record 0041).
+			p.issuers = append(p.issuers, issuerPlan{id: p.uniqueID(name, i), url: iss})
 			is = &p.issuers[len(p.issuers)-1]
-			rep.add(Note, at+".issuer", fmt.Sprintf("%s is no login issuer of this site (the oidc filter names another, or there is none): it becomes issuers[%d], id %s, for its tokens only. A verify-only entry (login: false, no client) is an amendment of record 0040 that 0041 decides and this change does not build, so the entry carries a login client, %s, which must exist at that issuer or be taken out once the amendment lands, and the sign-in page lists it", iss, len(p.issuers)-1, is.id, is.client), "0040, 0041")
-		} else {
+			rep.add(Note, at+".issuer", fmt.Sprintf("%s is no login issuer of this site (the oidc filter names another, or there is none): it becomes issuers[%d], id %s, verify-only (login: false): it has no client, is not on the sign-in page, and is trusted for the access tokens of callers alone, which are verified by the key set of its discovery document", iss, len(p.issuers)-1, is.id), "0040, 0041")
+		case is.login:
 			rep.add(Carried, at+".issuer", fmt.Sprintf("the same issuer as the oidc filter's: issuers[].id %s serves both, its tokens are verified by its discovery's key set", is.id), rec0040)
+		default:
+			rep.add(Carried, at+".issuer", fmt.Sprintf("the same issuer as an earlier provider's: issuers[].id %s (verify-only) serves both, its tokens are verified by its discovery's key set", is.id), rec0040)
 		}
 		aud := pr.strs("audiences")
 		audiences = append(audiences, aud...)
@@ -635,16 +648,6 @@ func hostOf(s string) string {
 		return s
 	}
 	return u.Host
-}
-
-func (p *plan) verifyClient(o Options) string {
-	if o.ClientID != "" {
-		return o.ClientID
-	}
-	if len(p.issuers) > 0 && p.issuers[0].client != "" {
-		return p.issuers[0].client
-	}
-	return "session-" + p.site
 }
 
 func (p *plan) uniqueID(name string, i int) string {
@@ -717,8 +720,12 @@ func (p *plan) finish(rep *Report) {
 		p.audiences = p.checkAudiences(rep)
 	}
 	rep.add(Note, "issuers[].bearer.typ", "Envoy Gateway does not say what an issuer's access tokens look like; session wants the typ of the JWS header, at+jwt (RFC 9068) by default. An issuer whose tokens say JWT (sluis v1) needs issuers[].bearer.typ: JWT", rec0040)
-	rep.add(Note, "issuers[].client.par", "session asks the issuer for a pushed authorization request (PAR) and refuses to start at an issuer that has none; for an issuer with no PAR endpoint (sluis v1) set client.par: unavailable. The generator reads no issuer, so it cannot tell", "0005, 0033")
-	rep.add(Note, "session", "session.idle and session.max are left to their defaults (30m and 8h): Envoy Gateway's token lifetimes are not session lifetimes", rec0016)
+	if p.hasLogin() {
+		rep.add(Note, "issuers[].client.par", "session asks the issuer for a pushed authorization request (PAR) and refuses to start at an issuer that has none; for an issuer with no PAR endpoint (sluis v1) set client.par: unavailable. The generator reads no issuer, so it cannot tell", "0005, 0033")
+		rep.add(Note, "session", "session.idle and session.max are left to their defaults (30m and 8h): Envoy Gateway's token lifetimes are not session lifetimes", rec0016)
+	} else {
+		rep.add(Note, "issuers", "every issuer is verify-only (the policy has no oidc): nobody signs in at this site, so the site file has no client, no label and no scopes, and there is no client to register, no client-assertion key set and no session lifetime to set. The routes take a bearer only", "0040, 0041")
+	}
 	if len(p.routes) == 0 {
 		rep.add(Note, "routes", "no path is known: one catch-all route, /, is written", "")
 	}
@@ -736,7 +743,9 @@ func (p *plan) checkAudiences(rep *Report) []string {
 	}
 	clients := map[string]bool{}
 	for _, is := range p.issuers {
-		clients[is.client] = true
+		if is.client != "" { // a verify-only issuer has no client
+			clients[is.client] = true
+		}
 	}
 	var out []string
 	for _, a := range p.audiences {

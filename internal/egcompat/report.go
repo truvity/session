@@ -33,7 +33,11 @@ type Line struct {
 }
 
 // Report is the lines in the order of the policy's fields.
-type Report struct{ Lines []Line }
+type Report struct {
+	Lines []Line
+	// NoLogin says that every issuer of the site is verify-only: nobody signs in, so the notes of a sign-in do not apply.
+	NoLogin bool
+}
 
 func (r *Report) add(o Outcome, field, why, record string) {
 	r.Lines = append(r.Lines, Line{o, field, why, record})
@@ -109,7 +113,11 @@ func (r *Report) Markdown(policy string) string {
 		}
 		b.WriteString("\n")
 	}
-	b.WriteString(staysDifferent)
+	if r.NoLogin {
+		b.WriteString(staysDifferentNoLogin)
+	} else {
+		b.WriteString(staysDifferent)
+	}
 	return b.String()
 }
 
@@ -131,4 +139,15 @@ These hold for every policy; they are not gaps of the generator (record 0041, "w
 - A front-end sends X-Requested-With: XMLHttpRequest on every state-changing request (record 0015).
 - The tokens are never in cookies: one sealed session cookie (__Host-<site>) replaces Envoy Gateway's token cookies (records 0004, 0006).
 - An app that read the sign-in token in Authorization moves to an exchange route or to the signed identity header X-Session-Identity (records 0016, 0035, 0041).
+`
+
+// staysDifferentNoLogin is the same note for a site whose issuers are all verify-only (the policy has no oidc): there is no sign-in to
+// move, so there is no client, no callback and no cookie, and what is left is the bearer.
+const staysDifferentNoLogin = `## What stays different after the move
+
+These hold for every policy; they are not gaps of the generator (record 0041, "what stays different after the generator").
+
+- Every issuer of this site is verify-only (login: false): nobody signs in, so there is no client to register, no callback, no logout, no cookie and no client-assertion key set (records 0040, 0041). See client-registration.txt.
+- The routes take a bearer only: Authorization: Bearer <token> from an issuer of the site, with the aud the route names. A token in a query parameter or a cookie is not read (record 0040).
+- A policy with claimToHeaders gets route mode identity-header: the upstream reads the claims in X-Session-Identity, a JWS signed by session, in place of one header for each claim (records 0016, 0035).
 `
