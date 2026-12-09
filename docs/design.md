@@ -605,6 +605,7 @@ Not yet in the suite: the API Gateway authorizer (step 5, in a real account), a 
 | The level-1 drop-in for Envoy Gateway's OIDC filter: `session from-securitypolicy` and the keys of the small settings | [0043](decisions/0043-level-1-drop-in-for-envoy-gateways-oidc-filter.md) |
 | The store and the keys over a socket: the switches of the core-node shape and their off-node proof | [0044](decisions/0044-store-and-keys-over-a-socket.md) |
 | Keys on a card: working keys made in software and sealed to every node's card | [0045](decisions/0045-keys-on-a-card-working-keys-sealed-to-every-nodes-card.md) |
+| The signed recipients list, automatic re-wrap, and one wrapping slot shared with sluis | [0046](decisions/0046-signed-recipients-list-and-the-shared-wrapping-slot.md) |
 | Several issuers per site: the sign-in page, a flow per issuer, the session's own issuer for everything after | [0034](decisions/0034-several-issuers-per-site.md) |
 | The issuer's id as the claim `idp` of the identity header and of whoami | [0035](decisions/0035-the-idp-claim.md) |
 | Signing-key rotation on the token block's ring: two slots per purpose, the figures, the switches, the issuer with an inline key | [0038](decisions/0038-signing-key-rotation-on-the-token-blocks-ring.md) |

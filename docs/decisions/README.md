@@ -50,6 +50,7 @@ Each record stands alone: status and date, context, decision, consequences and r
 | [0043](0043-level-1-drop-in-for-envoy-gateways-oidc-filter.md) | The level-1 drop-in for Envoy Gateway's OIDC filter: the generator `session from-securitypolicy`, and the keys of the small settings (proposed) |
 | [0044](0044-store-and-keys-over-a-socket.md) | The store and the keys over a socket: `--store-socket`, `--key-socket`, `session purposes`, and the off-node proof of the core-node shape (proposed) |
 | [0045](0045-keys-on-a-card-working-keys-sealed-to-every-nodes-card.md) | Keys on a card: working keys made in software and sealed to every node's card; the cases of a node added, removed, or a card lost (proposed) |
+| [0046](0046-signed-recipients-list-and-the-shared-wrapping-slot.md) | The signed recipients list, automatic re-wrap on a list change, and one wrapping slot shared with sluis on a machine with one card (proposed) |
 
 ## How the records are kept
 
