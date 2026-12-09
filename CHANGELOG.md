@@ -5,6 +5,17 @@ What changed in session, newest first. Each entry names the pull request's step 
 
 ## Unreleased
 
+### Sealed keys, a first draft: the signed recipients list, the version store and the controller
+
+Not breaking, and not wired in: nothing in `cmd/session` calls the new packages yet. A draft of the code side of records [0045](docs/decisions/0045-keys-on-a-card-working-keys-sealed-to-every-nodes-card.md) and [0046](docs/decisions/0046-signed-recipients-list-and-the-shared-wrapping-slot.md) (0046 is a draft pull request, session#68, at the time of writing).
+
+- `internal/sealedkeys/recipients`: the list (installation, version, issued_at, recipients with node, card serial, slot, base64 SPKI P-384 key and SHA-256 fingerprint), its canonical form (RFC 8785) and `Verifier.Verify`: a detached ECDSA P-384 signature over SHA-384 of the canonical bytes, by either of the pinned operator keys; then the installation, the fingerprints and curves, and the version against the last accepted one. Each refusal is a typed error.
+- `internal/sealedkeys`: `VersionStore` and a file implementation (temporary file, fsync, rename, mode 0600); the `Controller`, which verifies a list, calls the re-wrap, persists the version after it, and emits an audit event and an alert on every change and an alert on every refusal; a node with no accepted list does not start.
+- The re-wrap with `remove_unlisted` is behind the `Rewrapper` interface: atoom pull request 174 is not released, and atoom stays at 0.15.0.
+- `go.mod`: `github.com/gowebpki/jcs` moves from indirect to direct. It is already in the module graph (atoom's `signed` uses it), so `go.sum` does not change.
+- Not in this draft: the list's delivery channel, the alert routing, the card's shared rate, the core nodes' key copy, the audit catalogue row (the events go through a small interface, so `internal/audit/table.go` and the catalogue do not change), and the wiring into the start-up flags. Nothing for the deployment to change yet.
+- Tests: every refusal of the verifier, the order of the checks, rollback, the same version with other bytes, a start with no accepted list, the re-wrap before the version is written, an audit event and an alert on every re-wrap, and the file store.
+
 ### Bearer: an opt-in audit record of each accepted bearer
 
 Not breaking. A site file without the new key behaves as before: an accepted bearer is the metric `allow/bearer` and writes no audit record. Record [0040](docs/decisions/0040-bearer-callers-beside-browsers.md#decision-of-2026-12-08-the-accepted-bearer-is-audited-where-it-is-minted) decided that the issuer audits a token where it mints it, and that a site may ask session for the per-request record for an issuer whose mints the installation's audit does not hold. This is that key.
