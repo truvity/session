@@ -1,6 +1,6 @@
 # 0046. The signed recipients list, automatic re-wrap, and one wrapping slot shared with sluis
 
-Status: proposed, 2026-12-09 (the owner's answers of 2026-12-08 to the points that [0045](0045-keys-on-a-card-working-keys-sealed-to-every-nodes-card.md) left open; pending maintainer review, as 0045 is. Rules 3, 4 and 5 below are requirements of the architecture review, not answered one by one by the owner)
+Status: proposed, 2026-12-09 (the owner's answers of 2026-12-08 to the points that [0045](0045-keys-on-a-card-working-keys-sealed-to-every-nodes-card.md) left open; pending maintainer review, as 0045 is. Rules 3, 4 and 5 below were set by the architecture review and confirmed by the owner on 2026-12-09; the owner also decided the cache, the delivery of the list and the audit row on 2026-12-09, decisions 7 and 8 and the Consequences)
 Date: 2026-12-09
 
 [0045](0045-keys-on-a-card-working-keys-sealed-to-every-nodes-card.md) decided that the working keys are made in software and sealed to the card of every node, and it left four points open: the format and the signer of the recipients list, the removal of one recipient, the sealed-key driver, and the rotation of the wrapping key. The owner has now answered the first, and asked for the rules around it: who signs, what a node does when the list changes, and what a node does when it cannot verify one. The owner also answered a question that 0045 did not ask: on a machine with one card, do session and sluis each have a slot, or do they share one. This record writes those answers down. It changes no code. Paths are cited as in 0045.
@@ -13,11 +13,11 @@ Date: 2026-12-09
 
 ## Decision
 
-The owner decided on 2026-12-08. Decisions 3, 4 and 5 are the architecture review's requirements; the owner did not answer them item by item (see "Open for review").
+The owner decided on 2026-12-08, and on 2026-12-09 confirmed decisions 3, 4 and 5, which the architecture review had set as requirements, as written, and decided 7 and 8.
 
 ### 1. The recipients list is a signed document
 
-The list names the cards a node seals working keys to. Every node verifies it before it acts on it. It is **never a node-local file and never an item of the store**: the writers of both (every node, and whoever reaches the table or the disk) must not be able to add a recipient. A node reads it from the same kind of source as the signed documents it already reads (the policy bundle, the signed site file under `--site-publisher`, [sites.md](../sites.md#the-signed-site-file)), and acts on nothing that has not verified.
+The list names the cards a node seals working keys to. Every node verifies it before it acts on it. It is **never a node-authored file and never an item of the store**: the writers of both (every node, and whoever reaches the table or the disk) must not be able to add a recipient. It ships inside the signed site file or policy bundle the node already reads (decision 8), and the node acts on nothing that has not verified. The one node-local copy that decision 7 allows is a cache of a signed document, re-verified at every start; it is not a list the node wrote.
 
 | Part | Choice |
 | --- | --- |
@@ -51,7 +51,7 @@ This replaces the operator's `Rewrap` of [0045](0045-keys-on-a-card-working-keys
 
 ### 5. A list that cannot be verified keeps the last good one
 
-If a node cannot verify a list (the signature is bad, the signer is not pinned, the version is lower, the same version has other bytes, or the document does not parse), it keeps using the last good list and **raises an alert**. It **never runs unsealed** and **never falls back to software keys** to get around a list it does not trust. A node that has never accepted a list has nothing to keep and does not start; that follows from "never unsealed" and is on the list for review.
+If a node cannot verify a list (the signature is bad, the signer is not pinned, the version is lower, the same version has other bytes, or the document does not parse), it keeps using the last good list and **raises an alert**. It **never runs unsealed** and **never falls back to software keys** to get around a list it does not trust. A node that has never accepted a list, and has no verified cached copy (decision 7), has nothing to keep and does not start; that follows from "never unsealed".
 
 ### 6. session and sluis share one wrapping slot
 
@@ -62,6 +62,21 @@ Alternatives considered and not taken:
 - **(A) The same card and driver, with separate slots and a per-caller allow list.** Needs a per-caller scope on atoom's key server first.
 - **(B) The same slot, with a per-caller key derivation in the driver.** The driver would need a new feature; it has none today.
 - **(D) A separate card per product.** Safest; not taken, since the machine has one card.
+
+### 7. A node keeps a verified cache of the last good signed list
+
+The owner decided on 2026-12-09 (Q10): a node keeps a cached copy of the last good **signed** list, the document bytes and the signature (and the signer, if it is recorded), and re-verifies it against the pinned operator keys at every start. So a node starts even when the list's source is unreachable.
+
+- The copy is a cache, never a trust source. It is accepted only if it verifies against the pinned operator keys **and** its version and digest equal the persisted last-accepted version and digest. A copy that fails either check is not used.
+- A node that has a cache which does not verify or does not match refuses to start, and raises an alert. It never starts unsealed (decision 5).
+- A list from the source with a higher version wins over the cache, by decisions 3 and 4.
+- The cache is written to a temporary file, synced and renamed, with mode 0600, next to the persisted version.
+
+**This refines decision 1 of this record** ("never a node-local file", as first written) in one narrow sense: a verified cache of a signed document is allowed; a list authored by the node is not. A writer of the cache can at most make the node refuse to start (a denial of service) or restore a copy that already verified; it cannot add a recipient, since the copy is checked against the pinned keys and against the persisted version and digest.
+
+### 8. The list ships in the signed site file or policy bundle
+
+The owner decided on 2026-12-09 (Q11): the list ships **inside the existing signed site file / policy bundle**. There is no new delivery channel. Taking the list out of the bundle is the work of the sealed-key driver's wiring into `cmd/session` (part 2).
 
 #### What this changes in 0045
 
@@ -86,7 +101,8 @@ Stated plainly: a compromise of session, of sluis, or of anything that can reach
 
 - Read the recipients list from its source; verify it, in this order, before it acts: the JCS bytes against a detached signature by either pinned operator key; `installation`; the fingerprint of each recipient against its SPKI; the version against the persisted one (decision 3).
 - Persist the highest accepted version, and write it only after the re-wrap of decision 4 has completed. A node that stops in between redoes the re-wrap on its next start; `Rewrap` is idempotent.
-- On a new higher version, run `Rewrap` with `remove_unlisted` for each site's seal block, write the audit record and raise the alert. Add the action to the audit catalogue ([0036](0036-atoom-0.9.0-and-the-audit-catalogue.md)) in the change that builds it.
+- On a new higher version, run `Rewrap` with `remove_unlisted` for each site's seal block, write the audit record and raise the alert. The audit catalogue row for the re-wrap event ([0036](0036-atoom-0.9.0-and-the-audit-catalogue.md)) is added in the driver's part 2, the wiring into `cmd/session`, under that change's deployment review (the owner's decision of 2026-12-09, Q12); the part 1 driver does not add it.
+- Keep a cache of the last good signed list as decision 7 says: write it with the version and digest after the re-wrap, start from it when the source is unreachable, and refuse to start when it does not verify or does not match.
 - On any list it cannot verify, keep the last good list in use, raise the alert and make no change to the wraps. Never fall back to software keys, and never start unsealed.
 - Read the two pinned operator public keys from the node's configuration, and accept the signature of either. A configuration with no pinned key is an error.
 - Allow `OpRewrap` to this path only: session's rules refuse `Rewrap` today (0045, case 1), and the request path stays refused.
@@ -103,7 +119,7 @@ Stated plainly: a compromise of session, of sluis, or of anything that can reach
 
 ## Not decided here
 
-- **The exact on-disk location of the persisted version** on a node, and its format. Decision 3 says a node persists it; where is for the sealed-key driver's change.
+- **The exact on-disk location of the persisted version and the cached list** on a node, and their format. Decisions 3 and 7 say a node persists them; where is for the sealed-key driver's change.
 - **The alert routing:** who is told, by what channel, and at what severity. Decisions 4 and 5 say an alert is raised each time.
 - **The copy procedure of the core nodes' software key set** ([0045](0045-keys-on-a-card-working-keys-sealed-to-every-nodes-card.md) case 4): it is a separate document.
 
