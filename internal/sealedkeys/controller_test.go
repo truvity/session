@@ -1,8 +1,12 @@
 package sealedkeys_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -60,13 +64,19 @@ type logStore struct {
 	acceptErr error
 }
 
-func (s *logStore) Accept(v uint64, d [32]byte) error {
+func (s *logStore) Accept(v uint64, d [32]byte, signed recipients.Signed) error {
 	s.log.add("accept")
 	if s.acceptErr != nil {
 		return s.acceptErr
 	}
-	return s.VersionStore.Accept(v, d)
+	return s.VersionStore.Accept(v, d, signed)
 }
+
+// noCache is a store that keeps the version and the digest and no signed list: the node as it was before decision 7, for the tests of
+// the refusals that the cache otherwise answers.
+type noCache struct{ sealedkeys.VersionStore }
+
+func (noCache) Cached() (recipients.Signed, bool, error) { return recipients.Signed{}, false, nil }
 
 type sink struct {
 	log    *log
@@ -127,6 +137,9 @@ func (e *env) controller() *sealedkeys.Controller {
 	}
 	return c
 }
+
+// withoutCache makes the store forget the signed lists, as a node with no cache.
+func (e *env) withoutCache() { e.store.VersionStore = noCache{e.store.VersionStore} }
 
 func (e *env) card(node string) recipients.Recipient {
 	if r, ok := e.cards[node]; ok {
@@ -226,6 +239,7 @@ func TestStartRefusesWhenNoListWasEverAccepted(t *testing.T) {
 // list in memory and the store has only a digest, so it does not start.
 func TestStartRefusesAfterARestartWithoutAGoodList(t *testing.T) {
 	e := newEnv(t)
+	e.withoutCache()
 	e.start(3, "a", "b")
 	e.c = e.controller()
 	if err := e.c.Start(context.Background(), nil); !errors.Is(err, sealedkeys.ErrNoAcceptedList) {
@@ -429,6 +443,7 @@ func (e *env) update(t *testing.T, version uint64, nodes ...string) {
 
 func TestSameVersionWithDifferentBytesIsRefused(t *testing.T) {
 	e := newEnv(t)
+	e.withoutCache()
 	e.start(2, "a")
 	e.log.calls = nil
 	other := recipientstest.Sign(t, e.main, recipientstest.List(inst, 2, e.card("a"), e.card("evil")))
@@ -555,5 +570,209 @@ func TestAnEventThatCannotBeDeliveredIsReported(t *testing.T) {
 func TestNewRequiresItsDependencies(t *testing.T) {
 	if _, err := sealedkeys.New(sealedkeys.Config{}); err == nil {
 		t.Fatal("an empty config was accepted")
+	}
+}
+
+// editStore changes the record on disk the way a writer of the file could: f gets the decoded JSON.
+func (e *env) editStore(f func(m map[string]any)) {
+	e.t.Helper()
+	b, err := os.ReadFile(e.path)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		e.t.Fatal(err)
+	}
+	f(m)
+	b, err = json.Marshal(m)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if err := os.WriteFile(e.path, b, 0o600); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// restart makes a new process over the same store: nothing in memory, and the alerts and calls counted from here.
+func (e *env) restart() {
+	e.c = e.controller()
+	e.log.calls = nil
+	e.audit.events, e.alert.events = nil, nil
+}
+
+// Decision 7: a node starts from the cached signed list when the source has none, with no re-wrap and no event.
+func TestStartFromTheCacheWithNoSource(t *testing.T) {
+	e := newEnv(t)
+	e.start(3, "a", "b")
+	e.restart()
+	if err := e.c.Start(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if e.currentVersion() != 3 {
+		t.Fatalf("current %d", e.currentVersion())
+	}
+	if l, _ := e.c.Current(); len(l.Recipients) != 2 {
+		t.Fatalf("current %+v", l)
+	}
+	if len(e.log.get()) != 0 || len(e.alert.events) != 0 || len(e.audit.events) != 0 {
+		t.Fatalf("something ran: %v, alerts %+v", e.log.get(), e.alert.events)
+	}
+	// The cache is still the list, and a later list is applied over it.
+	e.update(t, 4, "a")
+	if e.version() != 4 || e.log.count("rewrap") != 1 {
+		t.Fatalf("version %d, calls %v", e.version(), e.log.get())
+	}
+}
+
+// A list from the source that does not verify is alerted, and the node starts from the cache: the last good list stays (decision 5).
+func TestStartFromTheCacheWhenTheSourceListIsRefused(t *testing.T) {
+	e := newEnv(t)
+	e.start(3, "a", "b")
+	e.restart()
+	old := e.signed(2, "a")
+	if err := e.c.Start(context.Background(), &old); err != nil {
+		t.Fatal(err)
+	}
+	if e.currentVersion() != 3 || e.version() != 3 {
+		t.Fatalf("current %d, store %d", e.currentVersion(), e.version())
+	}
+	if len(e.alert.events) != 1 || e.alert.events[0].Kind != sealedkeys.EventListRefused || e.alert.events[0].Reason != "version-rollback" {
+		t.Fatalf("alerts: %+v", e.alert.events)
+	}
+	if e.log.count("rewrap") != 0 || e.log.count("accept") != 0 {
+		t.Fatalf("calls: %v", e.log.get())
+	}
+}
+
+// A list from the source with a higher version wins over the cache, and the cache is replaced by it.
+func TestANewerSourceListWinsOverTheCache(t *testing.T) {
+	e := newEnv(t)
+	e.start(1, "a")
+	e.restart()
+	s := e.signed(2, "a", "b")
+	if err := e.c.Start(context.Background(), &s); err != nil {
+		t.Fatal(err)
+	}
+	if e.currentVersion() != 2 || e.version() != 2 || e.log.count("rewrap") != 1 {
+		t.Fatalf("current %d, store %d, calls %v", e.currentVersion(), e.version(), e.log.get())
+	}
+	// The next start, with no source, comes up on version 2: the cache was replaced.
+	e.restart()
+	if err := e.c.Start(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if l, _ := e.c.Current(); l.Version != 2 || len(l.Recipients) != 2 {
+		t.Fatalf("current %+v", l)
+	}
+	if len(e.log.get()) != 0 {
+		t.Fatalf("calls: %v", e.log.get())
+	}
+}
+
+// The cache is never a trust source: a copy that does not verify against the pinned keys is refused, with an alert, and the node does
+// not start.
+func TestATamperedCacheIsRefusedWithAnAlert(t *testing.T) {
+	stranger := recipientstest.NewOperator(t)
+	cases := []struct {
+		name string
+		edit func(e *env, list map[string]any)
+		want error
+	}{
+		{"a changed document", func(_ *env, l map[string]any) {
+			doc, _ := base64.StdEncoding.DecodeString(l["document"].(string))
+			doc = bytes.Replace(doc, []byte(`"a"`), []byte(`"x"`), 1)
+			l["document"] = base64.StdEncoding.EncodeToString(doc)
+		}, recipients.ErrBadSignature},
+		{"a changed signature", func(_ *env, l map[string]any) {
+			sig, _ := base64.StdEncoding.DecodeString(l["signature"].(string))
+			sig[len(sig)-1] ^= 0xff
+			l["signature"] = base64.StdEncoding.EncodeToString(sig)
+		}, recipients.ErrBadSignature},
+		{"a list signed by a key that is not pinned", func(e *env, l map[string]any) {
+			s := recipientstest.Sign(t, stranger, recipientstest.List(inst, 3, e.card("a"), e.card("b")))
+			l["document"] = base64.StdEncoding.EncodeToString(s.Document)
+			l["signature"] = base64.StdEncoding.EncodeToString(s.Signature)
+		}, recipients.ErrBadSignature},
+		{"a document that does not parse", func(_ *env, l map[string]any) {
+			l["document"] = base64.StdEncoding.EncodeToString([]byte("{"))
+		}, recipients.ErrMalformed},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.start(3, "a", "b")
+			e.editStore(func(m map[string]any) { c.edit(e, m["list"].(map[string]any)) })
+			e.restart()
+			err := e.c.Start(context.Background(), nil)
+			if !errors.Is(err, sealedkeys.ErrNoAcceptedList) || !errors.Is(err, sealedkeys.ErrCacheRefused) || !errors.Is(err, c.want) {
+				t.Fatalf("got %v", err)
+			}
+			if _, ok := e.c.Current(); ok {
+				t.Fatal("a list is in force")
+			}
+			if len(e.alert.events) != 1 || e.alert.events[0].Kind != sealedkeys.EventCacheRefused || e.alert.events[0].Reason != "cache-refused" {
+				t.Fatalf("alerts: %+v", e.alert.events)
+			}
+			if len(e.log.get()) != 1 { // the alert only
+				t.Fatalf("calls: %v", e.log.get())
+			}
+		})
+	}
+}
+
+// A cache that verifies but is not the stored list (another version, or the same version with another digest) is refused: it is
+// accepted only if its version and digest equal the stored ones.
+func TestACacheThatDisagreesWithTheStoreIsRefused(t *testing.T) {
+	cases := []struct {
+		name string
+		edit func(m map[string]any)
+		want error
+	}{
+		{"the store is lower", func(m map[string]any) { m["version"] = float64(2) }, sealedkeys.ErrCacheMismatch},
+		{"the store is higher", func(m map[string]any) { m["version"] = float64(4) }, recipients.ErrVersionRollback},
+		{"the digest differs", func(m map[string]any) { m["digest"] = strings.Repeat("ab", 32) }, recipients.ErrSameVersionOtherBytes},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.start(3, "a", "b")
+			e.editStore(c.edit)
+			e.restart()
+			err := e.c.Start(context.Background(), nil)
+			if !errors.Is(err, sealedkeys.ErrNoAcceptedList) || !errors.Is(err, sealedkeys.ErrCacheRefused) || !errors.Is(err, c.want) {
+				t.Fatalf("got %v", err)
+			}
+			if _, ok := e.c.Current(); ok {
+				t.Fatal("a list is in force")
+			}
+			if len(e.alert.events) != 1 || e.alert.events[0].Kind != sealedkeys.EventCacheRefused {
+				t.Fatalf("alerts: %+v", e.alert.events)
+			}
+			if e.log.count("rewrap") != 0 || e.log.count("accept") != 0 {
+				t.Fatalf("calls: %v", e.log.get())
+			}
+		})
+	}
+}
+
+// A refused list from the source and a cache that does not verify: both are alerted, and the node does not start.
+func TestARefusedSourceListAndABadCacheAreBothAlerted(t *testing.T) {
+	e := newEnv(t)
+	e.start(3, "a", "b")
+	e.editStore(func(m map[string]any) {
+		l := m["list"].(map[string]any)
+		l["signature"] = base64.StdEncoding.EncodeToString([]byte{1, 2, 3})
+	})
+	e.restart()
+	old := e.signed(2, "a")
+	if err := e.c.Start(context.Background(), &old); !errors.Is(err, sealedkeys.ErrNoAcceptedList) || !errors.Is(err, sealedkeys.ErrCacheRefused) {
+		t.Fatalf("got %v", err)
+	}
+	if len(e.alert.events) != 2 || e.alert.events[0].Kind != sealedkeys.EventListRefused || e.alert.events[1].Kind != sealedkeys.EventCacheRefused {
+		t.Fatalf("alerts: %+v", e.alert.events)
+	}
+	if _, ok := e.c.Current(); ok {
+		t.Fatal("a list is in force")
 	}
 }

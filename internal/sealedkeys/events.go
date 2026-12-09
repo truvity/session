@@ -20,6 +20,9 @@ const (
 	EventPersistFailed EventKind = "recipients-version-not-persisted"
 	// EventStartRefused says the node has no accepted list at start and does not start (decision 5). Alert only.
 	EventStartRefused EventKind = "recipients-start-refused"
+	// EventCacheRefused says the node's cached copy of the last good signed list did not verify against the pinned keys, or its
+	// version and digest differ from the stored ones, so the node does not start (decisions 5 and 7). Alert only.
+	EventCacheRefused EventKind = "recipients-cache-refused"
 )
 
 // RecipientRef names a recipient by name and fingerprint: never a key.
@@ -46,8 +49,9 @@ type Event struct {
 }
 
 // Auditor takes the audit record of a change. The repository's own emitter (internal/audit, core.Auditor) has a fixed table of
-// actions, and adding a row is a change of the catalogue that needs the deployment's review (AGENTS.md); until it is made, the
-// driver says its events through this interface.
+// actions, and adding a row is a change of the catalogue that needs the deployment's review (AGENTS.md). The owner decided on
+// 2026-12-09 (Q12) that the row of the re-wrap event is added in part 2, the wiring into cmd/session, under that change's deployment
+// review and not in this one; until then the driver says its events through this interface.
 type Auditor interface {
 	Audit(ctx context.Context, e Event) error
 }
