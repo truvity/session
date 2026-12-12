@@ -60,16 +60,16 @@ func TestAdaptersNeverLogHeaderValues(t *testing.T) {
 		name    string
 		path    string
 		headers map[string]string
-		grpc    codes.Code
+		grpc    int32
 		status  int
 	}
 	probes := []probe{
-		{"an accepted bearer", "/robots/x", map[string]string{"authorization": "Bearer " + good}, codes.OK, http.StatusOK},
-		{"a refused bearer", "/robots/x", map[string]string{"authorization": "Bearer " + forgedToken}, codes.PermissionDenied, http.StatusUnauthorized},
-		{"a refused bearer beside a session", "/both/x", map[string]string{"authorization": "Bearer " + forgedToken, "cookie": cookie + "=" + id}, codes.PermissionDenied, http.StatusUnauthorized},
-		{"a good session", "/app", map[string]string{"cookie": otherCookie[:5] + "=" + otherCookie + "; " + cookie + "=" + id}, codes.OK, http.StatusOK},
-		{"an unknown session", "/app", map[string]string{"cookie": cookie + "=" + forgedSID}, codes.PermissionDenied, http.StatusUnauthorized},
-		{"a bearer on a browser route", "/api/x", map[string]string{"authorization": "Bearer " + good, "cookie": otherCookie[:5] + "=" + otherCookie}, codes.PermissionDenied, http.StatusUnauthorized},
+		{"an accepted bearer", "/robots/x", map[string]string{"authorization": "Bearer " + good}, int32(codes.OK), http.StatusOK},
+		{"a refused bearer", "/robots/x", map[string]string{"authorization": "Bearer " + forgedToken}, int32(codes.PermissionDenied), http.StatusUnauthorized},
+		{"a refused bearer beside a session", "/both/x", map[string]string{"authorization": "Bearer " + forgedToken, "cookie": cookie + "=" + id}, int32(codes.PermissionDenied), http.StatusUnauthorized},
+		{"a good session", "/app", map[string]string{"cookie": otherCookie[:5] + "=" + otherCookie + "; " + cookie + "=" + id}, int32(codes.OK), http.StatusOK},
+		{"an unknown session", "/app", map[string]string{"cookie": cookie + "=" + forgedSID}, int32(codes.PermissionDenied), http.StatusUnauthorized},
+		{"a bearer on a browser route", "/api/x", map[string]string{"authorization": "Bearer " + good, "cookie": otherCookie[:5] + "=" + otherCookie}, int32(codes.PermissionDenied), http.StatusUnauthorized},
 	}
 
 	g := &envoy.GRPC{Core: s.core}
@@ -79,7 +79,7 @@ func TestAdaptersNeverLogHeaderValues(t *testing.T) {
 
 	for _, p := range probes {
 		res, _ := g.Check(context.Background(), checkRequest("GET", p.path, p.headers))
-		if got := res.GetStatus().GetCode(); got != int32(p.grpc) {
+		if got := res.GetStatus().GetCode(); got != p.grpc {
 			t.Errorf("gRPC, %s: code %d, want %d: %v", p.name, got, p.grpc, res)
 		}
 
