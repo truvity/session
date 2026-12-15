@@ -3,7 +3,9 @@
 What changed in session, newest first. Each entry names the pull request's step of the
 [plan](docs/design.md#16-status-and-next-steps).
 
-## Unreleased
+## v0.3.0 - 2026-12-15
+
+Records [0039](docs/decisions/0039-several-sites-as-tenants-of-one-installation.md) (several sites as tenants of one installation) and [0040](docs/decisions/0040-bearer-callers-beside-browsers.md) (bearer callers beside browsers) are accepted (maintainer decision, 2026-12-15), and this release carries their code with everything below. **Breaking for a deployment:** `--key` names key slots, not purposes, so every login site needs four signing keys (`<purpose>-a` and `-b`) and an issuer that holds the client assertion's key inline needs the `-b` public key as well. Follow the migration under "The rotation ring of the signing keys" before rolling. The entries on sites in an installation and on the store and keys over a socket change the start-up flags and the audit catalogue: the deployment's review. Everything else is additive, and a site file without the new keys behaves as before. The image is `ghcr.io/truvity/session:0.3.0`.
 
 ### Bearer: an opt-in audit record of each accepted bearer
 
