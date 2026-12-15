@@ -1,6 +1,6 @@
 # 0040. Bearer callers beside browsers: a route that takes an access token from a caller without a browser
 
-Status: proposed, 2026-12-08 (the owner's direction of 2026-12-08: session accepts `Authorization: Bearer` beside browser sessions, for parity with Envoy's `oidc` and `jwt` filters on one site; the open points below wait for the code owner)
+Status: proposed, 2026-12-08 (the owner's direction of 2026-12-08: session accepts `Authorization: Bearer` beside browser sessions, for parity with Envoy's `oidc` and `jwt` filters on one site; the open points below wait for the code owner). Partly corrected by [0047](0047-workload-bearers-from-cloud-issuers.md): the bearer verifier is not go-oidc's, and the key set is session's own on go-jose
 Date: 2026-12-08
 
 Lets one site serve robots, command-line tools and MCP clients, which have no browser, beside the people who have one. Today session authenticates a browser only. This record adds a second way in for a route: an access token of the site's issuer, in `Authorization: Bearer`. It changes no code. The number 0039 is taken by an open pull request, so this record is 0040.
