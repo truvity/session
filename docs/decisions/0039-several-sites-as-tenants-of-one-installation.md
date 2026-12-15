@@ -1,6 +1,6 @@
 # 0039. Several sites as tenants of one installation: placement, how a request finds its site, and what each site keeps to itself
 
-Status: proposed, 2026-12-03 (the owner's direction of 2026-12-03: one installation per vendor or customer, its sites as tenants; the choices T1 to T10 below wait for the code owner, who may adopt, change or reject each)
+Status: accepted, 2026-12-15 (maintainer decision, 2026-12-15: the choices T1 to T10 as recommended. Proposed 2026-12-03 on the owner's direction of that date: one installation per vendor or customer, its sites as tenants)
 Date: 2026-12-03
 
 Until now an installation of session is one site: one process serves one site file, and every name below the site (the seal block's installation `session/<site>`, the KMS aliases `alias/session/<site>/...`, the store items, the rings' node) assumes it. This record proposes how one installation serves several sites, each a tenant, and fits atoom as it is, on every installation shape, with no change to atoom. It changes no code. It keeps the behaviour contract of [0004](0004-browser-session-contract.md) (S1 to S8, one site per host), several issuers per site of [0034](0034-several-issuers-per-site.md), logout of [0031](0031-logout-across-hosts.md) and the rings of [0038](0038-signing-key-rotation-on-the-token-blocks-ring.md), each now per site. The records it would partly supersede are listed at the end.
@@ -62,7 +62,7 @@ The phases of the plan below keep their numbers. Their order of work, with the a
 - **The token block** (`blocks/token`): one `Options.Node`, one `Options.RingPrefix` (default `token-ring/`) for the block; a ring is the item `RingPrefix + purpose`. A block may be made more than once in a process, each over its own options.
 - **The key drivers are declared their purposes at start.** A purpose not declared at start is refused until a restart.
 
-## Decision (proposed)
+## Decision
 
 ### D1. Placement
 
