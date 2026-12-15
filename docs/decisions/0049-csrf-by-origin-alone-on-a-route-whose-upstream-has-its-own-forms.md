@@ -1,6 +1,6 @@
 # 0049. CSRF by origin alone on a route whose upstream has its own forms: the route setting `csrf: same-origin`
 
-Status: proposed, 2026-12-15 (owner decision, 2026-12-15; the open points below wait for the code owner)
+Status: accepted, 2026-12-15 (maintainer decision, 2026-12-15: the decision as written; the points under Open are the code owner's when the code is written)
 Date: 2026-12-15
 
 Lets a route put an upstream behind session when that upstream serves its own browser forms and protects them itself. Today every request on the cookie path is held to S5, and a plain HTML form cannot satisfy it. This record adds one setting on a route that drops the custom header and keeps the origin checks. It changes no code. The numbers 0046 and 0047 are taken by open pull requests, and 0048 is reserved, so this record is 0049.
