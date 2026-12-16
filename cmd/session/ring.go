@@ -20,6 +20,7 @@ import (
 	tokenv1 "github.com/truvity/atoom/blocks/token/gen/atoom/token/v1alpha1"
 	"github.com/truvity/atoom/blocks/token/gen/atoom/token/v1alpha1/tokenv1alpha1connect"
 
+	"github.com/truvity/session/internal/signin"
 	"github.com/truvity/session/internal/site"
 )
 
@@ -134,6 +135,8 @@ func ring(args []string, w io.Writer) error {
 			failed = append(failed, fmt.Errorf("site %s: %w", name, err))
 			continue
 		}
+		// openSigning reads the site's issuers from the file: without it `session ring` stopped on a nil pointer.
+		s.file = sf
 		if sf.Policy != nil {
 			bundle = sf.Policy.Bundle
 		}
@@ -143,14 +146,23 @@ func ring(args []string, w io.Writer) error {
 			continue
 		}
 		if op == "revoke" {
-			return ringRevoke(ctx, sg.blocks.Tokens, purposeName, kid, w)
+			if err := ringRevoke(ctx, sg.blocks.Tokens, purposeName, kid, w); err != nil {
+				return err
+			}
+			if slices.Contains(a.noSpare.Purposes(name), purposeName) {
+				_, _ = fmt.Fprintf(w, "%s has no spare slot: it signs nothing until a key is bound again (a new key in %s, then a restart)\n",
+					purposeName, signin.SlotName(purposeName, signin.SlotA))
+			}
+			return nil
 		}
 		if len(names) > 1 {
 			_, _ = fmt.Fprintf(w, "SITE %s\n", name)
 		}
 		if err := ringShow(ctx, sg.blocks.Tokens, w); err != nil {
 			failed = append(failed, fmt.Errorf("site %s: %w", name, err))
+			continue
 		}
+		ringNoSpare(w, a.noSpare.Purposes(name))
 	}
 	return errors.Join(failed...)
 }
@@ -181,6 +193,14 @@ func ringShow(ctx context.Context, tokens tokenv1alpha1connect.TokenServiceClien
 		}
 	}
 	return tw.Flush()
+}
+
+// ringNoSpare says, under the table, which rings have no spare slot (decision 0050): rotation is refused for them, and a revoked key
+// leaves the purpose with no signing key until a key is bound again.
+func ringNoSpare(w io.Writer, purposes []string) {
+	for _, p := range purposes {
+		_, _ = fmt.Fprintf(w, "%s: %s; a revoked key leaves it with no signing key until a key is bound\n", p, signin.MessageNoSpare(p))
+	}
 }
 
 // ringRevoke revokes one kid of a ring purpose, at once and for good. The block refuses a purpose with no ring and a kid that is

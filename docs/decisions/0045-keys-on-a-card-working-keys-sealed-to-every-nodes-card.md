@@ -1,6 +1,6 @@
 # 0045. Keys on a card: working keys made in software and sealed to every node's card
 
-Status: proposed, 2026-12-08 (the owner's direction of 2026-12-08, for the nodes that hold a card of their own; the points under "Open" wait for the code owner and for atoom)
+Status: proposed, 2026-12-08 (the owner's direction of 2026-12-08, for the nodes that hold a card of their own; the points under "Open" wait for the code owner and for atoom); its D3, the scheduled rotation of two slots, is suspended in part by [0050](0050-an-interim-with-no-spare-signing-slot.md) for an interim
 Date: 2026-12-08
 
 [0044](0044-store-and-keys-over-a-socket.md) left one point open: the slot plan of a card. Its first answer, two slots of each signing purpose for each site on the card, does not hold up against the rate of a card, and it does not work for more than one node. This record decides what lives on a card and what does not, and what an operator does when a node comes, goes or loses its card. It changes no code. Paths are cited at session commit `4f23837` and at atoom commit [`64474610`](https://github.com/truvity/atoom/tree/64474610a2073df35e6938b2f9365995e5ecc95b) (master of 2026-12-08), as `path:line`; atoom's paths are under that commit.
