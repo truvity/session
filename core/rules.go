@@ -76,6 +76,9 @@ type Route struct {
 	// DenyRedirect are header matchers (decision 0041): a request one of them matches is answered with a 401 where the route would
 	// send it to sign in. Empty is the navigation test alone.
 	DenyRedirect []HeaderMatch
+	// CSRF is the route's CSRF rule on the cookie path (decision 0049): header (the default, S5 as it is) or same-origin (the
+	// origin checks alone, for an upstream that has forms of its own and protects them itself).
+	CSRF CSRFMode
 }
 
 func (r Route) matches(path string) bool {
@@ -301,6 +304,7 @@ func (r Rules) Validate() error {
 			errs = append(errs, fmt.Errorf("%s: a public route needs no session, so it has no unauthenticated answer", at))
 		}
 		errs = append(errs, r.validateCallers(at, rt)...)
+		errs = append(errs, rt.validateCSRF(at)...)
 		errs = append(errs, rt.validateDenyRedirect(at)...)
 		// Nobody could sign in on a site whose issuers are all verify-only, so a route a browser may call needs none of its own:
 		// a public route needs no sign-in, and a route for bearer callers never sends a person to one (decision 0040).
@@ -336,6 +340,24 @@ func (r *Rules) match(path string) (Route, bool) {
 		}
 	}
 	return Route{}, false
+}
+
+// validateCSRF checks a route's CSRF mode (decision 0049): header or same-origin, and same-origin only where there is a cookie
+// path to protect, which a public route and a route for bearer callers have not.
+func (r Route) validateCSRF(at string) []error {
+	switch r.CSRF {
+	case "", CSRFModeHeader:
+		return nil
+	case CSRFModeSameOrigin:
+		switch {
+		case r.Mode == ModePublic:
+			return []error{fmt.Errorf("%s: csrf %s on a public route: there is no session to protect", at, r.CSRF)}
+		case r.callers() == CallersBearer:
+			return []error{fmt.Errorf("%s: csrf %s on a route whose callers is bearer: it has no cookie path", at, r.CSRF)}
+		}
+		return nil
+	}
+	return []error{fmt.Errorf("%s: csrf %q: %s (the default) or %s", at, r.CSRF, CSRFModeHeader, CSRFModeSameOrigin)}
 }
 
 // validateCallers checks a route's caller mode and its bearer settings (decision 0040).

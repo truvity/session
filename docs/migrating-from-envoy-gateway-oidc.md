@@ -124,7 +124,7 @@ An earlier version of the generator wrote a login client for such a provider. Th
 | `cors` | kept as written |
 | `extAuth` (an existing one) | not carried: the new policy has session's |
 | `authorization` | not carried: its rules read the jwt filter's claims; say the same in session's route table and policy bundle ([docs/policy.md](policy.md)) |
-| `csrf` | not carried: session has its own rule (record 0015) |
+| `csrf` | not carried: session has its own rule (record 0015). A route whose upstream serves its own forms, which cannot send `X-Requested-With`, may set the route key `csrf: same-origin` in the site file (record 0049); the generator never writes it |
 | `basicAuth`, `apiKeyAuth` | not carried: session offers one front door |
 | anything else | named in the report, not carried, never guessed |
 
