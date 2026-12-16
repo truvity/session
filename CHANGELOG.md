@@ -3,7 +3,9 @@
 What changed in session, newest first. Each entry names the pull request's step of the
 [plan](docs/design.md#16-status-and-next-steps).
 
-## Unreleased
+## v0.3.1 - 2026-12-16
+
+Not breaking: a deployment that sets neither new key behaves as on 0.3.0. Record [0049](docs/decisions/0049-csrf-by-origin-alone-on-a-route-whose-upstream-has-its-own-forms.md) (a route may be held to the origin checks alone) is accepted and has its code here. Record [0050](docs/decisions/0050-an-interim-with-no-spare-signing-slot.md) (an interim with no spare signing slot) is proposed, and its `--key PURPOSE-b=none` lets a deployment that has one key per signing purpose start until the root key scheme is in. The start-up flags gain the value `none`; the audit catalogue, the store layout and the wire do not change. The image is `ghcr.io/truvity/session:0.3.1`.
 
 ### Route setting `csrf: same-origin`
 
