@@ -213,7 +213,9 @@ func commonFlags(fs *flag.FlagSet, f *serveFlags) {
 		"wrapping): [SITE/]SLOT=software, [SITE/]SLOT=awskms (the KMS key under the alias alias/<kms-alias-prefix>/<site>/SLOT, the wrapping "+
 		"key's alias/<kms-alias-prefix>/<installation>/wrapping) or [SITE/]SLOT=awskms:KEY (a KMS key ID, key ARN or alias name); "+
 		"repeatable; one not named is on software. Without SITE/ a value is for that slot of every site, and a :KEY needs SITE/ when "+
-		"there are several sites, because a key is one site's; wrapping takes no site. The signing purposes have two slots each (decision 0038)")
+		"there are several sites, because a key is one site's; wrapping takes no site. The signing purposes have two slots each (decision 0038). "+
+		"An interim for a deployment with one key for each purpose (decision 0050): [SITE/]client-assertion-b=none or [SITE/]identity-header-b=none "+
+		"leaves the spare slot unbound, so the ring has one slot and no rotation; only a -b slot may be none, never wrapping")
 	fs.Var(&f.signingSlots, "signing-slot", "the current slot of a signing purpose's ring, whose key is to sign: [SITE/]PURPOSE=a or [SITE/]PURPOSE=b "+
 		"(client-assertion, identity-header); repeatable; a purpose not named is on a; without SITE/ it is the purpose's slot at every site")
 	fs.StringVar(&f.kmsAliasPrefix, "kms-alias-prefix", "", "the alias prefix of the KMS keys of --key SLOT=awskms; empty is session")

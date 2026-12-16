@@ -14,7 +14,7 @@ session signs two kinds of token, each with its own keys: the `private_key_jwt` 
 | `alias/<prefix>/identity-header-b` | `ECC_NIST_P256`, `SIGN_VERIFY` | `kms:DescribeKey`, `kms:GetPublicKey`, `kms:Sign` |
 | `alias/<prefix>/wrapping` (when the wrapping key is on KMS) | `ECC_NIST_P384`, `KEY_AGREEMENT` | `kms:DescribeKey`, `kms:GetPublicKey`, `kms:DeriveSharedSecret` |
 
-`<prefix>` is `--kms-alias-prefix`, `session/<site>` by default. A slot may name its key instead of using the alias: `--key client-assertion-b=awskms:<key ID, key ARN or alias name>`. A site with a login issuer binds every slot at every start, so all four signing keys must exist and be enabled, or the start fails. A site declares only the purposes it uses: a site whose issuers are all verify-only (`login: false`) has no client assertion and no ring for one, so it declares no `client-assertion` slot, needs only its two `identity-header` keys, and has no `client-assertion` key to make, name or grant ([record 0040's amendment](decisions/0040-bearer-callers-beside-browsers.md#amendment-of-2026-12-08-verify-only-issuers-the-audience-list-and-what-is-on-master); the owner's decision of 2026-12-08). An installation whose sites are all verify-only therefore needs no `--key client-assertion-a=awskms` or `-b`; a deployment that still passes them keeps starting, because a `--key client-assertion-a|b` that no site uses is ignored, with one info line. Beside a login site such a value is the login site's. A `--key SITE/client-assertion-a=...` that names a verify-only site is refused. Every slot a site does declare still needs a driver choice: a slot with no `--key` is on the software driver and then needs `--key-dir`. The wrapping key has no ring.
+`<prefix>` is `--kms-alias-prefix`, `session/<site>` by default. A slot may name its key instead of using the alias: `--key client-assertion-b=awskms:<key ID, key ARN or alias name>`. A site with a login issuer binds every slot at every start, so all four signing keys must exist and be enabled, or the start fails, unless the spare slot of a purpose is left unbound on purpose with `--key client-assertion-b=none` or `--key identity-header-b=none` (an interim, [below](#a-site-with-no-spare-slot-interim)). A site declares only the purposes it uses: a site whose issuers are all verify-only (`login: false`) has no client assertion and no ring for one, so it declares no `client-assertion` slot, needs only its two `identity-header` keys, and has no `client-assertion` key to make, name or grant ([record 0040's amendment](decisions/0040-bearer-callers-beside-browsers.md#amendment-of-2026-12-08-verify-only-issuers-the-audience-list-and-what-is-on-master); the owner's decision of 2026-12-08). An installation whose sites are all verify-only therefore needs no `--key client-assertion-a=awskms` or `-b`; a deployment that still passes them keeps starting, because a `--key client-assertion-a|b` that no site uses is ignored, with one info line. Beside a login site such a value is the login site's. A `--key SITE/client-assertion-a=...` that names a verify-only site is refused. Every slot a site does declare still needs a driver choice: a slot with no `--key` is on the software driver and then needs `--key-dir`. The wrapping key has no ring.
 
 The rings are items of session's own store, `token-ring/client-assertion` and `token-ring/identity-header`, beside the sessions and the seal block's wraps. The store driver's existing rights cover them.
 
@@ -29,6 +29,7 @@ session serve ... \
 ```
 
 - `--key SLOT=DRIVER[:KEY]` names a slot (`client-assertion-a`, `client-assertion-b`, `identity-header-a`, `identity-header-b`) or `wrapping`; the client assertion's slots only exist for a site with a login issuer. The bare purpose names `client-assertion` and `identity-header` are refused at start, with a message that names their slots. A slot not named is on the key file in `--key-dir` (local runs and tests).
+- `--key SLOT=none` for a `-b` slot leaves the spare slot unbound (an interim, [below](#a-site-with-no-spare-slot-interim)).
 - `--signing-slot PURPOSE=a|b` names the current slot of a ring: the slot whose key is to sign. A purpose not named is on `a`.
 - The same flags are given to every replica of the site, to the Lambda authorizer, and to `session ring`.
 
@@ -85,6 +86,25 @@ Both purposes may rotate in the same restart, or one at a time. A restart with n
 Revoking first and restarting second also works, with a gap until the restart in which nothing of that purpose signs: the identity header and the sign-in answer 503.
 
 A revocation is final: the key is out of signing at once on every replica (the ring is read at every signature) and out of the served `/_session/jwks` within 10 seconds. Readers' copies of the JWKS may hold it for up to `max-age` (300 seconds). Afterwards, bind a new key to the revoked key's slot, as in a scheduled rotation, and remove the revoked key from an inline-key issuer.
+
+## A site with no spare slot (interim)
+
+[Record 0050](decisions/0050-an-interim-with-no-spare-signing-slot.md) suspends, for an interim, the rule that both slots of a signing purpose are bound at every start. A deployment that has one key for each purpose, bound to the slot `a`, leaves the spare slot unbound on purpose, until the key scheme that replaces the per-slot keys is in:
+
+```text
+session serve ... \
+  --key client-assertion-a=awskms --key client-assertion-b=none \
+  --key identity-header-a=awskms --key identity-header-b=none \
+  --key wrapping=awskms
+```
+
+- `--key [SITE/]PURPOSE-b=none` is for the slot `b` of a signing purpose only. `client-assertion-a=none`, `identity-header-a=none` and `wrapping=none` are refused at start, and so is `--signing-slot PURPOSE=b` for a purpose whose `b` is `none` (`no spare slot: bind PURPOSE-b to rotate`). A slot that no `--key` names is still bound, and its key must exist, so a flag forgotten still fails the start.
+- A slot left `none` is declared to no key driver and is never offered to the ring. The ring of that purpose has the one slot `a`; the other purpose, and every site that binds both slots, are as above. The start logs one warning for each purpose that has no spare.
+- **There is no rotation.** The scheduled rotation, and the restart onto the spare slot, need a spare key. The key of the slot `a` stays until the new key scheme replaces it, or until it is revoked.
+- **A revocation stops signing.** `session ring revoke` works, and `session ring show` says under its table which purposes have no spare. After a revocation no key of that purpose is active, and the revoked key never joins again: the identity header and the sign-in answer 503 (for the client assertion: no sign-in, no refresh) until a key is bound again. Bind a new key to the slot `a` (a new KMS key under its alias, or a new `--key` key), at an inline-key issuer register it first, and restart; the new key becomes active at the next signature.
+- To have a rotation again, make the `-b` key, bind the slot and remove the `none` value. Nothing else changes.
+
+The release that moves to the new key scheme removes `none`, or keeps it refused.
 
 ## `session ring`
 

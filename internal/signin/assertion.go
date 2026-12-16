@@ -47,7 +47,8 @@ func RingPurposesFor(login bool) []string {
 	return []string{PurposeIdentityHeader}
 }
 
-// The slots of a ring purpose (decision 0038, R2 B): two, a and b, both bound at every start. The key port's purposes session
+// The slots of a ring purpose (decision 0038, R2 B): two, a and b, both bound at every start, except that the spare slot b may be
+// left unbound with --key SLOT=none in an interim (decision 0050, NoSpare). The key port's purposes session
 // declares to the key drivers are the slots of each site, not the purposes: <purpose>-<site>-a (decision 0039, D6). --key names a
 // slot, <purpose>-a, with or without the site it is of.
 const (
@@ -121,7 +122,7 @@ func Purposes(sites ...string) []purpose.Declaration {
 func KeySlots(sites ...string) []atoomx.KeySlot {
 	var out []atoomx.KeySlot
 	for _, site := range sites {
-		out = append(out, siteKeySlots(site, true)...)
+		out = append(out, siteKeySlots(site, true, nil)...)
 	}
 	return out
 }
@@ -129,19 +130,27 @@ func KeySlots(sites ...string) []atoomx.KeySlot {
 // KeySlotsFor are the signing keys of the sites as --key names them, each site's by the purposes it uses (RingPurposesFor): the
 // identity header's two slots always, and the client assertion's two only when the site has an issuer people sign in at. The map
 // is the sites, each with whether it has a login issuer (site.File.HasLoginIssuer). The sites come in the order of their names.
-func KeySlotsFor(sites map[string]bool) []atoomx.KeySlot {
+func KeySlotsFor(sites map[string]bool) []atoomx.KeySlot { return KeySlotsWith(sites, nil) }
+
+// KeySlotsWith is KeySlotsFor without the spare slot of the purposes that noSpare names (decision 0050): a slot left `none` is
+// not declared to any key driver, so nothing asks a driver for its key.
+func KeySlotsWith(sites map[string]bool, noSpare NoSpare) []atoomx.KeySlot {
 	var out []atoomx.KeySlot
 	for _, site := range slices.Sorted(maps.Keys(sites)) {
-		out = append(out, siteKeySlots(site, sites[site])...)
+		out = append(out, siteKeySlots(site, sites[site], noSpare[site])...)
 	}
 	return out
 }
 
-func siteKeySlots(site string, login bool) []atoomx.KeySlot {
+// siteKeySlots are the key slots of a site; a purpose in none has no spare slot, so only its slot a is declared.
+func siteKeySlots(site string, login bool, none map[string]bool) []atoomx.KeySlot {
 	sign := []purpose.Operation{purpose.Sign}
 	var out []atoomx.KeySlot
 	for _, p := range RingPurposesFor(login) {
 		for _, l := range Slots {
+			if l == SlotB && none[p] {
+				continue
+			}
 			out = append(out, atoomx.KeySlot{Site: site, Slot: SlotName(p, l),
 				Declaration: purpose.Declaration{Name: Slot(p, site, l), Algorithm: purpose.ES256, Operations: sign}})
 		}
@@ -183,6 +192,124 @@ func UsedKeyFlags(values []string, slots []atoomx.KeySlot) (used, dropped []stri
 		}
 	}
 	return used, dropped, nil
+}
+
+// NoSpare says, for each site, which ring purposes run with no spare slot (decision 0050, an interim): the slot b of such a purpose
+// is left unbound with `--key SLOT=none`, is declared to no key driver and is never offered to the ring. A site or a purpose it
+// does not name has both slots, as decision 0038 has it.
+type NoSpare map[string]map[string]bool
+
+// Purposes are the purposes of a site that have no spare slot, in the order of RingPurposes.
+func (n NoSpare) Purposes(site string) []string {
+	var out []string
+	for _, p := range RingPurposes {
+		if n[site][p] {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// MessageNoSpare is the sentence that every refusal of a rotation of a purpose with no spare slot ends in.
+func MessageNoSpare(purposeName string) string {
+	return "no spare slot: bind " + SlotName(purposeName, SlotB) + " to rotate"
+}
+
+// SplitNoSpare reads the values of --key that leave a spare slot unbound, `[SITE/]PURPOSE-b=none` (decision 0050), and returns the
+// values that remain for the key drivers and which purposes of which site have no spare. sites say for each site served whether it
+// has an issuer people sign in at. Only the slot b of a signing purpose may be none: the slot a is the slot a ring starts with, and
+// the wrapping key can never be none. A value without SITE/ is for every site that has the purpose; a value of the same slot with
+// SITE/ wins over it, as for the drivers. A SITE/ value for a site that has no such purpose, a site that is not served, a slot named
+// twice and a `none` that takes a key are refused. A slot that is not named stays bound, as before: leaving the spare out is
+// always an explicit act, so a flag forgotten still fails the start (decision 0038).
+func SplitNoSpare(values []string, sites map[string]bool) (rest []string, none NoSpare, err error) {
+	seen := map[string]bool{}
+	var nones []string
+	for _, v := range values {
+		name, spec, ok := strings.Cut(v, "=")
+		if !ok {
+			rest = append(rest, v) // the parser of the drivers says what is wrong
+			continue
+		}
+		if seen[name] {
+			return nil, nil, fmt.Errorf("--key %q: the slot %q is named twice", v, name)
+		}
+		seen[name] = true
+		if driver, _, _ := strings.Cut(spec, ":"); driver != atoomx.DriverNone {
+			rest = append(rest, v)
+			continue
+		}
+		if spec != atoomx.DriverNone {
+			return nil, nil, fmt.Errorf("--key %q: none takes no key", v)
+		}
+		nones = append(nones, v)
+	}
+	none = NoSpare{}
+	for _, v := range nones {
+		name, _, _ := strings.Cut(v, "=")
+		site, slot := splitSite(name)
+		purposeName, letter := cutSlot(slot)
+		switch {
+		case slot == "wrapping":
+			return nil, nil, fmt.Errorf("--key %q: the wrapping key can never be none: the seal block cannot run without it", v)
+		case purposeName == "":
+			return nil, nil, fmt.Errorf("--key %q: none is for the spare slot of a signing purpose (%s)", v,
+				strings.Join([]string{SlotName(PurposeClientAssertion, SlotB), SlotName(PurposeIdentityHeader, SlotB)}, ", "))
+		case letter != SlotB:
+			return nil, nil, fmt.Errorf("--key %q: only the spare slot %s may be none: %s is the slot a ring starts with and must be bound",
+				v, SlotName(purposeName, SlotB), slot)
+		}
+		if site != "" {
+			login, served := sites[site]
+			switch {
+			case !served:
+				return nil, nil, fmt.Errorf("--key %q: %q is not a site this installation serves", v, site)
+			case !slices.Contains(RingPurposesFor(login), purposeName):
+				return nil, nil, fmt.Errorf("--key %q: the site %q declares no %s: its issuers are all verify-only (login: false), so it has "+
+					"no client assertion and no such key", v, site, slot)
+			}
+			none.add(site, purposeName)
+			continue
+		}
+		for _, s := range slices.Sorted(maps.Keys(sites)) {
+			if slices.Contains(RingPurposesFor(sites[s]), purposeName) && !seen[s+"/"+slot] {
+				none.add(s, purposeName)
+			}
+		}
+	}
+	return rest, none, nil
+}
+
+func (n NoSpare) add(site, purposeName string) {
+	if n[site] == nil {
+		n[site] = map[string]bool{}
+	}
+	n[site][purposeName] = true
+}
+
+// cutSlot splits the name of a signing slot, <purpose>-<letter>, into the ring purpose and the letter; empty for a name that is none.
+func cutSlot(slot string) (purposeName, letter string) {
+	for _, p := range RingPurposes {
+		for _, l := range Slots {
+			if slot == SlotName(p, l) {
+				return p, l
+			}
+		}
+	}
+	return "", ""
+}
+
+// CheckCurrent refuses a --signing-slot that makes a slot left none the current one: the current slot must be bound, and a purpose
+// with no spare has none to rotate to (decision 0050). current is by site, as ParseSigningSlots returns it.
+func (n NoSpare) CheckCurrent(current map[string]CurrentSlots) error {
+	for _, site := range slices.Sorted(maps.Keys(n)) {
+		for _, p := range n.Purposes(site) {
+			if current[site][p] == SlotB {
+				return fmt.Errorf("--signing-slot %s=%s: %s (%s is left none at site %q)", p, SlotB, MessageNoSpare(p), SlotName(p, SlotB), site)
+			}
+		}
+	}
+	return nil
 }
 
 // CurrentSlots names the current slot of each ring purpose, by purpose: SlotA or SlotB. A purpose it does not name is on SlotA.
@@ -271,6 +398,13 @@ func TokenPurposes(site string, current CurrentSlots) []token.Purpose {
 // TokenPurposesFor are the token block's purposes of a site by RingPurposesFor: the identity header's alone when every issuer is
 // verify-only. `session ring` and the key set read the block's purposes, so a verify-only site lists no client-assertion ring.
 func TokenPurposesFor(site string, current CurrentSlots, login bool) []token.Purpose {
+	return TokenPurposesWith(site, current, login, nil)
+}
+
+// TokenPurposesWith is TokenPurposesFor for a site whose purposes in noSpare have no spare slot (decision 0050): the ring of such a
+// purpose is declared with its slot a alone, so the slot b is never offered to the ring as a key, and the slot a is the current one
+// whatever current says (the host refuses a --signing-slot that says otherwise, NoSpare.CheckCurrent).
+func TokenPurposesWith(site string, current CurrentSlots, login bool, noSpare map[string]bool) []token.Purpose {
 	types := map[string]string{PurposeClientAssertion: clientAssertionType, PurposeIdentityHeader: core.IdentityType}
 	ring := RingPurposesFor(login)
 	out := make([]token.Purpose, 0, len(ring))
@@ -279,10 +413,14 @@ func TokenPurposesFor(site string, current CurrentSlots, login bool) []token.Pur
 		if letter == "" {
 			letter = SlotA
 		}
+		slots := []string{Slot(p, site, SlotA), Slot(p, site, SlotB)}
+		if noSpare[p] {
+			slots, letter = slots[:1], SlotA
+		}
 		f := FiguresOf(p)
 		out = append(out, token.Purpose{Name: p, Algorithm: purpose.ES256, Types: []string{types[p]}, Kid: token.KidKeyID,
 			Ring: &token.Ring{
-				Slots: []string{Slot(p, site, SlotA), Slot(p, site, SlotB)}, Current: Slot(p, site, letter),
+				Slots: slots, Current: Slot(p, site, letter),
 				Lead: f.Lead, Retain: f.Retain, CacheMaxAge: f.CacheMaxAge, TokenLifetime: f.TokenLifetime,
 				Bootstrap: 0, Overlap: f.Overlap, AtOnce: false, Confirm: false,
 			}})

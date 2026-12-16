@@ -52,6 +52,8 @@ type app struct {
 	// named are the purposes a --signing-slot names for one site with SITE/PURPOSE=..., by site: a purpose in current that is not
 	// among them came from a value without SITE/, which is for every site that has the ring.
 	named map[string]map[string]bool
+	// noSpare are the ring purposes of each site whose spare slot is left unbound (--key SLOT=none, decision 0050).
+	noSpare signin.NoSpare
 	// transport is the audit transport, one for the installation; each site has its own emitter over it.
 	transport transportv1alpha1connect.TransportServiceClient
 	// installation is the installation's name; names the sites it serves, in order.
@@ -227,8 +229,19 @@ func (a *app) openInstallation(ctx context.Context) error {
 	a.closers = append(a.closers, st.Stop)
 	// A site declares only the key purposes it uses: the identity header's always, and the client assertion's when it has an issuer
 	// people sign in at.
-	slots := append(sealer.KeySlots(a.installation), signin.KeySlotsFor(a.logins(ctx, names))...)
-	keyFlags, ignored, err := signin.UsedKeyFlags(f.keys, slots)
+	logins := a.logins(ctx, names)
+	// A spare slot may be left unbound with --key SLOT=none (decision 0050): it is read first, so that the slot is declared to no key
+	// driver, and a --signing-slot cannot make it the current one.
+	keyArgs, noSpare, err := signin.SplitNoSpare(f.keys, logins)
+	if err != nil {
+		return err
+	}
+	if err := noSpare.CheckCurrent(a.current); err != nil {
+		return err
+	}
+	a.noSpare = noSpare
+	slots := append(sealer.KeySlots(a.installation), signin.KeySlotsWith(logins, noSpare)...)
+	keyFlags, ignored, err := signin.UsedKeyFlags(keyArgs, slots)
 	if err != nil {
 		return err
 	}
@@ -391,9 +404,16 @@ func (a *app) openSigning(ctx context.Context, s *siteApp, bundle string) (*sign
 		slog.Info("the site's issuers are all verify-only; the installation-wide --signing-slot client-assertion is not for it",
 			"site", s.name)
 	}
-	tokens := signin.TokenPurposesFor(s.name, current, login)
+	noSpare := a.noSpare[s.name]
+	tokens := signin.TokenPurposesWith(s.name, current, login, noSpare)
 	for _, p := range tokens {
 		slog.Info("ring", "site", s.name, "purpose", p.Name, "current", p.Ring.Current)
+		if noSpare[p.Name] {
+			// Decision 0050: the interim of a deployment with one key for each purpose. The ring has one slot.
+			slog.Warn("ring has no spare slot: rotation and the swap to slot b are unavailable, and revoking the key leaves the purpose "+
+				"with no signing key until a key is bound again", "site", s.name, "purpose", p.Name, "slot", p.Ring.Current,
+				"unbound", signin.SlotName(p.Name, signin.SlotB))
+		}
 	}
 	// The seal block keeps its wraps in session's store under <site>/seal/ and signs for the token block, which makes the client
 	// assertion and the identity header on the rings of decision 0038, kept in the same store under <site>/token-ring/. Its start
