@@ -74,6 +74,33 @@ func (c *Core) CSRFOK(method string, h http.Header) bool {
 	if h.Get(CSRFHeader) != CSRFValue {
 		return false
 	}
+	return c.originOK(h)
+}
+
+// CSRFMode is a route's CSRF rule on the cookie path (decision 0049). The empty value is CSRFModeHeader.
+type CSRFMode string
+
+// The CSRF modes of a route.
+const (
+	// CSRFModeHeader is S5 as it is: the header and the origin checks. The default.
+	CSRFModeHeader CSRFMode = "header"
+	// CSRFModeSameOrigin is the origin checks of S5 alone, for an upstream that serves its own forms and protects them itself.
+	CSRFModeSameOrigin CSRFMode = "same-origin"
+)
+
+// routeCSRFOK applies the route's CSRF rule to a request on the cookie path. A route in the default mode is held to CSRFOK; a route
+// that says same-origin is held to the origin checks of S5 without the header (decision 0049). Session's own paths never come
+// here: Handler.Logout calls CSRFOK itself.
+func (c *Core) routeCSRFOK(route Route, method string, h http.Header) bool {
+	if route.CSRF != CSRFModeSameOrigin {
+		return c.CSRFOK(method, h)
+	}
+	return safeMethod(method) || c.originOK(h)
+}
+
+// originOK is the part of S5 that reads Origin and Sec-Fetch-Site: a Sec-Fetch-Site that is same-origin when present, and an
+// Origin that is the site's own, or no Origin with Sec-Fetch-Site same-origin.
+func (c *Core) originOK(h http.Header) bool {
 	sfs := h.Get("Sec-Fetch-Site")
 	if sfs != "" && sfs != "same-origin" {
 		return false
@@ -245,7 +272,7 @@ func (c *Core) check(ctx context.Context, r Request) Decision {
 	if id == "" {
 		return unauthenticated()
 	}
-	if !c.CSRFOK(r.Method, r.Header) {
+	if !c.routeCSRFOK(route, r.Method, r.Header) {
 		c.Emit(ctx, Event{Kind: EventDenied, Route: route.Name, Reason: "csrf"})
 		return c.deny(http.StatusForbidden, "csrf", map[string]string{"error": "csrf"})
 	}

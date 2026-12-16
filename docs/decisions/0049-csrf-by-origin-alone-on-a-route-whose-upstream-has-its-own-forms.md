@@ -77,5 +77,7 @@ So a cross-site form is refused, a cross-origin `fetch` is refused, and a form f
 
 ## Open
 
-- Whether the value should be a boolean (`csrf_header: false`) rather than a named mode. The named mode leaves room for a third value, and reads better in the site file. The code owner decides.
-- Whether the design (section 10) and the migration guide for Envoy Gateway's OIDC filter carry a short note on the setting, or the record is enough until the code lands.
+Decided by the code owner, 2026-12-16, with the code:
+
+- The value is a named mode, `csrf: header | same-origin`, as the Decision says, and not a boolean (`csrf_header: false`). The named mode leaves room for a third value and reads better in the site file. A boolean spelling is refused at load.
+- The design (section 10 and the S5 row) and the migration guide for Envoy Gateway's OIDC filter carry a short note on the setting, and `examples/site.yaml` a commented route. The generator `session from-securitypolicy` never writes the key: Envoy Gateway's own `csrf` is not carried, and the setting is the site owner's choice.

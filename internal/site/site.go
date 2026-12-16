@@ -158,6 +158,9 @@ type Route struct {
 	// DenyRedirect are header matchers: a request one of them matches gets the 401 where the route would send it to sign in
 	// (decision 0041).
 	DenyRedirect *DenyRedirect `yaml:"deny_redirect"`
+	// CSRF is the route's CSRF rule on the cookie path (decision 0049): header (the default) or same-origin, which keeps the
+	// Origin and Sec-Fetch-Site checks and drops the custom header, for an upstream that has forms of its own.
+	CSRF string `yaml:"csrf"`
 }
 
 // RouteBearer is a route's bearer settings (decision 0040).
@@ -332,7 +335,7 @@ func (f *File) Rules() (core.Rules, error) {
 	for i, rt := range f.Routes {
 		route := core.Route{Name: rt.Name, Prefix: rt.Match.Prefix, Exact: rt.Match.Exact,
 			Mode: core.Mode(rt.Mode), Unauthenticated: core.Unauthenticated(rt.Unauthenticated), Audience: rt.Audience,
-			Callers: core.Callers(rt.Callers), DenyRedirect: rt.DenyRedirect.matchers()}
+			Callers: core.Callers(rt.Callers), DenyRedirect: rt.DenyRedirect.matchers(), CSRF: core.CSRFMode(rt.CSRF)}
 		if rt.Bearer != nil {
 			at := fmt.Sprintf("routes[%d]", i)
 			route.Bearer.Audience = rt.Bearer.Audience

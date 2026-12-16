@@ -64,6 +64,13 @@ routes:
     # deny_redirect:
     #   headers:
     #     - { name: x-requested-with, exact: XMLHttpRequest }   # exact, prefix, suffix or regex (RE2, the whole value); the proxy must send the header to the check
+  # An upstream that serves its own browser forms and protects them itself (a hidden token, a cookie, a state parameter) cannot send
+  # X-Requested-With from a plain HTML form. `csrf: same-origin` (decision 0049) keeps the Origin and Sec-Fetch-Site checks and drops
+  # the header, for this route only; the default is `header`. Not for a route of mode public or of callers bearer.
+  # - name: console
+  #   match: { prefix: /console/ }
+  #   mode: session
+  #   csrf: same-origin
   - name: billing              # Authorization: Bearer with a token whose audience is billing (RFC 8693 token exchange)
     match: { prefix: /api/billing/ }
     mode: exchange
