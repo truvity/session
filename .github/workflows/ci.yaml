@@ -82,6 +82,12 @@ jobs:
         with:
           persist-credentials: false
       - uses: truvity/ci-actions/setup-devbox@82e404675ef3f826755e2939d1072cddcd07ed26 # v3.9.0
+      # The binary hardens itself and refuses to start otherwise (atoom's record 0049, decision 0052): a runner has swap and a memlock
+      # of 8 MiB, so the memory step takes its no-swap path, which needs the swap off.
+      - name: Turn swap off
+        run: |
+          sudo swapoff -a
+          if [ -n "$(tail -n +2 /proc/swaps)" ]; then echo "swap is still on" >&2; exit 1; fi
       - run: devbox run -- just test-socket-drivers
         env:
           SESSION_TEST_REPORT_OUT: ${{ runner.temp }}/socket-drivers-figures.md

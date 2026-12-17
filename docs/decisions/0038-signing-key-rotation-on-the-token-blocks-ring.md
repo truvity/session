@@ -1,6 +1,6 @@
 # 0038. Signing-key rotation on the token block's ring: which purposes, the figures, the switches, and the issuer with an inline key
 
-Status: accepted, 2026-11-30 (owner decision Q11 A: session adopts atoom's rotation ring next; the owner's answers to R1 to R8 (Q15): R1 A, R2 B, R3 and R4 as proposed, R5 A, R6 A, R7 A, R8 B); suspended in part by [0050](0050-an-interim-with-no-spare-signing-slot.md) for an interim (a spare slot may be left unbound)
+Status: accepted, 2026-11-30 (owner decision Q11 A: session adopts atoom's rotation ring next; the owner's answers to R1 to R8 (Q15): R1 A, R2 B, R3 and R4 as proposed, R5 A, R6 A, R7 A, R8 B); suspended in part by [0050](0050-an-interim-with-no-spare-signing-slot.md) for an interim (a spare slot may be left unbound); the two slots, the scheduled rotation and the flags of the slots are to be superseded by [0052](0052-session-moves-to-wrapped-signing-rings-under-one-root-key-per-installation.md) (proposed) once it is built
 Date: 2026-11-30
 
 Carries out what [0019](0019-signing-keys-on-aws-kms.md) decided and [0025](0025-first-version-for-the-first-sites.md) timed: before the first site that rotates a signing key, the JWKS also publishes the previous key of a purpose for a while. [0022](0022-atoom-token-block.md) and [0032](0032-atoom-0.8.0-transports-and-the-appconfig-source.md) left it to atoom's rotation ring of the `token` block (atoom's step B8b). It closes design section 17, question 6. It is written against atoom 0.12.0, which session runs since [0037](0037-atoom-0.12.0.md), and changes no code.

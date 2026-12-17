@@ -223,6 +223,29 @@ func (k *KMS) ScheduleKeyDeletion(context.Context, *kms.ScheduleKeyDeletionInput
 	return nil, errNotMade
 }
 
+var errNoRoot = errors.New("kmstest: the double holds no root key (the root layer of the key port is not used yet)")
+
+// Encrypt is refused: the double holds no symmetric root key. awskms.API has had the four root calls since atoom 0.19.0, and the
+// driver calls them only for a purpose declared with the algorithm ROOT, which session does not declare yet.
+func (k *KMS) Encrypt(context.Context, *kms.EncryptInput, ...func(*kms.Options)) (*kms.EncryptOutput, error) {
+	return nil, errNoRoot
+}
+
+// Decrypt is refused, as Encrypt.
+func (k *KMS) Decrypt(context.Context, *kms.DecryptInput, ...func(*kms.Options)) (*kms.DecryptOutput, error) {
+	return nil, errNoRoot
+}
+
+// GenerateDataKey is refused, as Encrypt.
+func (k *KMS) GenerateDataKey(context.Context, *kms.GenerateDataKeyInput, ...func(*kms.Options)) (*kms.GenerateDataKeyOutput, error) {
+	return nil, errNoRoot
+}
+
+// GenerateDataKeyPairWithoutPlaintext is refused, as Encrypt.
+func (k *KMS) GenerateDataKeyPairWithoutPlaintext(context.Context, *kms.GenerateDataKeyPairWithoutPlaintextInput, ...func(*kms.Options)) (*kms.GenerateDataKeyPairWithoutPlaintextOutput, error) {
+	return nil, errNoRoot
+}
+
 // DeriveSharedSecret answers the raw ECDH secret (the x coordinate) of a KEY_AGREEMENT key with the peer's SubjectPublicKeyInfo,
 // as KMS does for the algorithm ECDH.
 func (k *KMS) DeriveSharedSecret(_ context.Context, in *kms.DeriveSharedSecretInput, _ ...func(*kms.Options)) (*kms.DeriveSharedSecretOutput, error) {

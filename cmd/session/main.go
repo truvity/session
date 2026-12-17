@@ -3,7 +3,8 @@
 // One installation serves one site, or several as its tenants (decision 0039): --site NAME, repeatable, names them, and a request
 // finds its site by the host the proxy routed on. Without --site the installation is the one site of the document site.
 // On AWS Lambda, the sign-in function is `session serve` behind the Lambda Web Adapter (decision 0012), and the API Gateway
-// authorizer is `session authorizer`, a native Go handler of the same check (decision 0014).
+// authorizer is `session authorizer`, a native Go handler of the same check (decision 0014). `session serve` hardens its process
+// (atoom's common/harden) after its flags are checked and before it reads anything, and does not start when a step fails (decision 0052).
 //
 //	session serve --config-dir DIR|--source-appconfig APP/ENV[/PROFILE] --dynamodb-table NAME|--store-socket PATH [--site NAME ... --installation NAME]
 //	              [--key-dir DIR] [--key-socket PATH] [--key [SITE/]SLOT=DRIVER[:KEY] ...] [--signing-slot [SITE/]PURPOSE=a|b ...]
@@ -366,13 +367,25 @@ func serve(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	app, err := build(ctx, f, true)
+	// The flags are parsed and checked, and nothing is read yet: the process is hardened now, before the site file, a key or the
+	// store is opened (atoom's record 0049). A failed step ends the start. On the no-swap path the watcher of atoom's harden stops
+	// the serving context when swap appears, so that the deferred close of the app wipes what it can; the process exits right after.
+	if err := hardenStart("serve", func(reason error) {
+		slog.Error("swap found while running without a memory lock, stopping", "reason", reason.Error())
+		stop()
+	}); err != nil {
+		return err
+	}
+	app, err := buildApp(ctx, f, true)
 	if err != nil {
 		return err
 	}
 	defer app.close()
 	return app.run(ctx, f)
 }
+
+// buildApp is build; a test replaces it to see what runs before the app is built.
+var buildApp = build
 
 // authorizer runs the API Gateway Lambda authorizer (decision 0014): a native Go handler of the check for both API Gateway
 // products, not behind the Lambda Web Adapter, which cannot answer authorizer events. It has no listener and no sign-in paths;

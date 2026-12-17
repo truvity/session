@@ -51,8 +51,9 @@ Each record stands alone: status and date, context, decision, consequences and r
 | [0044](0044-store-and-keys-over-a-socket.md) | The store and the keys over a socket: `--store-socket`, `--key-socket`, `session purposes`, and the off-node proof of the core-node shape (proposed) |
 | [0045](0045-keys-on-a-card-working-keys-sealed-to-every-nodes-card.md) | Keys on a card: working keys made in software and sealed to every node's card; the cases of a node added, removed, or a card lost (proposed) |
 | [0049](0049-csrf-by-origin-alone-on-a-route-whose-upstream-has-its-own-forms.md) | CSRF by origin alone on a route whose upstream has its own forms: the route setting `csrf: same-origin` |
-| [0050](0050-an-interim-with-no-spare-signing-slot.md) | An interim: a signing purpose with no spare slot (`--key SLOT=none`), until the root key scheme; suspends 0038's two-slot rule for login sites (proposed) |
+| [0050](0050-an-interim-with-no-spare-signing-slot.md) | An interim: a signing purpose with no spare slot (`--key SLOT=none`), until the root key scheme; suspends 0038's two-slot rule for login sites (proposed; superseded by 0052 once it is built) |
 | [0051](0051-no-configuration-is-signed.md) | No configuration is signed: a plain policy document (`policy.document`), a plain site file, a plain audit catalogue; supersedes the signed parts of 0007, 0021, 0036 and 0039 (T3 B) |
+| [0052](0052-session-moves-to-wrapped-signing-rings-under-one-root-key-per-installation.md) | session moves to wrapped signing rings under one root key per installation: `session mint` and `session serve` as two workloads, the seal rules, hardening, and the retirement of the slots; supersedes 0050 and the slots of 0038 (proposed) |
 
 ## How the records are kept
 
