@@ -189,7 +189,7 @@ func TestSiteEraseRemovesOneSitesRecordsAndNoOtherSites(t *testing.T) {
 		}
 	}
 	// One audit record, of the action site-erase, naming the erased site and no other.
-	if strings.Count(audit, "\n") != 1 || !strings.Contains(audit, `"event_code":"site-erase"`) || !strings.Contains(audit, `"site":"docs"`) ||
+	if strings.Count(audit, "\n") != 1 || !strings.Contains(audit, `"event_code":"session.site-erase"`) || !strings.Contains(audit, `"site":"docs"`) ||
 		strings.Contains(audit, "wiki") {
 		t.Fatalf("audit:\n%s", audit)
 	}

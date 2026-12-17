@@ -33,7 +33,7 @@ func TestARingChangeIsASigningKeyRecord(t *testing.T) {
 	if err := json.Unmarshal(b, &m); err != nil {
 		t.Fatal(err)
 	}
-	if at(m, "metadata", "event_code") != "signing-key" || at(m, "class_uid") != 6003.0 || at(m, "activity_id") != 99.0 ||
+	if at(m, "metadata", "event_code") != "session.signing-key" || at(m, "class_uid") != 6003.0 || at(m, "activity_id") != 99.0 ||
 		at(m, "activity_name") != "Key Ring" || at(m, "status_id") != 1.0 {
 		t.Fatalf("action: %s", b)
 	}
@@ -145,7 +145,7 @@ func TestASiteErasureIsASiteEraseRecord(t *testing.T) {
 	if err := json.Unmarshal(b, &m); err != nil {
 		t.Fatal(err)
 	}
-	if at(m, "metadata", "event_code") != "site-erase" || at(m, "class_uid") != 6003.0 || at(m, "activity_id") != 99.0 ||
+	if at(m, "metadata", "event_code") != "session.site-erase" || at(m, "class_uid") != 6003.0 || at(m, "activity_id") != 99.0 ||
 		at(m, "activity_name") != "Site Erase" || at(m, "status_id") != 1.0 || at(m, "api", "operation") != "erase" {
 		t.Fatalf("action: %s", b)
 	}

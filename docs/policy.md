@@ -21,7 +21,7 @@ permit (principal, action, resource == Route::"corp-only") when { principal.issu
 
 A subject is unique only within its issuer: a policy that names one person (`principal == User::"<subject>"`) tests `principal.issuer` too.
 
-A route that does not need a session (`public`) is never asked about. Without a policy the route table decides alone. A denial is a 403 `{"error":"forbidden"}` and a security-audit event `denied` that carries the digest of the policy set. A request that does not fit the bundle's schema (a method it does not declare, say) is a denial too, audited with the reason `misfit`.
+A route that does not need a session (`public`) is never asked about. Without a policy the route table decides alone. A denial is a 403 `{"error":"forbidden"}` and a security-audit event `session.denied` that carries the digest of the policy set. A request that does not fit the bundle's schema (a method it does not declare, say) is a denial too, audited with the reason `misfit`.
 
 ## The policy document
 

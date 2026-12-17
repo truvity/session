@@ -14,26 +14,27 @@ const Product = "session"
 // Component is the emitting component: actor.user.uid is session@<scope>.
 const Component = "session"
 
-// The actions of session's table (metadata.event_code). sign-in-failed is the failure of sign-in, and refresh-failed the failure
-// of refresh: an OCSF record says its outcome in status_id.
+// The actions of session's table (metadata.event_code): the product's name and a word, joined by a dot, as audit's catalogue
+// names an action. sign-in-failed is the failure of sign-in, and refresh-failed the failure of refresh: an OCSF record says its
+// outcome in status_id.
 const (
-	ActionSignIn            = "sign-in"
-	ActionLogout            = "logout"
-	ActionBackChannelLogout = "back-channel-logout"
-	ActionDenied            = "denied"
-	ActionTokenExchange     = "token-exchange"
-	ActionRefresh           = "refresh"
+	ActionSignIn            = Product + ".sign-in"
+	ActionLogout            = Product + ".logout"
+	ActionBackChannelLogout = Product + ".back-channel-logout"
+	ActionDenied            = Product + ".denied"
+	ActionTokenExchange     = Product + ".token-exchange"
+	ActionRefresh           = Product + ".refresh"
 	// ActionSigningKey is a change of a signing key's ring (decision 0038): a key joined, became active, retired, was dropped,
 	// forgotten, revoked or confirmed.
-	ActionSigningKey = "signing-key"
+	ActionSigningKey = Product + ".signing-key"
 	// ActionBearer is a bearer token presented on a route that takes one (decision 0040). A refusal is a record with status
 	// failure. The row allows an accepted bearer too, status success, but only for an issuer whose entry in the site file says
 	// `bearer.audit: accepted`; otherwise an accepted bearer is the metric allow/bearer, and the issuer audits the token where it
 	// mints it.
-	ActionBearer = "bearer"
+	ActionBearer = Product + ".bearer"
 	// ActionSiteErase is the offboarding of a site (decision 0039, D9): `session site erase` deleted the wraps of its seal scope and
 	// every item it kept in the store. It names the site and no subject.
-	ActionSiteErase = "site-erase"
+	ActionSiteErase = Product + ".site-erase"
 )
 
 // The OCSF 1.9.0 classes and activities of the table, by audit's class mapping ("Action table and catalogue").
@@ -204,7 +205,7 @@ func (r row) schema() map[string]any {
 			"uid": ref("text"), "version": ref("hex96"),
 		}}
 	}
-	return map[string]any{"$schema": draft2020, "title": Product + " " + r.Name, "type": "object", "required": top, "properties": props}
+	return map[string]any{"$schema": draft2020, "title": r.Name, "type": "object", "required": top, "properties": props}
 }
 
 // Schemas are the schema documents of session's table, by file name: the shared definitions and one document for each action.

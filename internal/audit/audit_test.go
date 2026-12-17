@@ -124,25 +124,25 @@ func TestEveryKindMapsToAValidRecord(t *testing.T) {
 		code               string
 		named, policy, api bool
 	}{
-		{core.Event{Kind: core.EventSignIn, Subject: subject, Issuer: issuer}, "sign-in", 3002, 1, 1, "", true, false, false},
-		{core.Event{Kind: core.EventSignInFailed, Issuer: issuer, Reason: "state"}, "sign-in", 3002, 1, 2, "state", false, false, false},
-		{core.Event{Kind: core.EventLogout, Subject: subject, Issuer: issuer}, "logout", 3002, 2, 1, "", true, false, false},
-		{core.Event{Kind: core.EventBackChannelLogout, Subject: subject, Issuer: issuer}, "back-channel-logout", 3002, 2, 1, "", true, false, false},
-		{core.Event{Kind: core.EventBackChannelLogout, Issuer: issuer, Reason: "signature"}, "back-channel-logout", 3002, 2, 2, "signature", false, false, false},
-		{core.Event{Kind: core.EventDenied, Route: "/api/", Reason: "csrf"}, "denied", 6003, 99, 2, "csrf", false, false, true},
+		{core.Event{Kind: core.EventSignIn, Subject: subject, Issuer: issuer}, "session.sign-in", 3002, 1, 1, "", true, false, false},
+		{core.Event{Kind: core.EventSignInFailed, Issuer: issuer, Reason: "state"}, "session.sign-in", 3002, 1, 2, "state", false, false, false},
+		{core.Event{Kind: core.EventLogout, Subject: subject, Issuer: issuer}, "session.logout", 3002, 2, 1, "", true, false, false},
+		{core.Event{Kind: core.EventBackChannelLogout, Subject: subject, Issuer: issuer}, "session.back-channel-logout", 3002, 2, 1, "", true, false, false},
+		{core.Event{Kind: core.EventBackChannelLogout, Issuer: issuer, Reason: "signature"}, "session.back-channel-logout", 3002, 2, 2, "signature", false, false, false},
+		{core.Event{Kind: core.EventDenied, Route: "/api/", Reason: "csrf"}, "session.denied", 6003, 99, 2, "csrf", false, false, true},
 		{core.Event{Kind: core.EventDenied, Subject: subject, Issuer: issuer, Route: "/api/", Reason: "forbidden", PolicyDigest: digest},
-			"denied", 6003, 99, 2, "forbidden", true, true, true},
-		{core.Event{Kind: core.EventExchange, Subject: subject, Issuer: issuer, Audience: "https://billing.example.com"}, "token-exchange", 3002, 99, 1, "", true, false, false},
+			"session.denied", 6003, 99, 2, "forbidden", true, true, true},
+		{core.Event{Kind: core.EventExchange, Subject: subject, Issuer: issuer, Audience: "https://billing.example.com"}, "session.token-exchange", 3002, 99, 1, "", true, false, false},
 		{core.Event{Kind: core.EventExchange, Subject: subject, Issuer: issuer, Audience: "https://billing.example.com", Reason: "invalid_target"},
-			"token-exchange", 3002, 99, 2, "invalid_target", true, false, false},
-		{core.Event{Kind: core.EventRefreshFailed, Subject: subject, Issuer: issuer, Reason: "invalid_grant"}, "refresh", 3002, 99, 2, "invalid_grant", true, false, false},
+			"session.token-exchange", 3002, 99, 2, "invalid_target", true, false, false},
+		{core.Event{Kind: core.EventRefreshFailed, Subject: subject, Issuer: issuer, Reason: "invalid_grant"}, "session.refresh", 3002, 99, 2, "invalid_grant", true, false, false},
 		// A bearer (decision 0040): a refusal is a failure, with the subject only when the signature verified; an accepted one is a
 		// success, which the core counts as a metric and does not emit.
-		{core.Event{Kind: core.EventBearer, Issuer: issuer, Route: "/api/", Reason: "signature"}, "bearer", 3002, 99, 2, "signature", false, false, false},
+		{core.Event{Kind: core.EventBearer, Issuer: issuer, Route: "/api/", Reason: "signature"}, "session.bearer", 3002, 99, 2, "signature", false, false, false},
 		{core.Event{Kind: core.EventBearer, Subject: subject, Issuer: issuer, Route: "/api/", Client: "robot-1", JTI: "tok-1", Reason: "audience"},
-			"bearer", 3002, 99, 2, "audience", true, false, false},
+			"session.bearer", 3002, 99, 2, "audience", true, false, false},
 		{core.Event{Kind: core.EventBearer, Subject: subject, Issuer: issuer, Route: "/api/", Client: "robot-1", JTI: "tok-1"},
-			"bearer", 3002, 99, 1, "", true, false, false},
+			"session.bearer", 3002, 99, 1, "", true, false, false},
 	}
 	for _, c := range cases {
 		m := record(t, a, c.e)
@@ -288,12 +288,12 @@ func TestTheSchemasAreClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	logoff := emitter.Action{Name: "logout", ClassUID: 3002, ActivityID: 2}
+	logoff := emitter.Action{Name: "session.logout", ClassUID: 3002, ActivityID: 2}
 	for name, ev := range map[string]emitter.Event{
 		"no site":       {Action: logoff, Status: emitter.StatusSuccess},
 		"another field": {Action: logoff, Status: emitter.StatusSuccess, ProductObject: map[string]any{"site": "docs", "cookie": "x"}},
 		"an outcome":    {Action: logoff, Status: emitter.StatusFailure, StatusCode: "x", ProductObject: map[string]any{"site": "docs"}},
-		"no audience": {Action: emitter.Action{Name: "token-exchange", ClassUID: 3002, ActivityID: 99, ActivityName: "Token Exchange"},
+		"no audience": {Action: emitter.Action{Name: "session.token-exchange", ClassUID: 3002, ActivityID: 99, ActivityName: "Token Exchange"},
 			Status: emitter.StatusSuccess, ProductObject: map[string]any{"site": "docs"}},
 	} {
 		if _, _, err := e.Record(context.Background(), ev); err == nil {

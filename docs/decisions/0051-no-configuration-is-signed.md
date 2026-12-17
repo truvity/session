@@ -56,7 +56,7 @@ There is no `seq`. A document that is older, or the same document again with ano
 | Subject | Choice |
 | --- | --- |
 | The publication | The catalogue is a plain document: the payload `session catalogue [--release V]` writes, put in the source of the writer that serves session's project, as `audit-catalogue` (the file driver names it `audit-catalogue.jws`, whatever it holds), by the same delivery path as any configuration. Step 2 of 0036, the signature, is gone; steps 1, 3 and 4 stand: make the payload for the release deployed, publish it before the image of that release emits, and one document per project is enough |
-| The form | Unchanged: C1 (one item `default` with `release`, `policy`, `table` and `schemas`), C2 (the action names) and C3 (made by `session catalogue`; the committed `deploy/audit/audit-catalogue.json` for the release 0.0.0; `just check-catalogue`). The document is the JSON object itself, not a payload in a signature |
+| The form | Unchanged: C1 (one item `default` with `release`, `policy`, `table` and `schemas`; amended 2026-12-17 by decision 0036's note: `release`, `policy`, `actions` and `schemas`, no `table`, the actions dotted), C2 (the action names) and C3 (made by `session catalogue`; the committed `deploy/audit/audit-catalogue.json` for the release 0.0.0; `just check-catalogue`). The document is the JSON object itself, not a payload in a signature |
 | The writer | A writer that reads `audit-catalogue.jws` as a signed document needs the change to read it plain. That change is the writer's own, outside this repository; until then it will not take the plain catalogue |
 
 ### What a deployment does

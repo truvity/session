@@ -113,7 +113,7 @@ Run it where `session serve` runs, with the same image, role and flags (the site
 - `session ring show [flags]` prints each ring: the purpose, the slot, the state, since when (UTC), whether this node signs with the key, and the kid. A ring whose node holds no active key says so: nothing of that purpose signs.
 - `session ring revoke --purpose PURPOSE --kid KID [flags]` revokes one key, at once and for good. It refuses a purpose without a ring and a kid that is not one. A kid the ring does not hold yet is recorded too, so that key never joins.
 
-Each change of a ring, whichever instance or command made it, is one security-audit record of the action `signing-key` (API Activity, activity "Key Ring"): the site, the purpose, the kid, the change (`joined`, `activated`, `retired`, `dropped`, `forgotten`, `revoked`), the state after it, and `reason: shortcut` when a key skipped its lead. `session ring revoke` sends its record through the audit switch before it exits.
+Each change of a ring, whichever instance or command made it, is one security-audit record of the action `session.signing-key` (API Activity, activity "Key Ring"): the site, the purpose, the kid, the change (`joined`, `activated`, `retired`, `dropped`, `forgotten`, `revoked`), the state after it, and `reason: shortcut` when a key skipped its lead. `session ring revoke` sends its record through the audit switch before it exits.
 
 ## Several sites in one installation
 
