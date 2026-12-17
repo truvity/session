@@ -812,24 +812,48 @@ func (h *Handler) keySet(ctx context.Context) ([]byte, error) {
 		return h.jwks.body, nil
 	}
 	// The client assertion's key is published when the site signs people in; the identity header's, when it has one.
-	var purposes []string
-	tokens := h.o.Signer.Tokens
+	// The two purposes may be in two token blocks (a site on an anchor client-assertion key, decision 0052): each is asked for its
+	// own key set, with the host keys of the switch, and the keys are joined in order, one entry for each kid.
+	var signers []Signer
 	if h.o.Signer.Tokens != nil {
-		purposes = append(purposes, h.o.Signer.Purpose)
+		signers = append(signers, h.o.Signer)
 	}
 	if h.o.Identity != nil {
-		purposes = append(purposes, h.o.Identity.Purpose)
-		if tokens == nil {
-			tokens = h.o.Identity.Tokens
-		}
+		signers = append(signers, *h.o.Identity)
 	}
-	if tokens == nil {
+	if len(signers) == 0 {
 		return nil, errors.New("signin: the site has no key to publish")
 	}
-	res, err := tokens.KeySet(ctx, connect.NewRequest(&tokenv1.KeySetRequest{Purposes: purposes}))
+	var keys []json.RawMessage
+	seen := map[string]bool{}
+	for _, s := range signers {
+		res, err := s.Tokens.KeySet(ctx, connect.NewRequest(&tokenv1.KeySetRequest{Purposes: []string{s.Purpose}, Keys: s.HostKeys}))
+		if err != nil {
+			return nil, err
+		}
+		var doc struct {
+			Keys []json.RawMessage `json:"keys"`
+		}
+		if err := json.Unmarshal(res.Msg.GetJwksJson(), &doc); err != nil {
+			return nil, err
+		}
+		for _, k := range doc.Keys {
+			var kid struct {
+				Kid string `json:"kid"`
+			}
+			if err := json.Unmarshal(k, &kid); err != nil {
+				return nil, err
+			}
+			if !seen[kid.Kid] {
+				seen[kid.Kid] = true
+				keys = append(keys, k)
+			}
+		}
+	}
+	body, err := json.Marshal(map[string]any{"keys": keys})
 	if err != nil {
 		return nil, err
 	}
-	h.jwks.body, h.jwks.at = append(res.Msg.GetJwksJson(), '\n'), t
+	h.jwks.body, h.jwks.at = append(body, '\n'), t
 	return h.jwks.body, nil
 }

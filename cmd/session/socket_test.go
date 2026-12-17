@@ -83,20 +83,27 @@ func TestTheKeySocketIsTheDefaultOfEverySlotAndAKeyMayNameIt(t *testing.T) {
 
 func TestThePurposesCommandWritesWhatAKeyDriverDeclares(t *testing.T) {
 	var out bytes.Buffer
-	if err := purposesCmd([]string{"--installation", "vendor", "--site", "docs", "--site", "wiki", "--slot", "wrapping-vendor=9d", "--slot", "client-assertion-docs-a=9a"}, &out); err != nil {
+	if err := purposesCmd([]string{"--installation", "vendor", "--site", "docs", "--site", "wiki", "--anchor-client-assertion", "docs",
+		"--slot", "wrapping-vendor=9d", "--slot", "client-assertion-docs-a=9a"}, &out); err != nil {
 		t.Fatal(err)
 	}
 	set, err := purpose.Parse(&out)
 	if err != nil {
 		t.Fatalf("the output is not a declaration: %v", err)
 	}
-	// Four signing purposes of each site, and the installation's wrapping key, whose purpose is wrapping-<installation>.
-	if set.Len() != 9 {
+	// The anchor key of the one site on one, and the installation's wrapping key, whose purpose is wrapping-<installation>: the wrapped
+	// rings hold no key of the key port (decision 0052).
+	if set.Len() != 2 {
 		t.Fatalf("%d purposes: %v", set.Len(), set.Names())
 	}
-	for _, n := range []string{"client-assertion-docs-a", "client-assertion-wiki-b", "identity-header-docs-a", "identity-header-wiki-b", "wrapping-vendor"} {
+	for _, n := range []string{"client-assertion-docs-a", "wrapping-vendor"} {
 		if _, ok := set.Lookup(n); !ok {
 			t.Errorf("no purpose %s in %v", n, set.Names())
+		}
+	}
+	for _, n := range []string{"client-assertion-wiki-a", "client-assertion-docs-b", "identity-header-docs-a", "identity-header-wiki-b"} {
+		if _, ok := set.Lookup(n); ok {
+			t.Errorf("the retired purpose %s is declared", n)
 		}
 	}
 	if d, _ := set.Lookup("wrapping-vendor"); d.Slot != "9d" || d.Algorithm != purpose.ECDHP384 {
@@ -131,8 +138,14 @@ func TestThePurposesCommandWritesWhatAKeyDriverDeclares(t *testing.T) {
 // installation and its sites.
 func serveKeys(t *testing.T, installation string, sites ...string) string {
 	t.Helper()
+	return serveKeysWith(t, []string{"--anchor-client-assertion", sites[0]}, installation, sites...)
+}
+
+// serveKeysWith is serveKeys with the flags of `session purposes` it is given.
+func serveKeysWith(t *testing.T, extra []string, installation string, sites ...string) string {
+	t.Helper()
 	var buf bytes.Buffer
-	args := []string{"--installation", installation}
+	args := append([]string{"--installation", installation}, extra...)
 	for _, s := range sites {
 		args = append(args, "--site", s)
 	}
@@ -210,11 +223,16 @@ func TestAnInstallationOnSocketDrivers(t *testing.T) {
 	var f serveFlags
 	fs := newFlagSet("serve")
 	commonFlags(fs, &f)
-	if err := fs.Parse([]string{"--config-dir", dir, "--store-socket", storeSock, "--key-socket", keySock, "--audit-stdout",
-		"--site", "docs", "--site", "wiki", "--installation", "vendor"}); err != nil {
+	// The wrapping key and the anchor key are the socket driver's; the root is AWS KMS's (the software driver holds none), here the double.
+	args := withRoot(t, []string{"--config-dir", dir, "--store-socket", storeSock, "--key-socket", keySock, "--audit-stdout",
+		"--site", "docs", "--site", "wiki", "--installation", "vendor", "--anchor-client-assertion", "docs"})
+	if err := fs.Parse(args); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.required(); err != nil {
+		t.Fatal(err)
+	}
+	if err := runMint(context.Background(), f, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
 	a, err := build(context.Background(), f, true)
@@ -225,10 +243,9 @@ func TestAnInstallationOnSocketDrivers(t *testing.T) {
 	if a.table.Served() != 2 {
 		t.Fatalf("%d sites served", a.table.Served())
 	}
-	// The keys are the driver's: the start made the wrapping key and each site's current signing keys there, and this process has
-	// no directory of keys.
+	// The keys are the driver's: the start made the wrapping key and the anchor key there, and this process has no directory of keys.
 	keys := atoomx.KeySocket(keySock)
-	for _, p := range []string{"wrapping-vendor", "client-assertion-docs-a", "identity-header-wiki-a"} {
+	for _, p := range []string{"wrapping-vendor", "client-assertion-docs-a"} {
 		if _, err := keys.PublicKey(context.Background(), connect.NewRequest(&keyv1.PublicKeyRequest{Purpose: p})); err != nil {
 			t.Errorf("no key of %s at the driver: %v", p, err)
 		}

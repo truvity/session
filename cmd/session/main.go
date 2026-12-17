@@ -3,14 +3,17 @@
 // One installation serves one site, or several as its tenants (decision 0039): --site NAME, repeatable, names them, and a request
 // finds its site by the host the proxy routed on. Without --site the installation is the one site of the document site.
 // On AWS Lambda, the sign-in function is `session serve` behind the Lambda Web Adapter (decision 0012), and the API Gateway
-// authorizer is `session authorizer`, a native Go handler of the same check (decision 0014). `session serve` hardens its process
-// (atoom's common/harden) after its flags are checked and before it reads anything, and does not start when a step fails (decision 0052).
+// authorizer is `session authorizer`, a native Go handler of the same check (decision 0014). `session serve`, `session mint` and
+// `session authorizer` harden their process (atoom's common/harden) after their flags are checked and before they read anything,
+// and do not start when a step fails (decision 0052).
 //
 //	session serve --config-dir DIR|--source-appconfig APP/ENV[/PROFILE] --dynamodb-table NAME|--store-socket PATH [--site NAME ... --installation NAME]
-//	              [--key-dir DIR] [--key-socket PATH] [--key [SITE/]SLOT=DRIVER[:KEY] ...] [--signing-slot [SITE/]PURPOSE=a|b ...]
+//	              --root-installation STRING --root-key awskms[:KEY]|socket
+//	              [--key-dir DIR] [--key-socket PATH] [--key [SITE/]SLOT=DRIVER[:KEY] ...] [--anchor-client-assertion SITE ...] [--overlap-key [SITE/]PURPOSE=awskms:KEY ...]
 //	              --audit-socket PATH|--audit-nats URL ...|--audit-sqs QUEUE_URL|--audit-stdout [flags]
+//	session mint [the flags of serve, without the audit and listener flags]   make the signing generations that are missing (a one-shot command that a scheduler runs; decision 0052)
 //	session authorizer --config-dir DIR|--source-appconfig APP/ENV[/PROFILE] --dynamodb-table NAME [...]   the API Gateway Lambda authorizer (a Lambda function only)
-//	session ring show [--ring-site NAME] [serve flags]           the signing keys' rings (decisions 0038 and 0039)
+//	session ring show [--ring-site NAME] [serve flags]           the signing keys' rings (decisions 0038, 0039 and 0052)
 //	session ring revoke --purpose PURPOSE --kid KID [--ring-site NAME] [serve flags]  revoke one signing key, at once and for good
 //	session site erase --erase-site NAME [--confirm NAME] [serve flags]  offboard a site: a dry run, or with --confirm erase its seal scope and its store items (decision 0039, D9)
 //	session check --site FILE [--site FILE ...]  validate site files (plain YAML), and that no host or name is used twice
@@ -63,6 +66,8 @@ func main() {
 		err = serve(os.Args[2:])
 	case "authorizer":
 		err = authorizer(os.Args[2:])
+	case "mint":
+		err = mint(os.Args[2:], os.Stdout)
 	case "ring":
 		err = ring(os.Args[2:], os.Stdout)
 	case "site":
@@ -87,7 +92,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: session serve|authorizer|ring|site|check|catalogue|purposes|from-securitypolicy|version (session <command> -h for its flags)")
+	fmt.Fprintln(os.Stderr, "usage: session serve|mint|authorizer|ring|site|check|catalogue|purposes|from-securitypolicy|version (session <command> -h for its flags)")
 	os.Exit(2)
 }
 
@@ -159,9 +164,14 @@ type serveFlags struct {
 	listen, admin                    string
 	checkGRPC, checkHTTP, checkNginx string
 	storeTimeout, exchangeTimeout    time.Duration
-	keys, signingSlots               listFlag
+	keys                             listFlag
 	kmsAliasPrefix, kmsEndpoint      string
 	audit                            auditFlags
+	// rootInstallation is the installation of the root's encryption context, as the platform pins it, used verbatim (decision 0052).
+	// rootKey is the driver of the root: awskms, awskms:KEY or socket. anchorSites are the sites whose client assertion is on one
+	// anchor key; overlapKeys are the keys of the retired slots whose public keys the JWKS still publishes (the switch).
+	rootInstallation, rootKey string
+	anchorSites, overlapKeys  listFlag
 }
 
 // auditFlags are the start-up switches of the audit transport (decisions 0024 and 0032): exactly one place for the records.
@@ -192,15 +202,25 @@ func commonFlags(fs *flag.FlagSet, f *serveFlags) {
 		"from the application APP and its environment ENV; the site file is the configuration profile PROFILE, every other document the profile of its name; "+
 		"with --site it is APP/ENV, and the site file of NAME is the profile site-NAME; refused with --config-dir")
 	fs.StringVar(&f.keyDir, "key-dir", "", "the state directory of the software key driver (mode 0700); required when a key purpose is on it")
-	fs.Var(&f.keys, "key", "the key driver of a key slot (client-assertion-a, client-assertion-b, identity-header-a, identity-header-b, "+
-		"wrapping): [SITE/]SLOT=software, [SITE/]SLOT=awskms (the KMS key under the alias alias/<kms-alias-prefix>/<site>/SLOT, the wrapping "+
+	fs.Var(&f.keys, "key", "the key driver of a key slot (wrapping, and client-assertion-a for a site named by --anchor-client-assertion): "+
+		"[SITE/]SLOT=software, [SITE/]SLOT=awskms (the KMS key under the alias alias/<kms-alias-prefix>/<site>/SLOT, the wrapping "+
 		"key's alias/<kms-alias-prefix>/<installation>/wrapping) or [SITE/]SLOT=awskms:KEY (a KMS key ID, key ARN or alias name); "+
 		"repeatable; one not named is on software. Without SITE/ a value is for that slot of every site, and a :KEY needs SITE/ when "+
-		"there are several sites, because a key is one site's; wrapping takes no site. The signing purposes have two slots each (decision 0038). "+
-		"An interim for a deployment with one key for each purpose (decision 0050): [SITE/]client-assertion-b=none or [SITE/]identity-header-b=none "+
-		"leaves the spare slot unbound, so the ring has one slot and no rotation; only a -b slot may be none, never wrapping")
-	fs.Var(&f.signingSlots, "signing-slot", "the current slot of a signing purpose's ring, whose key is to sign: [SITE/]PURPOSE=a or [SITE/]PURPOSE=b "+
-		"(client-assertion, identity-header); repeatable; a purpose not named is on a; without SITE/ it is the purpose's slot at every site")
+		"there are several sites, because a key is one site's; wrapping takes no site. The four signing slots of decisions 0038 and 0050 are "+
+		"retired (decision 0052): the signing keys are wrapped rings under --root-key")
+	fs.StringVar(&f.rootInstallation, "root-installation", "", "the installation of the root key's encryption context, exactly as the platform's key policy names it "+
+		"(for example devel/shared-session-internal), used verbatim and never derived from --installation or a site; required wherever a wrapped "+
+		"signing ring is read or made (serve, mint, authorizer, ring)")
+	fs.StringVar(&f.rootKey, "root-key", "", "the driver of the installation's root key, the symmetric key that wraps the signing pairs: awskms (the KMS key under the alias "+
+		"alias/<kms-alias-prefix>/<installation>/root), awskms:KEY (a KMS key ID, key ARN or alias name) or socket (a key driver over --key-socket that "+
+		"declares the root purpose, see `session purposes`); atoom 0.20 has no software root driver, so software is refused. serve, authorizer and ring "+
+		"may only decrypt under it and mint may only make pairs under it, whatever the key policy says")
+	fs.Var(&f.anchorSites, "anchor-client-assertion", "a site whose client assertion stays on one anchor key (client-assertion-a, a key of the key port that never "+
+		"rotates), because its issuer holds the key inline in a static registration and cannot follow a key set; repeatable. The named exception of "+
+		"decision 0052: it ends when the site's issuer can read a key set. A site not named has its client assertion on a daily wrapped ring")
+	fs.Var(&f.overlapKeys, "overlap-key", "[SITE/]PURPOSE=awskms:KEY: the KMS key of a retired slot of PURPOSE (client-assertion, identity-header), whose public key "+
+		"/_session/jwks still publishes, as a key that signs nothing, for the one release of the switch (decision 0052); repeatable; a key is one site's, so "+
+		"SITE/ is required unless the installation has one site. Remove it after the overlap")
 	fs.StringVar(&f.kmsAliasPrefix, "kms-alias-prefix", "", "the alias prefix of the KMS keys of --key SLOT=awskms; empty is session")
 	fs.StringVar(&f.kmsEndpoint, "kms-endpoint", "", "an AWS KMS endpoint other than AWS's")
 	fs.StringVar(&f.audit.socket, "audit-socket", "", "the emit socket of atoom's transport port (a transport driver such as transport-spool: DIR/emit.sock), "+
@@ -247,6 +267,58 @@ func (f serveFlags) required() error {
 		return errors.New("--site-max-inflight is not negative")
 	}
 	return nil
+}
+
+// wrappedRequired holds the flags of a command that reads or makes the wrapped signing rings (decision 0052): the installation of
+// the root's encryption context, exactly as the platform pins it, and the driver of the root. It refuses to start without them.
+func (f serveFlags) wrappedRequired() error {
+	if f.rootInstallation == "" {
+		return errors.New("--root-installation is required: the installation of the root key's encryption context, exactly as the platform's key " +
+			"policy names it (for example devel/shared-session-internal); it is used verbatim and is never derived from --installation or a site")
+	}
+	if n := len(f.rootInstallation); n > 1024 || strings.ContainsFunc(f.rootInstallation, func(r rune) bool { return r < 0x21 || r > 0x7e }) {
+		return errors.New("--root-installation: 1 to 1024 printable ASCII characters, no space")
+	}
+	if _, err := f.rootChoice(); err != nil {
+		return err
+	}
+	names, err := f.siteNames()
+	if err != nil {
+		return err
+	}
+	for _, s := range f.anchorSites {
+		if len(names) > 0 && !slices.Contains(names, s) {
+			return fmt.Errorf("--anchor-client-assertion %q is not a site of this installation (%s)", s, strings.Join(names, ", "))
+		}
+	}
+	return nil
+}
+
+// rootChoice is the key driver of the installation's root that --root-key selects. atoom 0.20 holds a root on AWS KMS and on a key
+// driver over a socket that declares one; the software driver holds none (atoom's record 0049 leaves it to a later step).
+func (f serveFlags) rootChoice() (atoomx.KeyChoice, error) {
+	driver, key, hasKey := strings.Cut(f.rootKey, ":")
+	switch driver {
+	case "":
+		return atoomx.KeyChoice{}, errors.New("--root-key is required: awskms, awskms:KEY or socket (the driver of the installation's root key)")
+	case atoomx.DriverAWSKMS:
+		if hasKey && key == "" {
+			return atoomx.KeyChoice{}, errors.New("--root-key: an empty KMS key")
+		}
+		return atoomx.KeyChoice{Driver: driver, Key: key}, nil
+	case atoomx.DriverSocket:
+		if hasKey {
+			return atoomx.KeyChoice{}, errors.New("--root-key: the socket driver takes no key (it holds the root purpose it declares)")
+		}
+		if f.keySocket == "" {
+			return atoomx.KeyChoice{}, errors.New("--root-key socket needs --key-socket")
+		}
+		return atoomx.KeyChoice{Driver: driver}, nil
+	case atoomx.DriverSoftware:
+		return atoomx.KeyChoice{}, errors.New("--root-key software: atoom 0.20 has no software root driver; the root is on AWS KMS (awskms) or on a key " +
+			"driver over a socket that declares it (socket)")
+	}
+	return atoomx.KeyChoice{}, fmt.Errorf("--root-key %q: unknown driver (awskms, awskms:KEY or socket)", f.rootKey)
 }
 
 // storeChoice is the store driver the flags select: exactly one of --dynamodb-table (atoom's store/dynamodb in this process) and
@@ -365,6 +437,9 @@ func serve(args []string) error {
 	if err := f.required(); err != nil {
 		return err
 	}
+	if err := f.wrappedRequired(); err != nil {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	// The flags are parsed and checked, and nothing is read yet: the process is hardened now, before the site file, a key or the
@@ -398,6 +473,9 @@ func authorizer(args []string) error {
 	if err := f.required(); err != nil {
 		return err
 	}
+	if err := f.wrappedRequired(); err != nil {
+		return err
+	}
 	if os.Getenv("AWS_LAMBDA_RUNTIME_API") == "" {
 		return errors.New("session authorizer runs as an AWS Lambda function: AWS_LAMBDA_RUNTIME_API is not set")
 	}
@@ -406,7 +484,15 @@ func authorizer(args []string) error {
 	if len(f.sites) > 1 {
 		return errors.New("session authorizer serves one site: on API Gateway an installation is one site (decision 0039, D8)")
 	}
-	app, err := build(ctx, f, false)
+	// The authorizer signs the identity header, so it opens wrapped pairs: it is hardened like serve (decision 0052), and does not
+	// start when a step fails. Whether the steps can be taken inside the Lambda runtime is unproven until it runs in a real account.
+	if err := hardenStart("authorizer", func(reason error) {
+		slog.Error("swap found while running without a memory lock, stopping", "reason", reason.Error())
+		stop()
+	}); err != nil {
+		return err
+	}
+	app, err := buildApp(ctx, f, false)
 	if err != nil {
 		return err
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -8,13 +9,16 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/truvity/atoom/key/awskms"
 
 	"github.com/truvity/session/core"
 	"github.com/truvity/session/internal/atoomx"
+	"github.com/truvity/session/internal/kmstest"
 	"github.com/truvity/session/internal/storetest"
 )
 
@@ -57,9 +61,66 @@ issuers:
 `, name, host, issuer, name, extra)
 }
 
+// testRootInstallation is the installation of the root's encryption context in these tests, as the platform would pin it.
+const testRootInstallation = "devel/shared-session-test"
+
+// activeKMS is the double the process's KMS client is, while a test has put one there (useKMS).
+var activeKMS *kmstest.KMS
+
+// rootsAdded are the root keys added to a double, by installation: a second start of the same installation finds the same key.
+var rootsAdded = map[*kmstest.KMS]map[string]bool{}
+
+// useKMS makes fake the process's KMS client until the test ends.
+func useKMS(t *testing.T, fake *kmstest.KMS) {
+	t.Helper()
+	prev, prevActive := openKMS, activeKMS
+	openKMS = func(aws.Config, serveFlags) awskms.API { return fake }
+	activeKMS = fake
+	t.Cleanup(func() { openKMS, activeKMS = prev, prevActive })
+}
+
+// flagValue is the value of the flag in args, "" when it is not there.
+func flagValue(args []string, name string) string {
+	for i, a := range args {
+		if a == name && i+1 < len(args) {
+			return args[i+1]
+		}
+	}
+	return ""
+}
+
+// withRoot adds what an installation needs for the wrapped rings (decision 0052) unless the test names its own --root-installation: the
+// root on AWS KMS, in the double the process's KMS client is (made if no test put one there), with its key under the alias the start
+// looks for, and the platform's string for the installation.
+func withRoot(t *testing.T, args []string) []string {
+	t.Helper()
+	if slices.Contains(args, "--root-installation") {
+		return args
+	}
+	inst := flagValue(args, "--installation")
+	if inst == "" {
+		inst = flagValue(args, "--site")
+	}
+	if inst == "" {
+		inst = "docs" // an installation without --site is the one site of its document: the tests' sites are docs
+	}
+	if activeKMS == nil {
+		useKMS(t, kmstest.New())
+	}
+	if rootsAdded[activeKMS] == nil {
+		rootsAdded[activeKMS] = map[string]bool{}
+	}
+	if !rootsAdded[activeKMS][inst] {
+		activeKMS.AddRootKey("alias/session/" + inst + "/root")
+		rootsAdded[activeKMS][inst] = true
+	}
+	return append(slices.Clone(args), "--root-installation", testRootInstallation, "--root-key", "awskms")
+}
+
 // installation starts the installation over the files given, name to its text, and returns it. The store is the in-process double.
 func installation(t *testing.T, files map[string]string, args ...string) (*app, error) {
 	t.Helper()
+	args = withRoot(t, args)
 	dir, keyDir := t.TempDir(), t.TempDir()
 	if err := os.Chmod(keyDir, 0o700); err != nil { //nolint:gosec // G302: the key driver wants its state directory private
 		t.Fatal(err)
@@ -86,6 +147,14 @@ func installation(t *testing.T, files map[string]string, args ...string) (*app, 
 	}
 	if err := f.required(); err != nil {
 		return nil, err
+	}
+	// The generations of the wrapped rings are made by `session mint` before the service starts (decision 0052): the one run a
+	// deployment makes before it rolls the service. A failure is the service's to meet: the start then has no generation to sign with.
+	if f.rootInstallation != "" {
+		var minted bytes.Buffer
+		if err := runMint(context.Background(), f, &minted); err != nil {
+			t.Logf("mint: %v", err)
+		}
 	}
 	a, err := build(context.Background(), f, true)
 	if err == nil {

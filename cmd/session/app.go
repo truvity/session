@@ -19,9 +19,12 @@ import (
 	authv3 "github.com/envoyproxy/go-control-plane/envoy/service/auth/v3"
 	"google.golang.org/grpc"
 
+	tokenv1 "github.com/truvity/atoom/blocks/token/gen/atoom/token/v1alpha1"
 	"github.com/truvity/atoom/blocks/token/gen/atoom/token/v1alpha1/tokenv1alpha1connect"
 	"github.com/truvity/atoom/key/awskms"
+	keyv1alpha1 "github.com/truvity/atoom/key/gen/atoom/key/v1alpha1"
 	"github.com/truvity/atoom/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
+	"github.com/truvity/atoom/key/purpose"
 	sourcev1 "github.com/truvity/atoom/source/gen/atoom/source/v1alpha1"
 	"github.com/truvity/atoom/transport/gen/atoom/transport/v1alpha1/transportv1alpha1connect"
 
@@ -47,13 +50,13 @@ type app struct {
 	store *atoomx.Store
 	// routed is the one key client in front of the key drivers: every site's signing keys and the installation's wrapping key.
 	routed keyv1alpha1connect.KeyStoreServiceClient
-	// current is the current slot of each site's rings (--signing-slot).
-	current map[string]signin.CurrentSlots
-	// named are the purposes a --signing-slot names for one site with SITE/PURPOSE=..., by site: a purpose in current that is not
-	// among them came from a value without SITE/, which is for every site that has the ring.
-	named map[string]map[string]bool
-	// noSpare are the ring purposes of each site whose spare slot is left unbound (--key SLOT=none, decision 0050).
-	noSpare signin.NoSpare
+	// minter is a `session mint` run: it holds the root with the right to make pairs only, and no wrapping key, no anchor key and no
+	// seal block (decision 0052).
+	minter bool
+	// anchors are the sites whose client assertion is on one anchor key (--anchor-client-assertion).
+	anchors map[string]bool
+	// hostKeys are the public keys of the retired slots that the JWKS still publishes (--overlap-key), by site and purpose.
+	hostKeys map[string]map[string][]*tokenv1.HostKey
 	// transport is the audit transport, one for the installation; each site has its own emitter over it.
 	transport transportv1alpha1connect.TransportServiceClient
 	// installation is the installation's name; names the sites it serves, in order.
@@ -89,7 +92,9 @@ type siteApp struct {
 	file   *site.File
 	signer signin.Signer
 	ident  signin.Signer
-	tokens tokenv1alpha1connect.TokenServiceClient
+	// tokens are the token blocks of the site that hold a ring: the wrapped rings', and the anchor client assertion's when the site
+	// has one.
+	tokens []tokenv1alpha1connect.TokenServiceClient
 	// runners run beside the servers until the context ends: the policy loader's refresh, and in serve the rings' Reconcile.
 	runners []func(context.Context) error
 	closers []func()
@@ -200,54 +205,71 @@ func (a *app) openInstallation(ctx context.Context) error {
 	if err := signin.CheckKeyFlags(f.keys); err != nil {
 		return err
 	}
-	if a.current, err = signin.ParseSigningSlots(f.signingSlots, names); err != nil {
-		return err
-	}
-	a.named = map[string]map[string]bool{}
-	for _, v := range f.signingSlots {
-		if name, _, _ := strings.Cut(v, "="); strings.Contains(name, "/") {
-			site, purpose, _ := strings.Cut(name, "/")
-			if a.named[site] == nil {
-				a.named[site] = map[string]bool{}
-			}
-			a.named[site][purpose] = true
-		}
-	}
 	st, err := openStore(cfg, f)
 	if err != nil {
 		return err
 	}
 	a.store = st
 	a.closers = append(a.closers, st.Stop)
-	// A site declares only the key purposes it uses: the identity header's always, and the client assertion's when it has an issuer
-	// people sign in at.
+	// A site has a client assertion only when it has an issuer people sign in at (logins), and it is on an anchor key only when
+	// --anchor-client-assertion names it.
 	logins := a.logins(ctx, names)
-	// A spare slot may be left unbound with --key SLOT=none (decision 0050): it is read first, so that the slot is declared to no key
-	// driver, and a --signing-slot cannot make it the current one.
-	keyArgs, noSpare, err := signin.SplitNoSpare(f.keys, logins)
+	a.anchors = map[string]bool{}
+	for _, s := range f.anchorSites {
+		if !slices.Contains(names, s) {
+			return fmt.Errorf("--anchor-client-assertion %q is not a site of this installation (%s)", s, strings.Join(names, ", "))
+		}
+		if !logins[s] {
+			return fmt.Errorf("--anchor-client-assertion %q: the site's issuers are all verify-only (login: false), so it has no client assertion", s)
+		}
+		a.anchors[s] = true
+	}
+	// The wrapping key and the anchor keys are key-port keys that --key names; the root and the keys of the overlap are not.
+	var slots, keySlots []atoomx.KeySlot
+	keySlots = sealer.KeySlots(a.installation)
+	for _, s := range names {
+		if a.anchors[s] {
+			keySlots = append(keySlots, signin.KeySlots(s)...)
+		}
+	}
+	// A minter holds the root and nothing else: it accepts serve's --key values (they are checked) and opens none of those keys.
+	if !a.minter {
+		slots = append(slots, keySlots...)
+	}
+	rootOp := purpose.Decrypt
+	if a.minter {
+		rootOp = purpose.Encrypt
+	}
+	var rootChoice atoomx.KeyChoice
+	if f.rootKey != "" || f.rootInstallation != "" {
+		if rootChoice, err = f.rootChoice(); err != nil {
+			return err
+		}
+		slots = append(slots, sealer.RootKeySlot(a.installation, rootOp))
+	}
+	overlap, err := parseOverlapKeys(f.overlapKeys, names)
 	if err != nil {
 		return err
 	}
-	if err := noSpare.CheckCurrent(a.current); err != nil {
-		return err
-	}
-	a.noSpare = noSpare
-	slots := append(sealer.KeySlots(a.installation), signin.KeySlotsWith(logins, noSpare)...)
-	keyFlags, ignored, err := signin.UsedKeyFlags(keyArgs, slots)
-	if err != nil {
-		return err
-	}
-	if len(ignored) > 0 {
-		slog.Info("--key names a key slot no site uses (the issuers of every site are verify-only, so there is no client assertion); ignored",
-			"keys", strings.Join(ignored, ","))
+	for _, o := range overlap {
+		if a.minter {
+			break
+		}
+		slots = append(slots, atoomx.KeySlot{Site: o.site, Slot: o.name, Declaration: purpose.Declaration{Name: o.name, Algorithm: purpose.ES256}})
 	}
 	defaultDriver := atoomx.DriverSoftware
 	if f.keySocket != "" {
 		defaultDriver = atoomx.DriverSocket
 	}
-	choices, err := atoomx.ParseKeyChoicesOn(keyFlags, slots, defaultDriver)
+	choices, err := atoomx.ParseKeyChoicesOn(f.keys, keySlots, defaultDriver)
 	if err != nil {
 		return err
+	}
+	if f.rootKey != "" || f.rootInstallation != "" {
+		choices[sealer.RootPurpose(a.installation)] = rootChoice
+	}
+	for _, o := range overlap {
+		choices[o.name] = atoomx.KeyChoice{Driver: atoomx.DriverAWSKMS, Key: o.key}
 	}
 	prefix := f.kmsAliasPrefix
 	if prefix == "" {
@@ -265,6 +287,70 @@ func (a *app) openInstallation(ctx context.Context) error {
 	// One key client in front of the drivers (atoom's key/route): each purpose's calls go to the driver that holds it.
 	if a.routed, err = keys.Route(); err != nil {
 		return err
+	}
+	return a.readOverlap(ctx, overlap)
+}
+
+// overlapKey is one --overlap-key: the KMS key of a retired slot, as the key port's purpose that reads its public key.
+type overlapKey struct {
+	site, purpose, key, name string
+}
+
+// parseOverlapKeys reads the values of --overlap-key, each [SITE/]PURPOSE=awskms:KEY, against the sites served. The site may be left
+// out only when the installation has one site; the purpose is a ring purpose; the driver is awskms, and the key is named.
+func parseOverlapKeys(values, sites []string) ([]overlapKey, error) {
+	var out []overlapKey
+	seen := map[string]bool{}
+	for _, v := range values {
+		name, spec, ok := strings.Cut(v, "=")
+		driver, key, _ := strings.Cut(spec, ":")
+		if !ok || driver != atoomx.DriverAWSKMS || key == "" {
+			return nil, fmt.Errorf("--overlap-key %q: want [SITE/]PURPOSE=awskms:KEY", v)
+		}
+		site, p := "", name
+		if i := strings.IndexByte(name, '/'); i >= 0 {
+			site, p = name[:i], name[i+1:]
+		}
+		if site == "" {
+			if len(sites) != 1 {
+				return nil, fmt.Errorf("--overlap-key %q: a key is one site's: name the site, SITE/%s=awskms:KEY", v, p)
+			}
+			site = sites[0]
+		}
+		if !slices.Contains(sites, site) {
+			return nil, fmt.Errorf("--overlap-key %q: %q is not a site this installation serves (%s)", v, site, strings.Join(sites, ", "))
+		}
+		if !slices.Contains(signin.RingPurposes, p) {
+			return nil, fmt.Errorf("--overlap-key %q: %q is not a ring purpose (%s)", v, p, strings.Join(signin.RingPurposes, ", "))
+		}
+		if seen[site+"/"+p] {
+			return nil, fmt.Errorf("--overlap-key %q: the purpose %q of %q is named twice", v, p, site)
+		}
+		seen[site+"/"+p] = true
+		out = append(out, overlapKey{site: site, purpose: p, key: key, name: "previous-" + p + "-" + site})
+	}
+	return out, nil
+}
+
+// readOverlap reads the public key of each --overlap-key once, at the start, and keeps it as a host key of its purpose: the key set
+// publishes it beside the ring's keys, under the kid the old slot gave it, and nothing signs with it (decision 0052, "The identity
+// header and the client assertion during the switch").
+func (a *app) readOverlap(ctx context.Context, keys []overlapKey) error {
+	a.hostKeys = map[string]map[string][]*tokenv1.HostKey{}
+	for _, o := range keys {
+		if a.minter {
+			continue
+		}
+		res, err := a.routed.PublicKey(ctx, connect.NewRequest(&keyv1alpha1.PublicKeyRequest{Purpose: o.name}))
+		if err != nil {
+			return fmt.Errorf("--overlap-key %s/%s: %w", o.site, o.purpose, err)
+		}
+		if a.hostKeys[o.site] == nil {
+			a.hostKeys[o.site] = map[string][]*tokenv1.HostKey{}
+		}
+		a.hostKeys[o.site][o.purpose] = append(a.hostKeys[o.site][o.purpose],
+			&tokenv1.HostKey{Kid: res.Msg.GetKeyId(), Algorithm: purpose.ES256, SpkiDer: res.Msg.GetSpkiDer()})
+		slog.Info("overlap key", "site", o.site, "purpose", o.purpose, "kid", res.Msg.GetKeyId())
 	}
 	return nil
 }
@@ -371,48 +457,65 @@ func (a *app) openTransport() error {
 // which also receives the changes of the rings.
 type signing struct {
 	blocks  *sealer.Block
+	wrapped *sealer.Wrapped
 	auditor *audit.Auditor
 	keyRing *audit.KeyRing
+	// clientAssertion and identityHeader are the token blocks that sign each purpose: the wrapped server's, and for a site on an
+	// anchor key the anchor block's for the client assertion. clientAssertion is nil for a site without a login issuer.
+	clientAssertion, identityHeader tokenv1alpha1connect.TokenServiceClient
 }
 
-// openSigning mounts the seal block of a site (its scope and its prefix, over the installation's one wrapping key), the token
-// block over it and the site's audit emitter: what serve, the authorizer and `session ring` share. Its closers go to s. The
-// start of the seal block ensures every key of the site, so a missing or wrong key fails this site's load and no other.
+// tokens are the site's token blocks, each once, in the order of its purposes.
+func (g *signing) tokens() []tokenv1alpha1connect.TokenServiceClient {
+	out := []tokenv1alpha1connect.TokenServiceClient{g.wrapped.Tokens}
+	if g.blocks.Tokens != nil {
+		out = append(out, g.blocks.Tokens)
+	}
+	return out
+}
+
+// tokensFor is the token block that holds the ring of a purpose.
+func (g *signing) tokensFor(purposeName string) tokenv1alpha1connect.TokenServiceClient {
+	if purposeName == signin.PurposeClientAssertion {
+		return g.clientAssertion
+	}
+	return g.identityHeader
+}
+
+// openSigning mounts the seal block of a site (its scope and its prefix, over the installation's one wrapping key), the seal block
+// of its wrapped pairs and the token server over it (decision 0052), the anchor client assertion's token block when the site has one,
+// and the site's audit emitter: what serve, the authorizer and `session ring` share. Its closers go to s. The start of the blocks
+// ensures every key and reads every ring, so a missing or wrong key fails this site's load and no other.
 func (a *app) openSigning(ctx context.Context, s *siteApp, bundle string) (*signing, error) {
-	// A site whose issuers are all verify-only (login: false) has no client, so no client-assertion ring (decision 0040). It
-	// declares no client-assertion key slot either (openInstallation, signin.KeySlotsFor).
+	// A site whose issuers are all verify-only (login: false) has no client, so no client-assertion ring (decision 0040).
 	login := s.file.HasLoginIssuer()
-	current := a.current[s.name]
-	if _, set := current[signin.PurposeClientAssertion]; set && !login {
-		if a.named[s.name][signin.PurposeClientAssertion] {
-			return nil, fmt.Errorf("--signing-slot %s: the site's issuers are all verify-only (login: false), so it has no client "+
-				"assertion and no such ring", signin.PurposeClientAssertion)
-		}
-		// A value without SITE/ is for every site that has the ring: this one has none, so it is not for it.
-		slog.Info("the site's issuers are all verify-only; the installation-wide --signing-slot client-assertion is not for it",
-			"site", s.name)
+	anchor := login && a.anchors[s.name]
+	root := sealer.RootPurpose(a.installation)
+	wrappedPurposes := signin.WrappedPurposes(s.name, root, login, anchor)
+	anchorPurposes := signin.AnchorPurposes(s.name, login, anchor)
+	for _, p := range wrappedPurposes {
+		slog.Info("ring", "site", s.name, "purpose", p.Name, "source", "wrapped", "scope", s.name)
 	}
-	noSpare := a.noSpare[s.name]
-	tokens := signin.TokenPurposesWith(s.name, current, login, noSpare)
-	for _, p := range tokens {
-		slog.Info("ring", "site", s.name, "purpose", p.Name, "current", p.Ring.Current)
-		if noSpare[p.Name] {
-			// Decision 0050: the interim of a deployment with one key for each purpose. The ring has one slot.
-			slog.Warn("ring has no spare slot: rotation and the swap to slot b are unavailable, and revoking the key leaves the purpose "+
-				"with no signing key until a key is bound again", "site", s.name, "purpose", p.Name, "slot", p.Ring.Current,
-				"unbound", signin.SlotName(p.Name, signin.SlotB))
-		}
+	for _, p := range anchorPurposes {
+		slog.Warn("client assertion is on an anchor key, which never rotates (the named exception of decision 0052)", "site", s.name,
+			"purpose", p.Name, "slot", p.Ring.Current)
 	}
-	// The seal block keeps its wraps in session's store under <site>/seal/ and signs for the token block, which makes the client
-	// assertion and the identity header on the rings of decision 0038, kept in the same store under <site>/token-ring/. Its start
-	// brings each ring in line with the slots' keys; the changes are audited once the emitter exists (audit.KeyRing).
+	// The seal block keeps its wraps in session's store under <site>/seal/ and signs for the anchor purpose's token block, if any. The
+	// wrapped pairs have a seal block of their own, which holds the installation of the root's encryption context. The changes of the
+	// rings are audited once the emitter exists (audit.KeyRing).
 	kr := audit.NewKeyRing(s.name)
 	sb, err := sealer.Open(ctx, sealer.Options{Keys: a.routed, Items: a.store.Items, Installation: sealer.InstallationPrefix + a.installation, Site: s.name,
-		Tokens: tokens, Observe: kr.Observe})
+		Tokens: anchorPurposes, Observe: kr.Observe})
 	if err != nil {
 		return nil, err
 	}
 	s.closers = append(s.closers, sb.Stop)
+	wb, err := sealer.OpenWrapped(ctx, sealer.WrappedOptions{Keys: a.routed, Items: a.store.Items, Site: s.name, LocalInstallation: a.installation,
+		Installation: a.f.rootInstallation, Purposes: wrappedPurposes, Observe: kr.Observe})
+	if err != nil {
+		return nil, err
+	}
+	s.closers = append(s.closers, wb.Stop)
 	if err := a.openTransport(); err != nil {
 		return nil, err
 	}
@@ -424,7 +527,14 @@ func (a *app) openSigning(ctx context.Context, s *siteApp, bundle string) (*sign
 	kr.Attach(auditor)
 	// The records of the changes go out in the background: the closers wait for them before the transport stops.
 	s.closers = append(s.closers, kr.Wait)
-	return &signing{blocks: sb, auditor: auditor, keyRing: kr}, nil
+	g := &signing{blocks: sb, wrapped: wb, auditor: auditor, keyRing: kr, identityHeader: wb.Tokens}
+	if login {
+		g.clientAssertion = wb.Tokens
+		if anchor {
+			g.clientAssertion = sb.Tokens
+		}
+	}
+	return g, nil
 }
 
 // loadSite loads one site on its own (decision 0039, D4): its file, its bundle, its keys and rings, its issuers. The result is the
@@ -511,14 +621,13 @@ func (a *app) assemble(ctx context.Context, sa *siteApp, doc []byte, serve bool)
 	if err != nil {
 		return err
 	}
-	signer, identity, err := signin.Signers(sg.blocks.Tokens)
-	if err != nil {
-		return err
+	// Every issuer verify-only: the site makes no client assertion, and no token block has a ring for one.
+	signer := signin.Signer{}
+	if sg.clientAssertion != nil {
+		signer = signin.Signer{Tokens: sg.clientAssertion, Purpose: signin.PurposeClientAssertion, HostKeys: a.hostKeys[sa.name][signin.PurposeClientAssertion]}
 	}
-	if !sf.HasLoginIssuer() {
-		// Every issuer is verify-only: the site makes no client assertion, and the token block has no ring for one.
-		signer = signin.Signer{}
-	}
+	identity := signin.Signer{Tokens: sg.identityHeader, Purpose: signin.PurposeIdentityHeader, Typ: core.IdentityType,
+		HostKeys: a.hostKeys[sa.name][signin.PurposeIdentityHeader]}
 	// One exchange client for each issuer that people sign in at (decision 0034): a session's exchange and refresh go to its own
 	// issuer. A verify-only issuer has no client and no exchange (decision 0040).
 	issuers := map[string]core.Issuer{}
@@ -537,13 +646,15 @@ func (a *app) assemble(ctx context.Context, sa *siteApp, doc []byte, serve bool)
 	if err != nil {
 		return err
 	}
-	sa.core, sa.signer, sa.ident, sa.tokens = c, signer, identity, sg.blocks.Tokens
+	sa.core, sa.signer, sa.ident, sa.tokens = c, signer, identity, sg.tokens()
 	if !serve {
 		return nil
 	}
-	// The rings' Reconcile loop (decision 0038, R6 A): an idle site activates a pre-published key and drops a retired one on time.
-	// The authorizer runs none: a frozen function has no clock.
-	sa.runners = append(sa.runners, reconcileLoop(sa.tokens, ReconcileEvery, ReconcileJitter))
+	// The rings' Reconcile loop (decision 0038, R6 A): an idle site activates a pre-published key and drops a retired one on time. A
+	// server only moves the states: it makes no pair (decision 0052). The authorizer runs none: a frozen function has no clock.
+	for _, t := range sa.tokens {
+		sa.runners = append(sa.runners, reconcileLoop(t, ReconcileEvery, ReconcileJitter))
+	}
 	var is []signin.Issuer
 	for _, i := range sf.Issuers {
 		if !i.CanLogin() {

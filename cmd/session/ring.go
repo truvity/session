@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"os/signal"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -20,7 +21,6 @@ import (
 	tokenv1 "github.com/truvity/atoom/blocks/token/gen/atoom/token/v1alpha1"
 	"github.com/truvity/atoom/blocks/token/gen/atoom/token/v1alpha1/tokenv1alpha1connect"
 
-	"github.com/truvity/session/internal/signin"
 	"github.com/truvity/session/internal/site"
 )
 
@@ -98,6 +98,9 @@ func ring(args []string, w io.Writer) error {
 	if err := f.required(); err != nil {
 		return err
 	}
+	if err := f.wrappedRequired(); err != nil {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	a := &app{f: f}
@@ -146,23 +149,22 @@ func ring(args []string, w io.Writer) error {
 			continue
 		}
 		if op == "revoke" {
-			if err := ringRevoke(ctx, sg.blocks.Tokens, purposeName, kid, w); err != nil {
-				return err
+			tokens := sg.tokensFor(purposeName)
+			if tokens == nil {
+				return fmt.Errorf("ring revoke: the site %q has no ring for the purpose %q", name, purposeName)
 			}
-			if slices.Contains(a.noSpare.Purposes(name), purposeName) {
-				_, _ = fmt.Fprintf(w, "%s has no spare slot: it signs nothing until a key is bound again (a new key in %s, then a restart)\n",
-					purposeName, signin.SlotName(purposeName, signin.SlotA))
-			}
-			return nil
+			// The revocation is the ring's, and the token server tells the seal block of the pair to refuse it (RevokeWrapped): the
+			// next signature already uses the next pair, and the next generation is made by `session mint`.
+			return ringRevoke(ctx, tokens, purposeName, kid, w)
 		}
 		if len(names) > 1 {
 			_, _ = fmt.Fprintf(w, "SITE %s\n", name)
 		}
-		if err := ringShow(ctx, sg.blocks.Tokens, w); err != nil {
-			failed = append(failed, fmt.Errorf("site %s: %w", name, err))
-			continue
+		for _, t := range sg.tokens() {
+			if err := ringShow(ctx, t, w); err != nil {
+				failed = append(failed, fmt.Errorf("site %s: %w", name, err))
+			}
 		}
-		ringNoSpare(w, a.noSpare.Purposes(name))
 	}
 	return errors.Join(failed...)
 }
@@ -174,7 +176,7 @@ func ringShow(ctx context.Context, tokens tokenv1alpha1connect.TokenServiceClien
 		return fmt.Errorf("ring show: %w", err)
 	}
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "PURPOSE\tSLOT\tSTATE\tSINCE\tSIGNS\tKID")
+	_, _ = fmt.Fprintln(tw, "PURPOSE\tSLOT\tGENERATION\tSTATE\tSINCE\tSIGNS\tKID")
 	for _, r := range res.Msg.GetRings() {
 		for _, k := range r.GetKeys() {
 			signs := ""
@@ -186,21 +188,17 @@ func ringShow(ctx context.Context, tokens tokenv1alpha1connect.TokenServiceClien
 				slot = "-"
 			}
 			since := time.UnixMilli(k.GetStateSinceUnixMs()).UTC().Format(time.RFC3339)
-			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", r.GetPurpose(), slot, stateName(k.GetState()), since, signs, k.GetKid())
+			gen := "-"
+			if k.GetSource() == tokenv1.KeySource_KEY_SOURCE_WRAPPED_PAIR {
+				gen = strconv.FormatUint(k.GetGeneration(), 10)
+			}
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.GetPurpose(), slot, gen, stateName(k.GetState()), since, signs, k.GetKid())
 		}
 		if r.GetSigningKid() == "" {
-			_, _ = fmt.Fprintf(tw, "%s\t-\t-\t-\tnone\tthis node holds no active key: it signs nothing\n", r.GetPurpose())
+			_, _ = fmt.Fprintf(tw, "%s\t-\t-\t-\t-\tnone\tthis node holds no active key: it signs nothing\n", r.GetPurpose())
 		}
 	}
 	return tw.Flush()
-}
-
-// ringNoSpare says, under the table, which rings have no spare slot (decision 0050): rotation is refused for them, and a revoked key
-// leaves the purpose with no signing key until a key is bound again.
-func ringNoSpare(w io.Writer, purposes []string) {
-	for _, p := range purposes {
-		_, _ = fmt.Fprintf(w, "%s: %s; a revoked key leaves it with no signing key until a key is bound\n", p, signin.MessageNoSpare(p))
-	}
 }
 
 // ringRevoke revokes one kid of a ring purpose, at once and for good. The block refuses a purpose with no ring and a kid that is

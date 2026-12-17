@@ -24,9 +24,6 @@ const (
 	// DriverSocket is a key driver that runs as a process of its own and is reached over a UNIX socket (--key-socket): atoom's
 	// key/software or key/yubikeypiv thin main. session is one more client of it, and holds no key itself (decision 0044).
 	DriverSocket = "socket"
-	// DriverNone is not a driver: `--key SLOT=none` leaves the spare slot of a signing purpose unbound (decision 0050). It is read
-	// before the drivers (signin.SplitNoSpare), so the key drivers never meet it; ParseKeyChoicesOn refuses it with a message.
-	DriverNone = "none"
 )
 
 // KeySlot is one key of the installation as --key names it: the key port's purpose that is declared to a driver, and the slot name
@@ -124,8 +121,6 @@ func ParseKeyChoicesOn(values []string, slots []KeySlot, def string) (map[string
 			if key != "" && site == "" && len(of) > 1 {
 				return nil, fmt.Errorf("--key %q: a key is one site's: name the site, SITE/%s=awskms:KEY", v, slot)
 			}
-		case DriverNone:
-			return nil, fmt.Errorf("--key %q: none is only for the spare slot (-b) of a signing purpose, and the host reads it before the key drivers", v)
 		default:
 			return nil, fmt.Errorf("--key %q: unknown key driver %q (software, awskms or socket)", v, driver)
 		}

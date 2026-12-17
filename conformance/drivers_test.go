@@ -18,7 +18,6 @@ import (
 	"github.com/truvity/session/internal/atoomx"
 	"github.com/truvity/session/internal/sealer"
 	"github.com/truvity/session/internal/sealer/sealertest"
-	"github.com/truvity/session/internal/signin"
 	"github.com/truvity/session/internal/storetest"
 )
 
@@ -32,6 +31,9 @@ type drivers struct {
 	items    storev1alpha1connect.ItemServiceClient
 	keys     *atoomx.KeySet
 	wrapping keyv1alpha1connect.KeyStoreServiceClient
+	// root is the installation's root of the wrapped rings (decision 0052): the double of AWS KMS, in the process. The sockets hold the
+	// wrapping key only; the root is a KMS key, and the key driver over a socket that holds one is a deployment's.
+	root *sealertest.Root
 	// mem is the double, nil on a socket.
 	mem  *storetest.Store
 	down *atomic.Bool // makes the store's calls fail unavailable: the store double's Down, or the client's interceptor on a socket
@@ -52,7 +54,7 @@ func openDrivers(t *testing.T, installation string, sites ...string) *drivers {
 	t.Helper()
 	slots := siteSlots(sites)
 	if storeSock, keySock, on := socketDrivers(t); on {
-		d := &drivers{down: &atomic.Bool{}}
+		d := &drivers{down: &atomic.Bool{}, root: sealertest.NewRoot(t)}
 		hold := connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
 			return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
 				if d.down.Load() {
@@ -70,7 +72,7 @@ func openDrivers(t *testing.T, installation string, sites ...string) *drivers {
 		d.wrapping = d.keys.For(sealer.WrappingPurpose(sealertest.Installation))
 		return d
 	}
-	d := &drivers{mem: storetest.New(nil)}
+	d := &drivers{mem: storetest.New(nil), root: sealertest.NewRoot(t)}
 	items, stop := d.mem.Client()
 	t.Cleanup(stop)
 	d.items, d.down = items, &d.mem.Down
@@ -114,4 +116,6 @@ func emptyStore(t *testing.T, items storev1alpha1connect.ItemServiceClient) {
 	}
 }
 
-func siteSlots(sites []string) []atoomx.KeySlot { return signin.KeySlots(sites...) }
+// siteSlots are the key slots of the sites' own keys: none. The sites of the suite are on wrapped rings, which hold no key of the key
+// port (decision 0052); only the anchor client-assertion key of a site that is on one would be a slot.
+func siteSlots(_ []string) []atoomx.KeySlot { return nil }

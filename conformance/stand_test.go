@@ -21,11 +21,9 @@ import (
 	"testing"
 	"time"
 
-	"connectrpc.com/connect"
 	authv3 "github.com/envoyproxy/go-control-plane/envoy/service/auth/v3"
 	"google.golang.org/grpc"
 
-	tokenv1 "github.com/truvity/atoom/blocks/token/gen/atoom/token/v1alpha1"
 	"github.com/truvity/atoom/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
 	"github.com/truvity/atoom/store/gen/atoom/store/v1alpha1/storev1alpha1connect"
 
@@ -109,25 +107,15 @@ type stand struct {
 
 func (st *stand) ringNow() time.Time { return time.Now().Add(time.Duration(st.ringAhead.Load())) }
 
-// rotate rotates both signing purposes to their b slots, as a deployment does: a replica restarts with the spare slots current,
-// the new keys are published for Lead, then sign; the old keys retire after Overlap and stay in the JWKS for Retain.
+// rotate moves the rings to their next generation, as time does in a deployment (decision 0052): the minter runs once the next
+// generation is due (mint-ahead before it starts), the new keys are published, and when the generation's interval has passed the
+// servers sign with it; the earlier generation stays in the key set for Retain.
 func (st *stand) rotate(t *testing.T) {
 	t.Helper()
-	b, err := sealertest.TokensOn(t, sealertest.Options{Keys: st.keys, Items: st.ringItems, Wrapping: st.wrapping, Clock: st.ringNow,
-		Purposes: signin.TokenPurposes("docs", signin.CurrentSlots{signin.PurposeClientAssertion: signin.SlotB, signin.PurposeIdentityHeader: signin.SlotB})})
-	if err != nil {
-		t.Fatal(err)
-	}
-	reconcile := func() {
-		if _, err := b.Tokens.Reconcile(context.Background(), connect.NewRequest(&tokenv1.ReconcileRequest{})); err != nil {
-			t.Fatal(err)
-		}
-	}
-	lead := max(signin.FiguresOf(signin.PurposeClientAssertion).Lead, signin.FiguresOf(signin.PurposeIdentityHeader).Lead)
-	st.ringAhead.Add(int64(lead))
-	reconcile()
-	st.ringAhead.Add(int64(signin.FiguresOf(signin.PurposeIdentityHeader).Overlap))
-	reconcile()
+	st.ringAhead.Add(int64(2 * time.Hour))
+	st.drivers.root.Mint(t, sealertest.Site, st.ringItems, sealertest.Purposes(sealertest.Site, true, false), st.ringNow)
+	// The servers read the ring at every signature, so they sign with the new generation as soon as the clock reaches its start.
+	st.ringAhead.Add(int64(signin.Interval))
 }
 
 // records is the writer of the driver of JSON lines: what the stand's emitter delivered, one record a line.
@@ -262,8 +250,8 @@ func newStand(t *testing.T, kc *kctest.Keycloak, cfgs ...standConfig) *stand {
 	st.drivers = openDrivers(t, "docs", "docs")
 	items, keys := st.drivers.items, st.drivers.keys
 	st.keys, st.wrapping, st.ringItems = keys, st.drivers.wrapping, items
-	blocks, err := sealertest.TokensOn(t, sealertest.Options{Keys: keys, Purposes: signin.TokenPurposes("docs", nil), Items: items, Wrapping: st.wrapping,
-		Clock: st.ringNow})
+	blocks, err := sealertest.TokensOn(t, sealertest.Options{Keys: keys, Purposes: sealertest.Purposes(sealertest.Site, true, false), Items: items, Wrapping: st.wrapping,
+		Root: st.drivers.root, Clock: st.ringNow})
 	if err != nil {
 		t.Fatal(err)
 	}

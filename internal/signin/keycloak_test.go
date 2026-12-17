@@ -10,7 +10,6 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -18,20 +17,15 @@ import (
 	"testing"
 	"time"
 
-	"connectrpc.com/connect"
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/go-jose/go-jose/v4"
 
-	tokenv1 "github.com/truvity/atoom/blocks/token/gen/atoom/token/v1alpha1"
-	"github.com/truvity/atoom/key/awskms"
 	"github.com/truvity/atoom/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
 	"github.com/truvity/atoom/store/gen/atoom/store/v1alpha1/storev1alpha1connect"
 
 	"github.com/truvity/session/core"
-	"github.com/truvity/session/internal/atoomx"
 	"github.com/truvity/session/internal/exchange"
 	"github.com/truvity/session/internal/kctest"
-	"github.com/truvity/session/internal/kmstest"
 	"github.com/truvity/session/internal/sealer"
 	"github.com/truvity/session/internal/sealer/sealertest"
 	"github.com/truvity/session/internal/signin"
@@ -57,7 +51,7 @@ type stand struct {
 	// The rings: their store, the keys of the slots, the wrapping key, and how far their clock runs ahead of the wall clock, so
 	// that a test can start a second replica of the node and move the rings through a rotation (decision 0038).
 	ringItems storev1alpha1connect.ItemServiceClient
-	ringKeys  *atoomx.KeySet
+	ringRoot  *sealertest.Root
 	wrapping  keyv1alpha1connect.KeyStoreServiceClient
 	ringAhead atomic.Int64
 	signer    signin.Signer
@@ -71,24 +65,29 @@ func (st *stand) handlerSigner(t *testing.T) signin.Signer {
 
 func (st *stand) ringNow() time.Time { return time.Now().Add(time.Duration(st.ringAhead.Load())) }
 
-// replica starts a second instance of the node, on the same keys and rings, with the current slots given: a restart of a
-// replica with --signing-slot.
-func (st *stand) replica(t *testing.T, current signin.CurrentSlots) *sealer.Block {
+// replica starts a second server of the node, on the same root and rings.
+func (st *stand) replica(t *testing.T) *sealer.Block {
 	t.Helper()
-	b, err := sealertest.TokensOn(t, sealertest.Options{Keys: st.ringKeys, Purposes: signin.TokenPurposes("docs", current), Items: st.ringItems,
-		Wrapping: st.wrapping, Clock: st.ringNow})
+	b, err := sealertest.TokensOn(t, sealertest.Options{Purposes: sealertest.Purposes(sealertest.Site, true, false), Items: st.ringItems,
+		Wrapping: st.wrapping, Root: st.ringRoot, Clock: st.ringNow, NoMint: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return b
 }
 
+// mint is one run of `session mint` at the rings' clock.
+func (st *stand) mint(t *testing.T) {
+	t.Helper()
+	st.ringRoot.Mint(t, sealertest.Site, st.ringItems, sealertest.Purposes(sealertest.Site, true, false), st.ringNow)
+}
+
 // standConfig is what a test may change in its stand: the API audiences of the realm, the route table, and the key drivers
-// (both purposes on the in-process KMS double when kms is set, else in key files).
+// (the root on the in-process KMS double the test gives, else a fresh one).
 type standConfig struct {
 	audiences []string
 	routes    []core.Route
-	kms       *kmstest.KMS
+	root      *sealertest.Root
 	// jwksURL declares the client at Keycloak with the site's /_session/jwks by URL, instead of its key inline (decision 0038).
 	jwksURL bool
 }
@@ -157,28 +156,13 @@ func newStand(t *testing.T, opts ...func(*standConfig)) *stand {
 	mem := storetest.New(nil)
 	items, stopItems := mem.Client()
 	t.Cleanup(stopItems)
-	keyDir := t.TempDir()
-	if err := os.Chmod(keyDir, 0o700); err != nil { //nolint:gosec // G302: a directory needs its x bit // the key driver wants its state directory private
-		t.Fatal(err)
+	st.ringRoot = cfg.root
+	if st.ringRoot == nil {
+		st.ringRoot = sealertest.NewRoot(t)
 	}
-	var keyFlags []string
-	if cfg.kms != nil {
-		keyFlags = []string{"client-assertion-a=awskms", "identity-header-a=awskms:" + cfg.kms.AddKey("")}
-		cfg.kms.AddKey("alias/session/docs/client-assertion-a")
-	}
-	choices, err := atoomx.ParseKeyChoices(keyFlags, signin.KeySlots("docs"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	keys, err := atoomx.OpenKeys(atoomx.KeyOptions{Slots: signin.KeySlots("docs"), Choices: choices, StateDir: keyDir,
-		AliasPrefix: "session", Installation: "docs", KMS: func() (awskms.API, error) { return cfg.kms, nil }})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(keys.Stop)
-	st.ringItems, st.ringKeys, st.wrapping = items, keys, sealertest.Wrapping(t)
-	blocks, err := sealertest.TokensOn(t, sealertest.Options{Keys: keys, Purposes: signin.TokenPurposes("docs", nil), Items: items, Wrapping: st.wrapping,
-		Clock: st.ringNow})
+	st.ringItems, st.wrapping = items, sealertest.Wrapping(t)
+	blocks, err := sealertest.TokensOn(t, sealertest.Options{Purposes: sealertest.Purposes(sealertest.Site, true, false), Items: items, Wrapping: st.wrapping,
+		Root: st.ringRoot, Clock: st.ringNow})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -709,18 +693,19 @@ func TestTheIdentityHeaderVerifiesWithTheJWKS(t *testing.T) {
 	}
 }
 
-// Both keys on AWS KMS (atoom's key/awskms over the in-process KMS double; no AWS is called): Keycloak takes the client
-// assertion signed in KMS, whose kid is the key ARN and the fingerprint, for PAR, the code and the token exchange; the identity
-// header verifies with the JWKS; the JWKS publishes the two KMS keys.
-func TestKeysOnAWSKMSAgainstKeycloak(t *testing.T) {
-	fake := kmstest.New()
-	st := newStand(t, exchangeRoutes, func(c *standConfig) { c.kms = fake })
+// Both rings wrapped under a root in AWS KMS (the in-process KMS double; no AWS is called): Keycloak takes the client assertion,
+// whose kid is the pair's thumbprint, for PAR, the code and the token exchange; the identity header verifies with the JWKS; the JWKS
+// publishes the two ring keys; KMS signs nothing, and the root is called only to make the pairs and to open them.
+func TestWrappedRingsUnderAKMSRootAgainstKeycloak(t *testing.T) {
+	root := sealertest.NewRoot(t)
+	fake := root.KMS
+	st := newStand(t, exchangeRoutes, func(c *standConfig) { c.root = root })
 	set := st.jwks(t)
 	if len(set.Keys) != 2 {
 		t.Fatalf("jwks %+v", set)
 	}
 	for _, k := range set.Keys {
-		if !strings.HasPrefix(k.KeyID, "arn:aws:kms:") || k.Algorithm != "ES256" {
+		if strings.Contains(k.KeyID, ":") || k.Algorithm != "ES256" {
 			t.Fatalf("key %+v", k)
 		}
 	}
@@ -731,8 +716,8 @@ func TestKeysOnAWSKMSAgainstKeycloak(t *testing.T) {
 	if id == "" {
 		t.Fatal("no session")
 	}
-	if fake.Signs.Load() == signs {
-		t.Fatal("the client assertion was not signed in KMS")
+	if fake.Signs.Load() != signs {
+		t.Fatal("KMS signed: a wrapped pair signs in the process")
 	}
 	d := st.check(t, id, "/api/billing/x")
 	if d.Outcome != core.Allow || !strings.HasPrefix(d.Set["authorization"], "Bearer ") {
@@ -766,9 +751,9 @@ func assertionKid(t *testing.T, s signin.Signer) string {
 	return sig.Signatures[0].Protected.KeyID
 }
 
-// Decision 0038: a client declared at Keycloak with the site's JWKS URL signs in, exchanges and refreshes across a rotation of
-// client-assertion, with no failed token request. The new key is published (pre_published) before it signs; Keycloak reads
-// the JWKS again when an assertion names the new kid.
+// Decisions 0038 and 0052: a client declared at Keycloak with the site's JWKS URL signs in, exchanges and refreshes across the
+// daily rotation of client-assertion, with no failed token request. The next generation's key is published (the minter's run) before
+// it signs; Keycloak reads the JWKS again when an assertion names the new kid.
 func TestARotationOfTheClientAssertionAgainstKeycloak(t *testing.T) {
 	st := newStand(t, exchangeRoutes, func(c *standConfig) { c.jwksURL = true })
 	b := st.browser(t)
@@ -779,32 +764,27 @@ func TestARotationOfTheClientAssertionAgainstKeycloak(t *testing.T) {
 	}
 	old := assertionKid(t, st.handlerSigner(t))
 
-	// The restart onto the spare slot: the new key is in the JWKS, the old one still signs.
-	next := st.replica(t, signin.CurrentSlots{signin.PurposeClientAssertion: signin.SlotB})
+	// The minter runs ahead of the day's end: the new keys are in the JWKS, the old ones still sign.
+	next := st.replica(t)
 	nextClient, _, err := signin.Signers(next.Tokens)
 	if err != nil {
 		t.Fatal(err)
 	}
 	f := signin.FiguresOf(signin.PurposeClientAssertion)
+	st.ringAhead.Add(int64(signin.Interval - signin.MintAhead + time.Minute))
+	st.mint(t)
 	st.ringAhead.Add(int64(signin.JWKSCopyAge)) // past the served copy
-	if got := len(st.jwks(t).Keys); got != 3 {
-		t.Fatalf("JWKS after the restart: %d keys, want the two client keys and the identity key", got)
+	if got := len(st.jwks(t).Keys); got != 4 {
+		t.Fatalf("JWKS after the minter's run: %d keys, want the two rings' two generations", got)
 	}
 	if assertionKid(t, nextClient) != old {
-		t.Fatal("the new key signs before its lead")
+		t.Fatal("the new key signs before its generation starts")
 	}
-	// After Lead and Overlap the new key signs on every replica; the old one is retiring, still published.
-	st.ringAhead.Add(int64(f.Lead))
-	if _, err := next.Tokens.Reconcile(context.Background(), connect.NewRequest(&tokenv1.ReconcileRequest{})); err != nil {
-		t.Fatal(err)
-	}
-	st.ringAhead.Add(int64(f.Overlap))
-	if _, err := next.Tokens.Reconcile(context.Background(), connect.NewRequest(&tokenv1.ReconcileRequest{})); err != nil {
-		t.Fatal(err)
-	}
+	// When the day ends the new key signs on every replica; the old one stays published for Retain.
+	st.ringAhead.Add(int64(signin.Interval))
 	fresh := assertionKid(t, st.handlerSigner(t))
 	if fresh == old {
-		t.Fatal("the old key still signs after Lead and Overlap")
+		t.Fatal("the old key still signs after the generation's end")
 	}
 	// Keycloak reads a client's JWKS again on an unknown kid at most once every 10 seconds; it read it at the sign-in.
 	time.Sleep(11 * time.Second)
@@ -814,10 +794,8 @@ func TestARotationOfTheClientAssertionAgainstKeycloak(t *testing.T) {
 		t.Fatalf("refresh and exchange with the new key: %+v %s", d, d.Body)
 	}
 	// After Retain the old key leaves the JWKS; the session goes on.
-	st.ringAhead.Add(int64(f.Retain))
-	if _, err := next.Tokens.Reconcile(context.Background(), connect.NewRequest(&tokenv1.ReconcileRequest{})); err != nil {
-		t.Fatal(err)
-	}
+	st.ringAhead.Add(int64(f.Retain + signin.JWKSCopyAge))
+	st.mint(t)
 	set := st.jwks(t)
 	if len(set.Keys) != 2 || len(set.Key(old)) != 0 || len(set.Key(fresh)) != 1 {
 		t.Fatalf("JWKS after Retain: %v", set.Keys)

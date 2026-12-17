@@ -2,11 +2,13 @@ package signin_test
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/x509"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -20,27 +22,25 @@ import (
 	"github.com/truvity/atoom/blocks/token"
 	tokenv1 "github.com/truvity/atoom/blocks/token/gen/atoom/token/v1alpha1"
 	"github.com/truvity/atoom/common/refusal"
-	keyv1 "github.com/truvity/atoom/key/gen/atoom/key/v1alpha1"
 	"github.com/truvity/atoom/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
 
 	"github.com/truvity/session/core"
-	"github.com/truvity/session/internal/atoomx"
 	"github.com/truvity/session/internal/sealer"
 	"github.com/truvity/session/internal/sealer/sealertest"
 	"github.com/truvity/session/internal/signin"
 	"github.com/truvity/session/internal/storetest"
 )
 
-// Decision 0038, R3: the figures are constants, held here to their inputs: CacheMaxAge at least the JWKS's max-age and the skew
-// (and an edge copy for the identity header), TokenLifetime at least the longest lifetime and the skew, Lead at least
-// CacheMaxAge, Retain at least TokenLifetime. R4: Bootstrap 0, Overlap 10 minutes, AtOnce and Confirm off.
+// Decision 0038, R3, as decision 0052 keeps it: the figures are constants, held here to their inputs: CacheMaxAge at least the JWKS's
+// max-age and the skew (and an edge copy for the identity header), TokenLifetime at least the longest lifetime and the skew, Lead at
+// least CacheMaxAge, Retain at least TokenLifetime. Overlap is atoom's default for a wrapped ring: none.
 func TestTheFiguresHoldTheirInputs(t *testing.T) {
 	lifetime := map[string]time.Duration{signin.PurposeClientAssertion: signin.ClientAssertionLifetime, signin.PurposeIdentityHeader: core.DefaultIdentityLifetime}
 	cache := map[string]time.Duration{signin.PurposeClientAssertion: signin.JWKSMaxAge + signin.ClockSkew,
 		signin.PurposeIdentityHeader: signin.JWKSMaxAge + signin.EdgeCopy + signin.ClockSkew}
 	want := map[string]signin.Figures{
-		signin.PurposeClientAssertion: {TokenLifetime: 2 * time.Minute, CacheMaxAge: 6 * time.Minute, Lead: 10 * time.Minute, Retain: 10 * time.Minute, Overlap: 10 * time.Minute},
-		signin.PurposeIdentityHeader:  {TokenLifetime: 2 * time.Minute, CacheMaxAge: 11 * time.Minute, Lead: 15 * time.Minute, Retain: 10 * time.Minute, Overlap: 10 * time.Minute},
+		signin.PurposeClientAssertion: {TokenLifetime: 2 * time.Minute, CacheMaxAge: 6 * time.Minute, Lead: 10 * time.Minute, Retain: 10 * time.Minute},
+		signin.PurposeIdentityHeader:  {TokenLifetime: 2 * time.Minute, CacheMaxAge: 11 * time.Minute, Lead: 15 * time.Minute, Retain: 10 * time.Minute},
 	}
 	for _, p := range signin.RingPurposes {
 		f := signin.FiguresOf(p)
@@ -50,87 +50,52 @@ func TestTheFiguresHoldTheirInputs(t *testing.T) {
 		if f.TokenLifetime < lifetime[p]+signin.ClockSkew || f.CacheMaxAge < cache[p] || f.Lead < f.CacheMaxAge || f.Retain < f.TokenLifetime {
 			t.Errorf("%s: %+v does not hold its inputs", p, f)
 		}
+		if f.Lead > signin.MintAhead || f.TokenLifetime >= signin.Interval {
+			t.Errorf("%s: %+v does not fit the interval %v and the mint-ahead %v", p, f, signin.Interval, signin.MintAhead)
+		}
 	}
 	if signin.JWKSMaxAge != 300*time.Second {
 		t.Fatalf("the JWKS's max-age changed (%v): change the figures with it", signin.JWKSMaxAge)
 	}
-	ps := signin.TokenPurposes("docs", signin.CurrentSlots{signin.PurposeIdentityHeader: signin.SlotB})
+	// Decision 0052: a generation lasts a day; the next is made just under a day ahead (atoom wants the mint-ahead below the interval).
+	if signin.Interval != 24*time.Hour || signin.MintAhead != 23*time.Hour {
+		t.Fatalf("interval %v mint-ahead %v", signin.Interval, signin.MintAhead)
+	}
+	ps := signin.WrappedPurposes("docs", "root-docs", true, false)
 	if len(ps) != 2 || ps[0].Name != signin.PurposeClientAssertion || ps[1].Name != signin.PurposeIdentityHeader {
 		t.Fatalf("purposes %+v", ps)
 	}
 	for _, p := range ps {
 		r := p.Ring
-		if r == nil || !slices.Equal(r.Slots, []string{p.Name + "-docs-a", p.Name + "-docs-b"}) || r.Bootstrap != 0 || r.Overlap != 10*time.Minute || r.AtOnce || r.Confirm {
+		if r == nil || len(r.Slots) != 0 || r.Current != "" || r.Bootstrap != 0 || r.Overlap != 0 || r.AtOnce || r.Confirm || r.Wrapped == nil || p.Class != token.ClassWorking {
 			t.Fatalf("%s: ring %+v", p.Name, r)
 		}
 	}
-	if ps[0].Ring.Current != "client-assertion-docs-a" || ps[1].Ring.Current != "identity-header-docs-b" {
-		t.Fatalf("current %s %s", ps[0].Ring.Current, ps[1].Ring.Current)
-	}
-	var names []string
-	for _, d := range signin.Purposes("docs") {
-		names = append(names, d.Name)
-	}
-	if strings.Join(names, " ") != "client-assertion-docs-a client-assertion-docs-b identity-header-docs-a identity-header-docs-b" {
-		t.Fatalf("key purposes %v", names)
-	}
 }
 
-func TestTheSigningSlotAndKeyFlags(t *testing.T) {
-	one := []string{"docs"}
-	got, err := signin.ParseSigningSlots([]string{"client-assertion=b", "identity-header=a"}, one)
-	if err != nil || got["docs"][signin.PurposeClientAssertion] != "b" || got["docs"][signin.PurposeIdentityHeader] != "a" {
-		t.Fatalf("%v %v", got, err)
-	}
-	for _, bad := range [][]string{{"client-assertion"}, {"client-assertion=c"}, {"wrapping=a"}, {"client-assertion-a=a"},
-		{"client-assertion=a", "client-assertion=b"}, {"wiki/client-assertion=a"}, {"docs/client-assertion=a", "docs/client-assertion=b"}} {
-		if _, err := signin.ParseSigningSlots(bad, one); err == nil {
-			t.Errorf("%q: accepted", bad)
-		}
-	}
-	// Decision 0039, D5: without SITE/ a value is every site's, with it one site's, and the site's own wins.
-	two, err := signin.ParseSigningSlots([]string{"client-assertion=b", "wiki/client-assertion=a", "wiki/identity-header=b"}, []string{"docs", "wiki"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if two["docs"][signin.PurposeClientAssertion] != "b" || two["wiki"][signin.PurposeClientAssertion] != "a" ||
-		two["wiki"][signin.PurposeIdentityHeader] != "b" || two["docs"][signin.PurposeIdentityHeader] != "" {
-		t.Fatalf("the slots of two sites: %v", two)
-	}
-	if err := signin.CheckKeyFlags([]string{"client-assertion-a=awskms", "identity-header-b=awskms:alias/x", "wrapping=awskms", "docs/identity-header-a=awskms"}); err != nil {
-		t.Fatal(err)
-	}
-	for _, bad := range []string{"identity-header=awskms", "docs/identity-header=awskms"} {
-		err = signin.CheckKeyFlags([]string{bad})
-		if err == nil || !strings.Contains(err.Error(), "identity-header-a and identity-header-b") || !strings.Contains(err.Error(), "0038") {
-			t.Fatalf("a bare purpose %q: %v", bad, err)
-		}
-	}
-}
-
-// Decision 0039, D6: the key port's names of the slots carry the site, with a dash, never a dot; the longest, at a site of 32
+// Decision 0039, D6: the key port's name of an anchor key carries the site, with a dash, never a dot; the longest, at a site of 32
 // characters, is 51 characters; and no name belongs to two sites.
-func TestTheSlotNamesCarryTheSite(t *testing.T) {
+func TestTheAnchorNamesCarryTheSite(t *testing.T) {
 	long := strings.Repeat("a", 32)
-	if n := signin.Slot(signin.PurposeClientAssertion, long, signin.SlotB); len(n) != 51 || strings.Contains(n, ".") {
-		t.Fatalf("the longest slot name %q (%d)", n, len(n))
+	if n := signin.AnchorPurpose(long); len(n) != 51 || strings.Contains(n, ".") {
+		t.Fatalf("the longest anchor name %q (%d)", n, len(n))
 	}
 	seen := map[string]string{}
 	for _, site := range []string{"a", "a-a", "a-b", "b", "client-assertion", "docs"} {
 		for _, d := range signin.Purposes(site) {
 			if other, dup := seen[d.Name]; dup {
-				t.Fatalf("the name %q is the slot of %q and of %q", d.Name, other, site)
+				t.Fatalf("the name %q is the key of %q and of %q", d.Name, other, site)
 			}
 			seen[d.Name] = site
 		}
 	}
 }
 
-// ringStand is one site's keys and store, and a clock the test moves; each instance is a replica of the node session/test,
-// started with the current slots it is given, as a restart with --signing-slot would.
+// ringStand is one site's root, store and wrapping key, and a clock the test moves. The minter runs when the test says (mint, as
+// `session mint` does); each replica is a server of the node session/test.
 type ringStand struct {
 	t        *testing.T
-	keys     *atoomx.KeySet
+	root     *sealertest.Root
 	mem      *storetest.Store
 	wrapping keyv1alpha1connect.KeyStoreServiceClient
 	at       atomic.Int64 // the clock, Unix nanoseconds
@@ -140,22 +105,24 @@ type ringStand struct {
 
 func newRingStand(t *testing.T) *ringStand {
 	t.Helper()
-	dir := t.TempDir()
-	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: the key driver wants its state directory private
-		t.Fatal(err)
-	}
-	keys, err := atoomx.OpenKeys(atoomx.KeyOptions{Slots: signin.KeySlots("docs"), StateDir: dir, AliasPrefix: "session", Installation: "docs"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(keys.Stop)
-	r := &ringStand{t: t, keys: keys, mem: storetest.New(nil), wrapping: sealertest.Wrapping(t)}
-	r.at.Store(time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC).UnixNano())
+	r := &ringStand{t: t, root: sealertest.NewRoot(t), mem: storetest.New(nil), wrapping: sealertest.Wrapping(t)}
+	// Generations are the days of the clock (atoom's interval is aligned to it), and the next one is made from an hour into the day (the
+	// mint-ahead is 23 hours): half past midnight is a time with the one generation, so that a test sees the next one made.
+	r.at.Store(day0.Add(30 * time.Minute).UnixNano())
 	return r
 }
 
+// day0 is the midnight that starts the first generation of the tests.
+var day0 = time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+
 func (r *ringStand) now() time.Time          { return time.Unix(0, r.at.Load()).UTC() }
 func (r *ringStand) advance(d time.Duration) { r.at.Add(int64(d)) }
+
+// goTo moves the clock to a time of the nth day after day0.
+func (r *ringStand) goTo(day int, d time.Duration) {
+	r.at.Store(day0.AddDate(0, 0, day).Add(d).UnixNano())
+}
+
 func (r *ringStand) observe(_ context.Context, e token.Event) {
 	if e.Action != token.EventRing {
 		return
@@ -165,7 +132,7 @@ func (r *ringStand) observe(_ context.Context, e token.Event) {
 	r.facts = append(r.facts, e)
 }
 
-// changes are the ring changes reported so far for a purpose, as "change:state[:reason]".
+// changes are the ring changes the servers reported so far for a purpose, as "change:state[:reason]".
 func (r *ringStand) changes(p string) []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -182,53 +149,35 @@ func (r *ringStand) changes(p string) []string {
 	return out
 }
 
-// replica is one instance of the node.
+// mint is one run of `session mint` at the clock: the generations that are due are made.
+func (r *ringStand) mint() {
+	r.t.Helper()
+	items, stop := r.mem.Client()
+	r.t.Cleanup(stop)
+	r.root.Mint(r.t, sealertest.Site, items, sealertest.Purposes(sealertest.Site, true, false), r.now)
+}
+
+// replica is one server of the node.
 type replica struct {
 	blocks   *sealer.Block
 	client   signin.Signer
 	identity signin.Signer
 }
 
-func (r *ringStand) start(current signin.CurrentSlots) *replica {
+func (r *ringStand) start() *replica {
 	r.t.Helper()
 	items, stop := r.mem.Client()
 	r.t.Cleanup(stop)
-	b, err := sealertest.TokensOn(r.t, sealertest.Options{Keys: r.keys, Purposes: signin.TokenPurposes("docs", current), Items: items, Wrapping: r.wrapping,
-		Observe: r.observe, Clock: r.now})
+	b, wrapped, err := sealertest.Both(r.t, sealertest.Options{Purposes: sealertest.Purposes(sealertest.Site, true, false), Items: items, Wrapping: r.wrapping,
+		Root: r.root, Observe: r.observe, Clock: r.now, NoMint: true})
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	c, i, err := signin.Signers(b.Tokens)
+	c, i, err := signin.Signers(wrapped)
 	if err != nil {
 		r.t.Fatal(err)
 	}
 	return &replica{blocks: b, client: c, identity: i}
-}
-
-// slotKid is the kid of the key a slot holds: the key port's key_id.
-func (r *ringStand) slotKid(p, letter string) string {
-	r.t.Helper()
-	sp := signin.Slot(p, "docs", letter)
-	res, err := r.keys.For(sp).PublicKey(context.Background(), connect.NewRequest(&keyv1.PublicKeyRequest{Purpose: sp}))
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	return res.Msg.GetKeyId()
-}
-
-// slotJWK is the public key a slot holds, as a JWK with its kid: what a deployment registers at an inline-key issuer.
-func (r *ringStand) slotJWK(p, letter string) jose.JSONWebKey {
-	r.t.Helper()
-	sp := signin.Slot(p, "docs", letter)
-	res, err := r.keys.For(sp).PublicKey(context.Background(), connect.NewRequest(&keyv1.PublicKeyRequest{Purpose: sp}))
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	pub, err := x509.ParsePKIXPublicKey(res.Msg.GetSpkiDer())
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	return jose.JSONWebKey{Key: pub, KeyID: res.Msg.GetKeyId(), Algorithm: "ES256", Use: "sig"}
 }
 
 // signedKid signs with the signer and answers the kid of the header.
@@ -267,186 +216,179 @@ func kids(set jose.JSONWebKeySet) []string {
 	return out
 }
 
-func reconcile(t *testing.T, r *replica) {
+// ringKids are the kids a purpose's ring holds, in the ring's order.
+func ringKids(t *testing.T, r *replica, p string) []string {
 	t.Helper()
-	if _, err := r.client.Tokens.Reconcile(context.Background(), connect.NewRequest(&tokenv1.ReconcileRequest{})); err != nil {
+	res, err := r.client.Tokens.Ring(context.Background(), connect.NewRequest(&tokenv1.RingRequest{Purposes: []string{p}}))
+	if err != nil {
 		t.Fatal(err)
 	}
+	var out []string
+	for _, k := range res.Msg.GetRings()[0].GetKeys() {
+		out = append(out, k.GetKid())
+	}
+	return out
 }
 
-// The migration (decision 0038): the first start on a store with no ring makes the current slot's key active by the shortcut,
-// with the kid it had before, and publishes no key of the spare slot until its slot is current.
-func TestAMigrationOntoAnEmptyRingKeepsTheKid(t *testing.T) {
+// The first run of the minter makes the first generation of each ring; a server then signs with it at once, and the key set holds
+// one key for each purpose. A second run changes nothing.
+func TestTheMinterMakesTheFirstGenerationAndARunIsIdempotent(t *testing.T) {
 	r := newRingStand(t)
-	a := r.start(nil)
-	for _, p := range signin.RingPurposes {
-		if got := r.changes(p); !slices.Equal(got, []string{"joined:active:shortcut"}) {
-			t.Fatalf("%s: %v", p, got)
-		}
+	r.mint()
+	a := r.start()
+	set := keySet(t, a)
+	if len(set.Keys) != 2 {
+		t.Fatalf("JWKS %v", kids(set))
 	}
-	ca, ia := r.slotKid(signin.PurposeClientAssertion, "a"), r.slotKid(signin.PurposeIdentityHeader, "a")
-	if got := kids(keySet(t, a)); !slices.Equal(got, []string{ca, ia}) {
-		t.Fatalf("JWKS %v, want the a slots' keys %s %s", got, ca, ia)
+	ca, ia := signedKid(t, a.client), signedKid(t, a.identity)
+	if ca == ia || !slices.Contains(kids(set), ca) || !slices.Contains(kids(set), ia) {
+		t.Fatalf("signed with %s %s, JWKS %v", ca, ia, kids(set))
 	}
-	if signedKid(t, a.client) != ca || signedKid(t, a.identity) != ia {
-		t.Fatal("the migration changed a kid")
+	r.mint()
+	if got := kids(keySet(t, a)); !slices.Equal(got, kids(set)) {
+		t.Fatalf("a second run of the minter changed the key set: %v then %v", kids(set), got)
 	}
-	if jwk, err := a.identity.JWK(context.Background()); err != nil || jwk.KeyID != ia {
-		t.Fatalf("JWK %v %v", jwk.KeyID, err)
+	b := r.start()
+	if signedKid(t, b.client) != ca || signedKid(t, b.identity) != ia {
+		t.Fatal("a restart changed a kid")
 	}
-	// A restart with no key change finds the keys active: nothing changes.
-	r.start(nil)
-	if got := r.changes(signin.PurposeIdentityHeader); len(got) != 1 {
-		t.Fatalf("a restart changed the ring: %v", got)
-	}
-	if !slices.Contains(r.mem.Keys(), "test/token-ring/client-assertion") || !slices.Contains(r.mem.Keys(), "test/token-ring/identity-header") {
-		t.Fatalf("the rings are not in the store under test/token-ring/: %v", r.mem.Keys())
+	if !slices.Contains(r.mem.Keys(), "test/token-ring-wrapped/client-assertion") || !slices.Contains(r.mem.Keys(), "test/token-ring-wrapped/identity-header") {
+		t.Fatalf("the rings are not in the store under test/token-ring-wrapped/: %v", r.mem.Keys())
 	}
 }
 
-// A scheduled rotation (R2 B): a restart with the spare slot current publishes the new key for Lead while the old key signs, then
-// signs with the new key; the old key stays in the JWKS for Overlap and Retain, then leaves it. A header signed by the old key
-// verifies against the JWKS until it expires; the Reconcile loop moves an idle ring.
-func TestARotationToTheSpareSlot(t *testing.T) {
+// A server with no generation to sign with refuses, and does not make one: it holds no right to.
+func TestAServerDoesNotMakeAGeneration(t *testing.T) {
+	r := newRingStand(t)
+	a := r.start()
+	_, err := a.identity.Sign(context.Background(), map[string]any{"sub": "alice"})
+	if connect.CodeOf(err) == 0 || err == nil {
+		t.Fatalf("a server with no generation signed: %v", err)
+	}
+	if len(r.root.KMS.RootCalls()) != 0 {
+		t.Fatalf("a server called the root: %+v", r.root.KMS.RootCalls())
+	}
+}
+
+// The rotation is a day: a minter run mint-ahead before the next generation starts publishes its key, the old key signs until the
+// day ends, then the new one signs, the old stays in the key set for Retain, and then leaves it. A header signed by the old key
+// verifies against the key set fetched after the rotation.
+func TestARotationIsADayWithTheNextKeyPublishedAhead(t *testing.T) {
 	for _, p := range signin.RingPurposes {
 		t.Run(p, func(t *testing.T) {
 			r := newRingStand(t)
-			old := r.start(nil)
+			r.mint()
+			a := r.start()
 			signer := func(rp *replica) signin.Signer {
 				if p == signin.PurposeClientAssertion {
 					return rp.client
 				}
 				return rp.identity
 			}
-			ka, kb := r.slotKid(p, "a"), r.slotKid(p, "b")
-			oldToken, err := signer(old).Sign(context.Background(), map[string]any{"sub": "alice"})
+			f := signin.FiguresOf(p)
+			oldToken, err := signer(a).Sign(context.Background(), map[string]any{"sub": "alice"})
 			if err != nil {
 				t.Fatal(err)
 			}
-			f := signin.FiguresOf(p)
-			// The rolling restart onto b: both replicas run, one of each release.
-			r.advance(time.Minute)
-			next := r.start(signin.CurrentSlots{p: signin.SlotB})
-			published := func(rp *replica) []string {
-				var out []string
-				for _, k := range kids(keySet(t, rp)) {
-					if k == ka || k == kb {
-						out = append(out, k)
-					}
-				}
-				return out
+			first := signedKid(t, signer(a))
+			if got := ringKids(t, a, p); !slices.Equal(got, []string{first}) {
+				t.Fatalf("one generation: %v", got)
 			}
-			if got := published(next); !slices.Equal(got, []string{ka, kb}) {
-				t.Fatalf("after the restart: JWKS %v", got)
+			// An hour into the day, a mint-ahead before it ends: the minter makes the next generation, and its key is published, not signing.
+			r.goTo(0, signin.Interval-signin.MintAhead+time.Minute)
+			r.mint()
+			got := ringKids(t, a, p)
+			if len(got) != 2 || got[0] != first {
+				t.Fatalf("after the minter's run: %v", got)
 			}
-			if signedKid(t, signer(next)) != ka || signedKid(t, signer(old)) != ka {
-				t.Fatal("the new key signs before its lead")
+			second := got[1]
+			if signedKid(t, signer(a)) != first {
+				t.Fatal("the next key signs before its generation starts")
 			}
-			r.advance(f.Lead - time.Second)
-			if signedKid(t, signer(next)) != ka {
-				t.Fatal("the new key signs before its lead")
+			if set := kids(keySet(t, a)); !slices.Contains(set, first) || !slices.Contains(set, second) {
+				t.Fatalf("JWKS %v lacks a key of the ring %v", set, got)
 			}
-			r.advance(time.Second)
-			reconcile(t, next) // the loop of an idle site
-			if signedKid(t, signer(next)) != kb {
-				t.Fatal("the new key does not sign after its lead")
+			// The day ends: the new key signs, the old one stays published for Retain.
+			r.goTo(1, 5*time.Minute)
+			if signedKid(t, signer(a)) != second {
+				t.Fatal("the next generation does not sign after its start")
 			}
-			// The old replica still signs with the old key during the overlap: its current slot is a.
-			if signedKid(t, signer(old)) != ka {
-				t.Fatal("the old replica stopped signing with its key inside the overlap")
+			if set := kids(keySet(t, a)); !slices.Contains(set, first) || !slices.Contains(set, second) {
+				t.Fatalf("JWKS after the switch %v", set)
 			}
-			r.advance(f.Overlap)
-			reconcile(t, next)
-			if got := published(next); !slices.Equal(got, []string{ka, kb}) {
-				t.Fatalf("retiring: JWKS %v", got)
-			}
-			// After the overlap the old replica signs with the node's active key, b, until it is replaced.
-			if signedKid(t, signer(old)) != kb {
-				t.Fatal("the old replica signs with a retired key")
-			}
-			// The header the old key signed verifies against the JWKS fetched now (an app's view), until it expires.
 			if p == signin.PurposeIdentityHeader {
-				set := keySet(t, next)
 				sig, err := jose.ParseSignedCompact(oldToken, []jose.SignatureAlgorithm{jose.ES256})
 				if err != nil {
 					t.Fatal(err)
 				}
-				if _, err := sig.Verify(set.Key(ka)[0]); err != nil {
+				set := keySet(t, a)
+				if keys := set.Key(first); len(keys) != 1 {
+					t.Fatalf("the old key is not published: %v", kids(set))
+				} else if _, err := sig.Verify(keys[0]); err != nil {
 					t.Fatalf("the old header does not verify against the JWKS: %v", err)
 				}
 			}
-			r.advance(f.Retain)
-			reconcile(t, next)
-			if got := published(next); !slices.Equal(got, []string{kb}) {
-				t.Fatalf("after Retain: JWKS %v", got)
-			}
-			want := []string{"joined:active:shortcut", "joined:pre_published", "activated:active", "retired:retiring", "dropped:dropped"}
-			if got := r.changes(p); !slices.Equal(got, want) {
-				t.Fatalf("changes %v, want %v (one fact for each change, whichever replica made it)", got, want)
-			}
-			// The dropped key never joins again, whatever a replica's slots hold.
-			r.start(nil)
-			if signedKid(t, signer(next)) != kb || slices.Contains(published(next), ka) {
-				t.Fatal("a dropped key came back")
+			r.goTo(1, f.Retain+5*time.Minute)
+			if set := kids(keySet(t, a)); slices.Contains(set, first) {
+				t.Fatalf("after Retain the old key is still published: %v", set)
 			}
 		})
 	}
 }
 
-// A compromise (R2 B): restart onto the spare slot, then revoke the compromised kid. The revocation leaves no key active, so the
-// new key becomes active by the shortcut at the next call: no gap, no wait for Lead. The revoked key signs no more, at once, on
-// every replica.
-func TestACompromiseIsSwitchThenRevokeWithNoGap(t *testing.T) {
+// A compromise: revoke the compromised kid (`session ring revoke`), then run the minter (`session mint`) again. The revoked key leaves
+// the key set and signs no more, at once, on every replica; the next generation is published but has not started, so nothing signs
+// until the minter replaces the revoked pair under the same generation, which then signs at once (atoom's shortcut): a gap of the
+// time between the two commands, not of a day. The revocation goes through the seal block of the wrapped pairs, which the token
+// server alone calls.
+func TestACompromiseIsRevokedThenReplacedByTheMinter(t *testing.T) {
 	r := newRingStand(t)
-	old := r.start(nil)
+	r.mint()
+	one, two := r.start(), r.start()
 	p := signin.PurposeIdentityHeader
-	ka, kb := r.slotKid(p, "a"), r.slotKid(p, "b")
-	next := r.start(signin.CurrentSlots{p: signin.SlotB})
-	if signedKid(t, next.identity) != ka {
-		t.Fatal("the spare key signs before its lead")
-	}
-	res, err := next.identity.Tokens.Revoke(context.Background(), connect.NewRequest(&tokenv1.RevokeRequest{Purpose: p, Kid: ka}))
+	first := signedKid(t, one.identity)
+	res, err := one.identity.Tokens.Revoke(context.Background(), connect.NewRequest(&tokenv1.RevokeRequest{Purpose: p, Kid: first}))
 	if err != nil || !res.Msg.GetChanged() {
 		t.Fatalf("revoke: %v", err)
 	}
-	if signedKid(t, next.identity) != kb || signedKid(t, old.identity) != kb {
-		t.Fatal("a gap after the revocation, or the revoked key still signs")
+	for _, rp := range []*replica{one, two} {
+		_, err := rp.identity.Sign(context.Background(), map[string]any{"sub": "alice"})
+		if connect.CodeOf(err) != connect.CodeUnavailable {
+			t.Fatalf("the revoked key, or no refusal, after the revocation: %v", err)
+		}
 	}
-	if got := kids(keySet(t, next)); slices.Contains(got, ka) {
-		t.Fatalf("the revoked key is published: %v", got)
+	if set := kids(keySet(t, one)); slices.Contains(set, first) {
+		t.Fatalf("the revoked key is published: %v", set)
 	}
-	if got := r.changes(p); !slices.Contains(got, "revoked:revoked") || !slices.Contains(got, "activated:active:shortcut") {
+	if got := r.changes(p); !slices.Contains(got, "revoked:revoked") {
 		t.Fatalf("changes %v", got)
 	}
-	// A revoke of a kid the ring does not hold is recorded, so that the key never joins; a second revoke changes nothing.
-	res, err = next.identity.Tokens.Revoke(context.Background(), connect.NewRequest(&tokenv1.RevokeRequest{Purpose: p, Kid: "kid-not-yet-seen"}))
-	if err != nil || !res.Msg.GetChanged() {
-		t.Fatalf("revoke of an unknown kid: %v", err)
+	// The minter makes the replacement pair under the same generation: every replica signs with it at once, and the other purpose's
+	// key did not change.
+	other := signedKid(t, one.client)
+	r.mint()
+	for _, rp := range []*replica{one, two} {
+		if k := signedKid(t, rp.identity); k == first {
+			t.Fatal("the revoked key signs again")
+		}
 	}
-	if res, err = next.identity.Tokens.Revoke(context.Background(), connect.NewRequest(&tokenv1.RevokeRequest{Purpose: p, Kid: ka})); err != nil || res.Msg.GetChanged() {
+	if signedKid(t, one.client) != other {
+		t.Fatal("a revocation of one purpose changed the other's key")
+	}
+	if set := kids(keySet(t, one)); slices.Contains(set, first) {
+		t.Fatalf("the revoked key is published again: %v", set)
+	}
+	// A second revoke changes nothing.
+	if res, err = one.identity.Tokens.Revoke(context.Background(), connect.NewRequest(&tokenv1.RevokeRequest{Purpose: p, Kid: first})); err != nil || res.Msg.GetChanged() {
 		t.Fatalf("a second revoke: %v", err)
-	}
-	// Revoking first and restarting second also works, with a gap: nothing signs until the restart.
-	r2 := newRingStand(t)
-	only := r2.start(nil)
-	if _, err := only.client.Tokens.Revoke(context.Background(), connect.NewRequest(&tokenv1.RevokeRequest{Purpose: signin.PurposeClientAssertion,
-		Kid: r2.slotKid(signin.PurposeClientAssertion, "a")})); err != nil {
-		t.Fatal(err)
-	}
-	_, err = only.client.Sign(context.Background(), map[string]any{"sub": "x"})
-	if reason, _ := refusal.Reason(err); connect.CodeOf(err) != connect.CodeUnavailable || reason != token.ReasonNotActive {
-		t.Fatalf("a revoked key with no other: %v", err)
-	}
-	r2.start(signin.CurrentSlots{signin.PurposeClientAssertion: signin.SlotB})
-	if signedKid(t, only.client) != r2.slotKid(signin.PurposeClientAssertion, "b") {
-		t.Fatal("the restart onto the spare slot does not sign")
 	}
 }
 
 // A ring that cannot be read fails every signature and key set closed: unavailable, reason ring.
 func TestARingThatCannotBeReadFailsClosed(t *testing.T) {
 	r := newRingStand(t)
-	a := r.start(nil)
+	r.mint()
+	a := r.start()
 	r.mem.Down.Store(true)
 	for _, s := range []signin.Signer{a.client, a.identity} {
 		_, err := s.Sign(context.Background(), map[string]any{"sub": "alice"})
@@ -459,11 +401,9 @@ func TestARingThatCannotBeReadFailsClosed(t *testing.T) {
 	}
 }
 
-// R6 A: /_session/jwks is served from a copy at most JWKSCopyAge old. A revocation leaves the served JWKS within that time; a key
-// set that cannot be read is a 503, never an older copy.
-func TestTheJWKSCopyIsAtMostTenSecondsOld(t *testing.T) {
-	r := newRingStand(t)
-	a := r.start(nil)
+// jwksHandler is the sign-in handler of a replica, with the signers it is given.
+func jwksHandler(t *testing.T, r *ringStand, a *replica, client, identity signin.Signer) *http.ServeMux {
+	t.Helper()
 	items, stop := storetest.New(nil).Client()
 	t.Cleanup(stop)
 	c, err := core.New(core.Options{Items: items, Seal: a.blocks.Sealer, Audit: &events{}, Rules: core.Rules{Site: "docs", Host: "docs.example.test",
@@ -473,12 +413,22 @@ func TestTheJWKSCopyIsAtMostTenSecondsOld(t *testing.T) {
 	}
 	fake := newFakeIssuer(t, false, http.StatusOK)
 	h, err := signin.New(context.Background(), signin.Options{Core: c, Issuers: []signin.Issuer{{ID: "corp", Label: "Corp", URL: fake.srv.URL,
-		ClientID: "session-docs"}}, Signer: a.client, Identity: &a.identity, Now: r.now})
+		ClientID: "session-docs"}}, Signer: client, Identity: &identity, Now: r.now})
 	if err != nil {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
 	h.Register(mux)
+	return mux
+}
+
+// R6 A: /_session/jwks is served from a copy at most JWKSCopyAge old. A revocation leaves the served JWKS within that time; a key
+// set that cannot be read is a 503, never an older copy.
+func TestTheJWKSCopyIsAtMostTenSecondsOld(t *testing.T) {
+	r := newRingStand(t)
+	r.mint()
+	a := r.start()
+	mux := jwksHandler(t, r, a, a.client, a.identity)
 	served := func() (int, []string, string) {
 		reads := r.mem.LinearGets.Load()
 		w := httptest.NewRecorder()
@@ -491,7 +441,10 @@ func TestTheJWKSCopyIsAtMostTenSecondsOld(t *testing.T) {
 		}
 		return w.Code, kids(set), read
 	}
-	ia := r.slotKid(signin.PurposeIdentityHeader, "a")
+	// A next generation is published, so that revoking the signing key leaves another to sign: the served copy then differs.
+	r.advance(signin.Interval - signin.MintAhead + time.Minute)
+	r.mint()
+	ia := signedKid(t, a.identity)
 	code, got, read := served()
 	if code != http.StatusOK || !slices.Contains(got, ia) || read != "ring" {
 		t.Fatalf("%d %v %s", code, got, read)
@@ -517,5 +470,49 @@ func TestTheJWKSCopyIsAtMostTenSecondsOld(t *testing.T) {
 	r.mem.Down.Store(true)
 	if code, _, _ = served(); code != http.StatusServiceUnavailable {
 		t.Fatalf("a ring that cannot be read: %d", code)
+	}
+}
+
+// Decision 0052, "the switch": the keys of the retired slots are published for one release as host keys, beside the ring's, so that an
+// issuer that read the old key set still verifies. They sign nothing, and a kid that is both is published once.
+func TestTheKeysOfTheRetiredSlotsArePublishedBesideTheRing(t *testing.T) {
+	r := newRingStand(t)
+	r.mint()
+	a := r.start()
+	pub, err := a.identity.JWK(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	retired, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader) // any P-256 key stands for the key a retired slot held
+	if err != nil {
+		t.Fatal(err)
+	}
+	spki, err := x509.MarshalPKIXPublicKey(&retired.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := []*tokenv1.HostKey{{Kid: "retired-slot-key", Algorithm: "ES256", SpkiDer: spki}}
+	client, identity := a.client, a.identity
+	client.HostKeys, identity.HostKeys = host, host
+	mux := jwksHandler(t, r, a, client, identity)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "https://docs.example.test"+core.PathJWKS, nil))
+	var set jose.JSONWebKeySet
+	if err := json.Unmarshal(w.Body.Bytes(), &set); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("%d %v", w.Code, err)
+	}
+	got := kids(set)
+	if !slices.Contains(got, "retired-slot-key") || !slices.Contains(got, pub.KeyID) {
+		t.Fatalf("JWKS %v lacks the retired key or the ring's", got)
+	}
+	seen := map[string]int{}
+	for _, k := range got {
+		seen[k]++
+		if seen[k] > 1 {
+			t.Fatalf("the kid %s is published twice: %v", k, got)
+		}
+	}
+	if kid := signedKid(t, identity); kid == "retired-slot-key" {
+		t.Fatal("a host key signed")
 	}
 }

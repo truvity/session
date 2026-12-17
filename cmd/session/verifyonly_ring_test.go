@@ -18,11 +18,11 @@ func TestTheRingCommandsSkipTheClientAssertionOfAVerifyOnlySite(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(show.String()), "\n")
-	if len(lines) != 2 || !strings.HasPrefix(lines[0], "PURPOSE") || !strings.Contains(lines[1], "identity-header-docs-a") ||
+	if len(lines) != 2 || !strings.HasPrefix(lines[0], "PURPOSE") || !strings.HasPrefix(lines[1], "identity-header ") ||
 		strings.Contains(show.String(), "client-assertion") {
 		t.Fatalf("show:\n%s", show.String())
 	}
-	if got := signingKeyRecords(t, out.String()); strings.Join(got, ",") != "identity-header joined reconcile" {
+	if got := signingKeyRecords(t, out.String()); len(got) != 0 {
 		t.Fatalf("the start's records: %v", got)
 	}
 	// A ring that is not there cannot be revoked.

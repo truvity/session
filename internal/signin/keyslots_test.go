@@ -17,155 +17,72 @@ func slotNamesOf(slots []atoomx.KeySlot) string {
 	return strings.Join(n, " ")
 }
 
-// A site declares only the purposes it uses: the identity header's two slots always, the client assertion's two when the site has
-// an issuer people sign in at. The sites come in the order of their names.
-func TestKeySlotsForDeclaresOnlyTheUsedPurposes(t *testing.T) {
-	got := slotNamesOf(signin.KeySlotsFor(map[string]bool{"robots": false, "docs": true}))
-	want := "client-assertion-docs-a client-assertion-docs-b identity-header-docs-a identity-header-docs-b identity-header-robots-a identity-header-robots-b"
-	if got != want {
-		t.Fatalf("slots:\n%s\nwant\n%s", got, want)
+// Decision 0052: the wrapped rings hold no key of the key port. The one signing key a site declares is the anchor client-assertion
+// key, named by --anchor-client-assertion, one slot a site, in the order the sites are given.
+func TestKeySlotsAreTheAnchorKeysOfTheSitesNamed(t *testing.T) {
+	if got := slotNamesOf(signin.KeySlots("docs", "wiki")); got != "client-assertion-docs-a client-assertion-wiki-a" {
+		t.Fatalf("slots %q", got)
 	}
-	if got := slotNamesOf(signin.KeySlotsFor(map[string]bool{"docs": true})); got != slotNamesOf(signin.KeySlots("docs")) {
-		t.Fatalf("a login site's slots are KeySlots': %s", got)
+	if got := slotNamesOf(signin.KeySlots()); got != "" {
+		t.Fatalf("no site, slots %q", got)
 	}
-	if got := slotNamesOf(signin.KeySlotsFor(nil)); got != "" {
-		t.Fatalf("no sites, slots %q", got)
+	for _, k := range signin.KeySlots("docs") {
+		if k.Slot != signin.AnchorSlot || k.Site != "docs" {
+			t.Errorf("slot %+v", k)
+		}
 	}
-	for _, k := range signin.KeySlotsFor(map[string]bool{"robots": false}) {
-		if !strings.HasPrefix(k.Slot, signin.PurposeIdentityHeader+"-") || k.Site != "robots" {
-			t.Errorf("a verify-only site's slot: %+v", k)
+	if got := signin.AnchorPurpose("docs"); got != "client-assertion-docs-a" {
+		t.Fatalf("anchor purpose %q", got)
+	}
+}
+
+// The slots decisions 0038 and 0050 named are retired by decision 0052: a deployment that still passes one is refused, in words that
+// say what replaces it; the anchor key, the wrapping key and a value of another kind pass.
+func TestACheckRefusesTheRetiredSlots(t *testing.T) {
+	for _, v := range []string{"client-assertion-b=awskms", "identity-header-a=awskms", "identity-header-b=none", "docs/identity-header-a=awskms",
+		"client-assertion=awskms", "identity-header=software"} {
+		err := signin.CheckKeyFlags([]string{v})
+		if err == nil || !strings.Contains(err.Error(), "retired") {
+			t.Errorf("%s: %v", v, err)
+		}
+	}
+	for _, v := range []string{"wrapping=awskms", "client-assertion-a=awskms", "docs/client-assertion-a=awskms:alias/x", "nothing=software"} {
+		if err := signin.CheckKeyFlags([]string{v}); err != nil {
+			t.Errorf("%s: %v", v, err)
 		}
 	}
 }
 
-// The values of --key that name a signing slot no site declares are dropped, and a SITE/ value of a served site that does not
-// declare the slot is refused; everything else passes through, in order.
-func TestUsedKeyFlags(t *testing.T) {
-	slots := signin.KeySlotsFor(map[string]bool{"docs": true, "robots": false})
-	used, dropped, err := signin.UsedKeyFlags([]string{"wrapping=awskms", "client-assertion-a=awskms", "docs/client-assertion-b=software",
-		"identity-header-a=awskms", "robots/identity-header-b=awskms", "nothing=software"}, slots)
-	if err != nil {
-		t.Fatal(err)
+// A site on wrapped rings declares the identity header's purpose and, with a login issuer that is not on an anchor key, the client
+// assertion's; with the anchor key, the client assertion is a one-slot ring of class anchor and the wrapped purposes name it no more.
+func TestWrappedAndAnchorPurposesDivideTheClientAssertion(t *testing.T) {
+	names := func(site string, login, anchor bool) string {
+		var n []string
+		for _, p := range signin.WrappedPurposes(site, "root-x", login, anchor) {
+			n = append(n, p.Name)
+		}
+		return strings.Join(n, ",")
 	}
-	if !slices.Equal(used, []string{"wrapping=awskms", "client-assertion-a=awskms", "docs/client-assertion-b=software", "identity-header-a=awskms",
-		"robots/identity-header-b=awskms", "nothing=software"}) || len(dropped) != 0 {
-		t.Fatalf("used %v dropped %v", used, dropped)
-	}
-	if _, _, err := signin.UsedKeyFlags([]string{"robots/client-assertion-a=awskms"}, slots); err == nil || !strings.Contains(err.Error(), "verify-only") {
-		t.Fatalf("a client-assertion key of a verify-only site: %v", err)
-	}
-	// An installation of verify-only sites alone: the installation-wide values of the client assertion are leftovers.
-	slots = signin.KeySlotsFor(map[string]bool{"robots": false})
-	used, dropped, err = signin.UsedKeyFlags([]string{"client-assertion-a=awskms", "client-assertion-b=software", "identity-header-a=awskms"}, slots)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(used, []string{"identity-header-a=awskms"}) || !slices.Equal(dropped, []string{"client-assertion-a=awskms", "client-assertion-b=software"}) {
-		t.Fatalf("used %v dropped %v", used, dropped)
-	}
-	// A site that is not served is left for the parser to refuse, as it says.
-	if used, _, err = signin.UsedKeyFlags([]string{"other/client-assertion-a=awskms"}, slots); err != nil || len(used) != 1 {
-		t.Fatalf("used %v: %v", used, err)
-	}
-}
-
-// Decision 0050: `--key SLOT=none` leaves the spare slot b of a signing purpose unbound. It is read before the drivers: what is not
-// none passes through in order, and the purposes with no spare come out by site.
-func TestSplitNoSpare(t *testing.T) {
-	sites := map[string]bool{"docs": true, "robots": false}
-	rest, none, err := signin.SplitNoSpare([]string{"wrapping=awskms", "client-assertion-a=awskms", "client-assertion-b=none",
-		"identity-header-a=awskms"}, sites)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(rest, []string{"wrapping=awskms", "client-assertion-a=awskms", "identity-header-a=awskms"}) {
-		t.Fatalf("rest %v", rest)
-	}
-	// The client assertion is the purpose of the login site only: the verify-only site has no ring for it.
-	if got := none.Purposes("docs"); !slices.Equal(got, []string{signin.PurposeClientAssertion}) || len(none.Purposes("robots")) != 0 {
-		t.Fatalf("no spare: docs %v, robots %v", got, none.Purposes("robots"))
-	}
-
-	_, none, err = signin.SplitNoSpare([]string{"identity-header-b=none", "client-assertion-b=none"}, sites)
-	if err != nil || !slices.Equal(none.Purposes("docs"), signin.RingPurposes) || !slices.Equal(none.Purposes("robots"), []string{signin.PurposeIdentityHeader}) {
-		t.Fatalf("the installation-wide values: %v %v", none, err)
-	}
-
-	// A value with SITE/ is that site's; one without is for every site, and the site's own wins over it.
-	_, none, err = signin.SplitNoSpare([]string{"robots/identity-header-b=none"}, sites)
-	if err != nil || len(none.Purposes("docs")) != 0 || !slices.Equal(none.Purposes("robots"), []string{signin.PurposeIdentityHeader}) {
-		t.Fatalf("SITE/: %v %v", none, err)
-	}
-	rest, none, err = signin.SplitNoSpare([]string{"identity-header-b=none", "docs/identity-header-b=awskms"}, sites)
-	if err != nil || !slices.Equal(rest, []string{"docs/identity-header-b=awskms"}) || len(none.Purposes("docs")) != 0 ||
-		!slices.Equal(none.Purposes("robots"), []string{signin.PurposeIdentityHeader}) {
-		t.Fatalf("the site's own value wins: %v %v %v", rest, none, err)
-	}
-
-	// Nothing is none unless it says so: a forgotten flag still leaves the slot to the drivers, which fail the start for its key.
-	rest, none, err = signin.SplitNoSpare([]string{"client-assertion-a=awskms"}, sites)
-	if err != nil || len(rest) != 1 || len(none.Purposes("docs")) != 0 {
-		t.Fatalf("no none: %v %v %v", rest, none, err)
-	}
-}
-
-func TestSplitNoSpareRefuses(t *testing.T) {
-	sites := map[string]bool{"docs": true, "robots": false}
-	for _, c := range []struct{ value, want string }{
-		{"client-assertion-a=none", "only the spare slot client-assertion-b may be none"},
-		{"identity-header-a=none", "only the spare slot identity-header-b may be none"},
-		{"docs/identity-header-a=none", "must be bound"},
-		{"wrapping=none", "wrapping key can never be none"},
-		{"docs/wrapping=none", "wrapping key can never be none"},
-		{"client-assertion=none", "spare slot of a signing purpose"},
-		{"nothing-b=none", "spare slot of a signing purpose"},
-		{"client-assertion-b=none:KEY", "none takes no key"},
-		{"robots/client-assertion-b=none", "verify-only"},
-		{"other/identity-header-b=none", "not a site this installation serves"},
-	} {
-		if _, _, err := signin.SplitNoSpare([]string{c.value}, sites); err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%s: got %v, want %q", c.value, err, c.want)
+	for _, c := range []struct {
+		login, anchor bool
+		want          string
+	}{{true, false, "client-assertion,identity-header"}, {true, true, "identity-header"}, {false, false, "identity-header"}, {false, true, "identity-header"}} {
+		if got := names("docs", c.login, c.anchor); got != c.want {
+			t.Errorf("login %v anchor %v: %s, want %s", c.login, c.anchor, got, c.want)
 		}
 	}
-	if _, _, err := signin.SplitNoSpare([]string{"identity-header-b=none", "identity-header-b=awskms"}, sites); err == nil || !strings.Contains(err.Error(), "named twice") {
-		t.Errorf("a slot named twice: %v", err)
+	a := signin.AnchorPurposes("docs", true, true)
+	if len(a) != 1 || a[0].Name != signin.PurposeClientAssertion || a[0].Ring.Wrapped != nil || !slices.Equal(a[0].Ring.Slots, []string{"client-assertion-docs-a"}) ||
+		a[0].Ring.Current != "client-assertion-docs-a" {
+		t.Fatalf("anchor purposes %+v", a)
 	}
-}
-
-// A slot left none is declared to no key driver, and the ring of its purpose has the slot a alone, whatever the current slot says.
-func TestAPurposeWithNoSpareHasOneSlot(t *testing.T) {
-	none := signin.NoSpare{"docs": {signin.PurposeClientAssertion: true}}
-	got := slotNamesOf(signin.KeySlotsWith(map[string]bool{"docs": true}, none))
-	if want := "client-assertion-docs-a identity-header-docs-a identity-header-docs-b"; got != want {
-		t.Fatalf("slots:\n%s\nwant\n%s", got, want)
+	if len(signin.AnchorPurposes("docs", true, false)) != 0 || len(signin.AnchorPurposes("docs", false, true)) != 0 {
+		t.Fatal("an anchor purpose where the site is not on an anchor key or has no login issuer")
 	}
-	if got := slotNamesOf(signin.KeySlotsWith(map[string]bool{"docs": true}, nil)); got != slotNamesOf(signin.KeySlots("docs")) {
-		t.Fatalf("no none: %s", got)
-	}
-	for _, p := range signin.TokenPurposesWith("docs", signin.CurrentSlots{signin.PurposeClientAssertion: signin.SlotB}, true, none["docs"]) {
-		slots := strings.Join(p.Ring.Slots, ",")
-		switch p.Name {
-		case signin.PurposeClientAssertion:
-			if slots != "client-assertion-docs-a" || p.Ring.Current != "client-assertion-docs-a" {
-				t.Errorf("client-assertion: slots %s current %s", slots, p.Ring.Current)
-			}
-		default:
-			if slots != "identity-header-docs-a,identity-header-docs-b" {
-				t.Errorf("%s: slots %s", p.Name, slots)
-			}
+	for _, p := range signin.WrappedPurposes("docs", "root-x", true, false) {
+		w := p.Ring.Wrapped
+		if w.Root != "root-x" || w.Scope != "docs" || w.Interval != signin.Interval || w.MintAhead != signin.MintAhead || w.MintAhead >= w.Interval {
+			t.Errorf("%s: %+v", p.Name, w)
 		}
-	}
-}
-
-func TestACurrentSlotThatIsNoneIsRefused(t *testing.T) {
-	none := signin.NoSpare{"docs": {signin.PurposeClientAssertion: true}}
-	cur := map[string]signin.CurrentSlots{"docs": {signin.PurposeClientAssertion: signin.SlotB}, "wiki": {signin.PurposeClientAssertion: signin.SlotB}}
-	err := none.CheckCurrent(cur)
-	if err == nil || !strings.Contains(err.Error(), "no spare slot: bind client-assertion-b to rotate") {
-		t.Fatalf("got %v", err)
-	}
-	cur["docs"] = signin.CurrentSlots{signin.PurposeIdentityHeader: signin.SlotB}
-	if err := none.CheckCurrent(cur); err != nil {
-		t.Fatalf("the identity header has a spare: %v", err)
 	}
 }

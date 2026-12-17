@@ -6,14 +6,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/truvity/session/core"
-	"github.com/truvity/session/internal/atoomx"
 	"github.com/truvity/session/internal/sealer/sealertest"
 	"github.com/truvity/session/internal/signin"
 	"github.com/truvity/session/internal/storetest"
@@ -105,16 +103,7 @@ type testSigners struct {
 
 func newTestSigners(t *testing.T) testSigners {
 	t.Helper()
-	keyDir := t.TempDir()
-	if err := os.Chmod(keyDir, 0o700); err != nil { //nolint:gosec // G302: the key driver wants its state directory private
-		t.Fatal(err)
-	}
-	keys, err := atoomx.OpenKeys(atoomx.KeyOptions{Slots: signin.KeySlots("docs"), StateDir: keyDir, AliasPrefix: "session", Installation: "docs"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(keys.Stop)
-	blocks, err := sealertest.Tokens(t, keys, signin.TokenPurposes("docs", nil))
+	blocks, err := sealertest.Tokens(t, nil, sealertest.Purposes(sealertest.Site, true, false))
 	if err != nil {
 		t.Fatal(err)
 	}

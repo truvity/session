@@ -92,8 +92,8 @@ func newSitesStand(t *testing.T, kc *kctest.Keycloak) (docs, wiki *stand) {
 		st.issuers = []standIssuer{is}
 		st.realm, st.issuer, st.person = is.realm, is.issuer, person
 
-		blocks, err := sealertest.TokensOn(t, sealertest.Options{Keys: keys, Purposes: signin.TokenPurposes(name, nil), Items: items, Wrapping: wrapping,
-			Site: name})
+		blocks, err := sealertest.TokensOn(t, sealertest.Options{Keys: keys, Purposes: sealertest.Purposes(name, true, false), Items: items, Wrapping: wrapping,
+			Root: d.root, Site: name})
 		if err != nil {
 			t.Fatal(err)
 		}

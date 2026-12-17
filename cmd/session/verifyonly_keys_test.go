@@ -4,41 +4,27 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/truvity/atoom/key/awskms"
-
 	"github.com/truvity/session/internal/kmstest"
 )
 
-// A site whose issuers are all verify-only (decision 0040, login: false) never reads its client-assertion keys: it declares
-// no client-assertion slot (signin.KeySlotsFor), openSigning leaves the client assertion's ring out of such a site, and the seal
-// block ensures only the wrapping key and the purposes of the rings it has. So a verify-only site's client-assertion keys, if the
-// deployment still has them, are never named, and the start does not call KMS for them. The control is the login site beside it,
-// whose client-assertion keys are read.
-func TestAVerifyOnlySiteNeverCallsKMSForItsClientAssertionKeys(t *testing.T) {
-	fake := kmstest.New()
-	arns := map[string]string{}
-	arns["alias/session/vendor/wrapping"] = fake.AddAgreementKey("alias/session/vendor/wrapping")
-	// The deployment's keys: all four of the login site, and the identity header's two of the verify-only site. The verify-only
-	// site's client-assertion keys are NOT provisioned.
-	for _, slot := range []string{
-		"docs/client-assertion-a", "docs/client-assertion-b", "docs/identity-header-a", "docs/identity-header-b",
-		"robots/identity-header-a", "robots/identity-header-b",
-	} {
-		alias := "alias/session/" + slot
-		arns[alias] = fake.AddKey(alias)
-	}
-	prev := openKMS
-	openKMS = func(aws.Config, serveFlags) awskms.API { return fake }
-	t.Cleanup(func() { openKMS = prev })
+// A site whose issuers are all verify-only (decision 0040, login: false) has no client assertion, so it has no key for one and no
+// wrapped ring: the minter makes it no generation of one, the start reads no key for it, and the start does not call KMS for it. A login
+// site on an anchor key reads that one key and has no wrapped ring of a client assertion either (decision 0052). The control is that
+// the identity header's rings of both sites are made and read.
+func TestAVerifyOnlySiteNeverCallsKMSForAClientAssertion(t *testing.T) {
+	fake := kmsKeys(t, "alias/session/vendor/wrapping")
+	anchor := fake.AddKey("alias/session/docs/client-assertion-a")
+	// Keys a deployment may still have from before decision 0052: nothing may name them.
+	fake.AddKey("alias/session/robots/client-assertion-a")
+	fake.AddKey("alias/session/docs/identity-header-a")
+	fake.AddKey("alias/session/robots/identity-header-a")
 
 	issuer := discovery(t)
 	a, err := installation(t, map[string]string{
 		"site-docs":   siteFile("docs", "docs.example.test", issuer, ""),
 		"site-robots": robotsSite("robots", "robots.example.test", issuer),
-	}, "--site", "docs", "--site", "robots", "--installation", "vendor",
-		"--key", "wrapping=awskms", "--key", "client-assertion-a=awskms", "--key", "client-assertion-b=awskms",
-		"--key", "identity-header-a=awskms", "--key", "identity-header-b=awskms")
+	}, "--site", "docs", "--site", "robots", "--installation", "vendor", "--anchor-client-assertion", "docs", "--key", "wrapping=awskms",
+		"--key", "docs/client-assertion-a=awskms")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,43 +32,34 @@ func TestAVerifyOnlySiteNeverCallsKMSForItsClientAssertionKeys(t *testing.T) {
 		t.Fatalf("%d sites served", a.table.Served())
 	}
 
-	// named is how many calls of the operations named a key by its alias or by its ARN.
-	named := func(alias string, ops ...string) int {
-		n := 0
-		for _, op := range ops {
-			for id, c := range fake.Calls(op) {
-				if id == alias || id == arns[alias] {
-					n += c
-				}
-			}
-		}
-		return n
-	}
-
-	// No call of any kind names a key of the verify-only site's client assertion, by alias or by anything under its path.
+	// No call of any kind names a key under a path the wrapped rings no longer use, or the verify-only site's client assertion.
 	for _, op := range []string{kmstest.OpDescribeKey, kmstest.OpGetPublicKey, kmstest.OpSign} {
 		for id, c := range fake.Calls(op) {
-			if strings.Contains(id, "robots/client-assertion") {
-				t.Errorf("%s of %s, %d times: the verify-only site's client-assertion key was touched", op, id, c)
+			if strings.Contains(id, "robots/client-assertion") || strings.Contains(id, "identity-header") {
+				t.Errorf("%s of %s, %d times: a key that a wrapped ring does not use was touched", op, id, c)
 			}
 		}
 	}
-	if n := named("alias/session/robots/client-assertion-a", kmstest.OpDescribeKey, kmstest.OpGetPublicKey, kmstest.OpSign) +
-		named("alias/session/robots/client-assertion-b", kmstest.OpDescribeKey, kmstest.OpGetPublicKey, kmstest.OpSign); n != 0 {
-		t.Errorf("%d calls for the verify-only site's client-assertion keys", n)
-	}
-
-	// The control: the login site's client-assertion keys are read, and so are the identity header's keys of both sites.
-	for _, alias := range []string{
-		"alias/session/docs/client-assertion-a", "alias/session/docs/client-assertion-b",
-		"alias/session/docs/identity-header-a", "alias/session/docs/identity-header-b",
-		"alias/session/robots/identity-header-a", "alias/session/robots/identity-header-b",
-	} {
-		if named(alias, kmstest.OpDescribeKey, kmstest.OpGetPublicKey) == 0 {
-			t.Errorf("%s was not read: the double does not see the driver's calls, so the checks above prove nothing", alias)
+	// The control: the anchor key of the login site is read by its ARN, so the double does see the driver's calls.
+	read := 0
+	for _, op := range []string{kmstest.OpDescribeKey, kmstest.OpGetPublicKey} {
+		for id, c := range fake.Calls(op) {
+			if id == anchor || id == "alias/session/docs/client-assertion-a" {
+				read += c
+			}
 		}
 	}
-	if named("alias/session/vendor/wrapping", kmstest.OpDescribeKey) == 0 {
-		t.Error("the wrapping key was not read")
+	if read == 0 {
+		t.Error("the anchor key was not read: the double does not see the driver's calls, so the checks above prove nothing")
+	}
+
+	// The root saw pairs made and opened for the identity header of both sites, and for no client assertion: the login site is on an
+	// anchor key and the other has no client.
+	seen := map[string]bool{}
+	for _, c := range fake.RootCalls() {
+		seen[c.Context["scope"]+"/"+c.Context["purpose"]] = true
+	}
+	if !seen["docs/identity-header"] || !seen["robots/identity-header"] || seen["docs/client-assertion"] || seen["robots/client-assertion"] {
+		t.Errorf("the root's calls by scope and purpose: %v", seen)
 	}
 }

@@ -7,38 +7,26 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 
-	"github.com/truvity/atoom/key/awskms"
-
 	"github.com/truvity/session/core"
-	"github.com/truvity/session/internal/atoomx"
-	"github.com/truvity/session/internal/kmstest"
 	"github.com/truvity/session/internal/sealer/sealertest"
 	"github.com/truvity/session/internal/signin"
+	"github.com/truvity/session/internal/storetest"
 )
 
-// With the identity key on AWS KMS (atoom's key/awskms over the in-process KMS double), the reuse of decision 0016 holds: KMS
-// signs a header once for each session and audience in half its life, not on every check, and the header verifies with the
-// published key. A KMS that cannot be reached is a 503 once a new signature is needed.
-func TestTheIdentityHeaderOnAWSKMSSignsAboutTwiceAMinute(t *testing.T) {
-	fake := kmstest.New()
-	fake.AddKey("alias/session/docs/identity-header-a")
-	choices, err := atoomx.ParseKeyChoices([]string{"client-assertion-a=awskms:" + fake.AddKey(""), "identity-header-a=awskms",
-		"client-assertion-b=awskms:" + fake.AddKey(""), "identity-header-b=awskms:" + fake.AddKey("")}, signin.KeySlots("docs"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	ks, err := atoomx.OpenKeys(atoomx.KeyOptions{Slots: signin.KeySlots("docs"), Choices: choices, AliasPrefix: "session", Installation: "docs",
-		KMS: func() (awskms.API, error) { return fake, nil }})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(ks.Stop)
+// With the identity key on a wrapped ring (decision 0052) the reuse of decision 0016 holds: a header is signed once for each session
+// and audience in half its life, not on every check, and verifies with the published key. The pair is opened by the root once, not
+// on every signature: a check never calls KMS, so a KMS that cannot be reached does not stop a header that is already being served.
+func TestTheIdentityHeaderOnAWrappedRingIsReusedAndCallsTheRootRarely(t *testing.T) {
+	root := sealertest.NewRoot(t)
+	fake := root.KMS
 	ctx := context.Background()
-	b, err := sealertest.Tokens(t, ks, signin.TokenPurposes("docs", nil))
+	items, stop := storetest.New(nil).Client()
+	t.Cleanup(stop)
+	_, wrapped, err := sealertest.Both(t, sealertest.Options{Purposes: sealertest.Purposes("docs", true, false), Items: items, Root: root, Site: "docs"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, identity, err := signin.Signers(b.Tokens)
+	_, identity, err := signin.Signers(wrapped)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +40,6 @@ func TestTheIdentityHeaderOnAWSKMSSignsAboutTwiceAMinute(t *testing.T) {
 		o.Identity = identity
 	})
 	id := e.signInWith(t, time.Time{}, "")
-	signs := fake.Signs.Load()
 	header := func() string {
 		t.Helper()
 		d := e.core.Check(ctx, req("GET", "/api/legacy/x", "Cookie", e.cookie(id)))
@@ -62,6 +49,7 @@ func TestTheIdentityHeaderOnAWSKMSSignsAboutTwiceAMinute(t *testing.T) {
 		return d.Set[core.IdentityHeader]
 	}
 	first := header()
+	calls := len(fake.RootCalls()) // the pair was opened for the first signature
 	sig, err := jose.ParseSignedCompact(first, []jose.SignatureAlgorithm{jose.ES256})
 	if err != nil {
 		t.Fatal(err)
@@ -78,23 +66,27 @@ func TestTheIdentityHeaderOnAWSKMSSignsAboutTwiceAMinute(t *testing.T) {
 			t.Fatal("a new header within half its life")
 		}
 	}
-	if n := fake.Signs.Load() - signs; n != 1 {
-		t.Fatalf("%d KMS Sign calls for 101 checks in 25 s", n)
-	}
-	// A minute of checks, one a second: KMS signs twice.
-	signs = fake.Signs.Load()
+	// A minute of checks, one a second: a new header about twice, and no call to the root for any of them.
+	changed := 0
+	prev := first
 	e.clock.Add(5 * time.Second)
 	for range 60 {
-		header()
+		if h := header(); h != prev {
+			changed++
+			prev = h
+		}
 		e.clock.Add(time.Second)
 	}
-	if n := fake.Signs.Load() - signs; n != 2 {
-		t.Fatalf("%d KMS Sign calls in a minute", n)
+	if changed < 1 || changed > 3 {
+		t.Fatalf("%d new headers in a minute", changed)
 	}
-	// KMS down: a check that needs a new signature is a 503.
+	if n := len(fake.RootCalls()) - calls; n != 0 {
+		t.Fatalf("%d calls to the root for the checks of a minute", n)
+	}
+	// The root cannot be reached: the pair is already open, so the next header is signed all the same.
 	fake.Down.Store(true)
 	e.clock.Add(31 * time.Second)
-	if d := e.core.Check(ctx, req("GET", "/api/legacy/x", "Cookie", e.cookie(id))); d.Outcome != core.Unavailable || d.Reason != "identity" {
+	if d := e.core.Check(ctx, req("GET", "/api/legacy/x", "Cookie", e.cookie(id))); d.Outcome != core.Allow || d.Set[core.IdentityHeader] == "" {
 		t.Fatalf("KMS down: %+v", d)
 	}
 }
