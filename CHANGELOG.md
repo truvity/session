@@ -3,7 +3,7 @@
 What changed in session, newest first. Each entry names the pull request's step of the
 [plan](docs/design.md#16-status-and-next-steps).
 
-## Unreleased
+## v0.5.0 - 2026-12-17
 
 **Breaking for a deployment: the signing keys are daily wrapped pairs under one root key, a new command `session mint` makes them, and `session serve`, `mint` and `authorizer` harden their process and do not start when they cannot.** Record [0052](docs/decisions/0052-session-moves-to-wrapped-signing-rings-under-one-root-key-per-installation.md) (proposed) decides it; this release builds it. The deployment must make a root key and two roles, run `session mint` once and then roll `session serve` ("Upgrade" below).
 
