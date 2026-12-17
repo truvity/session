@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -15,35 +16,20 @@ import (
 	"github.com/truvity/session/internal/audit"
 )
 
-// The catalogue as a writer reads it: the one item, with the release, the policy, the table and the schemas.
+// The catalogue as a writer reads it (audit's AuditCatalogue): the one item, with the release, the policy, the names of the
+// actions and the schemas.
 type catalogueDoc map[string]struct {
-	Release string `json:"release"`
-	Policy  int    `json:"policy"`
-	Table   struct {
-		OCSF    string `json:"ocsf"`
-		Product string `json:"product"`
-		Actions []struct {
-			Name       string `json:"name"`
-			Actor      string `json:"actor"`
-			Class      int    `json:"class"`
-			Activities []struct {
-				ID   int    `json:"id"`
-				Name string `json:"name"`
-			} `json:"activities"`
-			Outcomes []string `json:"outcomes"`
-			Subject  string   `json:"subject"`
-			Policy   string   `json:"policy"`
-			Fields   map[string]struct {
-				Type     string `json:"type"`
-				Required bool   `json:"required"`
-			} `json:"fields"`
-		} `json:"actions"`
-	} `json:"table"`
+	Release string   `json:"release"`
+	Policy  int      `json:"policy"`
+	Actions []string `json:"actions"`
 	Schemas []struct {
 		Name string `json:"name"`
 		JSON string `json:"json"`
 	} `json:"schemas"`
 }
+
+// actionRE is audit's rule for an action name: two or more words joined by dots, a hyphen only inside a word.
+var actionRE = regexp.MustCompile(`^[a-z][a-z0-9_]*(-[a-z0-9_]+)*(\.[a-z][a-z0-9_]*(-[a-z0-9_]+)*)+$`)
 
 func TestTheCommittedCatalogueIsTheTables(t *testing.T) {
 	want, err := audit.Catalogue(audit.CatalogueRelease)
@@ -79,8 +65,62 @@ func TestTheCatalogueRefusesAReleaseThatIsNotAVersion(t *testing.T) {
 	}
 }
 
-// A writer that knows only the catalogue's bytes can check every record session makes: the table it rebuilds from the
-// catalogue's rows and schemas accepts each action, and each record validates against the schema of its action.
+// The catalogue is what audit's loader accepts: the members audit names and no other, the release a semantic version, the policy
+// at least 1, each action once and a dotted name with the product first, and the schemas the shared definitions and one document
+// for each action and nothing else.
+func TestTheCatalogueHasTheShapeOfAuditsAuditCatalogue(t *testing.T) {
+	b, err := audit.Catalogue(audit.CatalogueRelease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw map[string]map[string]json.RawMessage
+	if err := json.Unmarshal(b, &raw); err != nil {
+		t.Fatal(err)
+	}
+	item := raw[audit.CatalogueItem]
+	if len(raw) != 1 || len(item) != 4 {
+		t.Fatalf("items %d, members %d", len(raw), len(item))
+	}
+	for _, m := range []string{"release", "policy", "actions", "schemas"} {
+		if _, ok := item[m]; !ok {
+			t.Errorf("no member %q (and no table, no action_meters)", m)
+		}
+	}
+	var doc catalogueDoc
+	if err := json.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	it := doc[audit.CatalogueItem]
+	if it.Policy < 1 {
+		t.Errorf("policy %d", it.Policy)
+	}
+	if got := strings.Join(it.Actions, " "); got != "session.back-channel-logout session.bearer session.denied session.logout session.refresh "+
+		"session.sign-in session.signing-key session.site-erase session.token-exchange" {
+		t.Errorf("actions: %s", got)
+	}
+	names := map[string]bool{}
+	for _, s := range it.Schemas {
+		if names[s.Name] || !strings.HasPrefix(strings.TrimLeft(s.JSON, " \t\r\n"), "{") || !json.Valid([]byte(s.JSON)) {
+			t.Errorf("schema %q: listed twice or not a JSON object", s.Name)
+		}
+		names[s.Name] = true
+	}
+	if !names[audit.DefsFile] || len(names) != len(it.Actions)+1 {
+		t.Errorf("schemas: %d, want the definitions and %d actions", len(names), len(it.Actions))
+	}
+	for _, a := range it.Actions {
+		if !actionRE.MatchString(a) || !strings.HasPrefix(a, audit.Product+".") {
+			t.Errorf("action %q is not a dotted name of the product", a)
+		}
+		if !names[a+".schema.json"] {
+			t.Errorf("action %q has no schema", a)
+		}
+	}
+}
+
+// A writer that knows only the catalogue's bytes can check every record session makes: the table it builds from the catalogue's
+// schemas accepts each action, and each record validates against the schema of its action. The catalogue holds no rows, so the
+// rows are the code's.
 func TestEveryRecordValidatesAgainstTheCatalogueAlone(t *testing.T) {
 	b, err := audit.Catalogue(audit.CatalogueRelease)
 	if err != nil {
@@ -99,8 +139,8 @@ func TestEveryRecordValidatesAgainstTheCatalogueAlone(t *testing.T) {
 	if !ok {
 		t.Fatal("no item default")
 	}
-	if it.Policy != emitter.PolicyVersion || it.Table.OCSF != emitter.OCSFVersion || it.Table.Product != audit.Product {
-		t.Fatalf("policy %d ocsf %q product %q", it.Policy, it.Table.OCSF, it.Table.Product)
+	if it.Policy != emitter.PolicyVersion {
+		t.Fatalf("policy %d", it.Policy)
 	}
 	files := map[string]string{}
 	for _, s := range it.Schemas {
@@ -109,31 +149,24 @@ func TestEveryRecordValidatesAgainstTheCatalogueAlone(t *testing.T) {
 	if err := emitter.CheckPolicy(files); err != nil {
 		t.Fatal(err)
 	}
+	code, err := audit.Table()
+	if err != nil {
+		t.Fatal(err)
+	}
 	var rows []emitter.Row
-	for _, a := range it.Table.Actions {
-		r := emitter.Row{Name: a.Name, Component: a.Actor, Class: a.Class}
-		for _, act := range a.Activities {
-			r.Activities = append(r.Activities, emitter.Activity{ID: act.ID, Name: act.Name})
-		}
-		for _, o := range a.Outcomes {
-			r.Outcomes = append(r.Outcomes, map[string]emitter.Status{"success": emitter.StatusSuccess, "failure": emitter.StatusFailure}[o])
+	for _, name := range it.Actions {
+		r, ok := code.Row(name)
+		if !ok {
+			t.Fatalf("the catalogue names %q, which is no row of the table", name)
 		}
 		rows = append(rows, r)
-		delete(files, a.Name+".schema.json")
-	}
-	delete(files, emitter.DefsName)
-	if len(files) != 0 {
-		t.Fatalf("schemas of no action: %v", files)
-	}
-	for _, s := range it.Schemas {
-		files[s.Name] = s.JSON
 	}
 	table, err := emitter.NewTable(rows, files)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(table.Names(), " "); got != "back-channel-logout bearer denied logout refresh sign-in signing-key site-erase token-exchange" {
-		t.Fatalf("actions: %s", got)
+	if got, want := strings.Join(table.Names(), " "), strings.Join(code.Names(), " "); got != want {
+		t.Fatalf("actions: %s, the table's: %s", got, want)
 	}
 
 	a := newAuditor(t, &syncBuffer{}, nil)

@@ -209,7 +209,7 @@ func TestREST(t *testing.T) {
 	if err != nil || out.PolicyDocument.Statement[0].Effect != "Deny" || out.Context["error"] != "csrf" {
 		t.Fatalf("csrf: %v %+v", err, out)
 	}
-	if !strings.Contains(s.rec.String(), `"event_code":"denied"`) {
+	if !strings.Contains(s.rec.String(), `"event_code":"session.denied"`) {
 		t.Fatalf("no denied record through the transport: %s", s.rec.String())
 	}
 	out, err = a.HandleREST(ctx, restEvent(t, id, "POST", "/app/x", map[string]string{"Origin": "https://docs.example.test",

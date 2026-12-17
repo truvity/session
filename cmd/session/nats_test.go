@@ -87,7 +87,7 @@ func TestTheSignInRecordLandsOnceOnNATS(t *testing.T) {
 	if err := json.Unmarshal(m.GetPayload(), &rec); err != nil {
 		t.Fatal(err)
 	}
-	if md, _ := rec["metadata"].(map[string]any); md["event_code"] != "sign-in" || md["uid"] != m.GetId() {
+	if md, _ := rec["metadata"].(map[string]any); md["event_code"] != "session.sign-in" || md["uid"] != m.GetId() {
 		t.Fatalf("the record: %s", m.GetPayload())
 	}
 

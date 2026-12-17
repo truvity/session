@@ -75,7 +75,7 @@ site docs: 412 items under docs/ in the table sessions
 dry run: nothing was changed. To erase the site, give the same flags with --confirm docs
 ```
 
-Run it again with `--confirm docs` to erase. It then needs the wrapping key and one audit switch, which it checks before the first delete, and it writes one audit record of the action `site-erase` (the site's name, no person; see the catalogue) and waits until the transport has it. If the record is not accepted the command fails and says that the site **is** erased.
+Run it again with `--confirm docs` to erase. It then needs the wrapping key and one audit switch, which it checks before the first delete, and it writes one audit record of the action `session.site-erase` (the site's name, no person; see the catalogue) and waits until the transport has it. If the record is not accepted the command fails and says that the site **is** erased.
 
 **It refuses**, and changes nothing, when:
 
