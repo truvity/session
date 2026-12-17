@@ -27,7 +27,10 @@ import (
 // generation that is missing, up to now plus signin.MintAhead, as pre_published, and exits 0. It holds the installation's root with
 // the right to make pairs only (GenerateDataKeyPairWithoutPlaintext: --root-key declares the root with encrypt and without decrypt),
 // no wrapping key, no anchor key, no seal block, and no listener: it opens no pair and signs nothing. It is hardened like `session
-// serve` and does not start when a step fails (atoom's record 0049).
+// serve` and does not start when a step fails (atoom's record 0049). It makes one attempt for each ring that is due in a run, with no
+// retry (the KMS client's own retries are off as well, so one request is one call in CloudTrail); a ring that fails is said and the
+// others go on, and the exit status is non-zero when any failed. Each pair it makes is logged with its generation, purpose, site and
+// the KMS request id of the call.
 //
 // It takes the flags of `session serve` for the site, the installation, the store, the source of the site files and the root, and
 // ignores the rest, so that it runs with the service's flags as they are.
@@ -65,7 +68,10 @@ func mint(args []string, w io.Writer) error {
 	return runMint(ctx, f, w)
 }
 
-// runMint is the work of `session mint`, after the hardening; the tests run it.
+// runMint is the work of `session mint`, after the hardening; the tests run it. It makes one attempt for each ring that is due, never
+// a second one in the same run, and it goes on to the next ring when one fails: a failed ring is said (on w and in the log, with the
+// KMS request id of the call when KMS gave one), and the run ends with an error that names every ring that failed, which is the
+// command's non-zero exit. The next run of the scheduler is the retry.
 func runMint(ctx context.Context, f serveFlags, w io.Writer) error {
 	a := &app{f: f, minter: true}
 	defer a.close()
@@ -81,7 +87,8 @@ func runMint(ctx context.Context, f serveFlags, w io.Writer) error {
 	return errors.Join(failed...)
 }
 
-// mintSite makes the missing generations of one site's rings and says which it made.
+// mintSite makes the missing generations of one site's rings and says which it made. A ring is one site and purpose: a ring that
+// fails does not stop the site's other ring, and the errors of the rings that failed are joined.
 func (a *app) mintSite(ctx context.Context, name string, w io.Writer) error {
 	doc := a.legacyDoc
 	if doc == nil {
@@ -98,7 +105,23 @@ func (a *app) mintSite(ctx context.Context, name string, w io.Writer) error {
 	login := sf.HasLoginIssuer()
 	anchor := login && a.anchors[name]
 	purposes := signin.WrappedPurposes(name, sealer.RootPurpose(a.installation), login, anchor)
-	// The token block reports a pair that joined the ring at its start and at each Reconcile: the kids are what was made now.
+	if len(purposes) == 0 {
+		return fmt.Errorf("the site has no wrapped ring (%s)", strings.Join(signin.RingPurposesFor(login), ", "))
+	}
+	var failed []error
+	for _, p := range purposes {
+		if err := a.mintRing(ctx, name, p, w); err != nil {
+			failed = append(failed, fmt.Errorf("purpose %s: %w", p.Name, err))
+		}
+	}
+	return errors.Join(failed...)
+}
+
+// mintRing makes the missing generations of one ring, once: the token block of the minter makes them at its start (atoom's token.New
+// reconciles the ring, and it is the one call that can make a pair), and the ring is read afterwards to say which joined. There is no
+// second Reconcile and no retry: a pair that failed is the next run's, and a pair is made at most once for a generation in a run.
+func (a *app) mintRing(ctx context.Context, name string, p token.Purpose, w io.Writer) error {
+	// The token block reports a pair that joined the ring at its start: the kids are what was made now.
 	var mu sync.Mutex
 	var joined []string
 	observe := func(_ context.Context, e token.Event) {
@@ -109,37 +132,55 @@ func (a *app) mintSite(ctx context.Context, name string, w io.Writer) error {
 		}
 	}
 	m, err := sealer.OpenMinter(ctx, sealer.MinterOptions{Keys: a.routed, Items: a.store.Items, Site: name, Installation: a.f.rootInstallation,
-		Purposes: purposes, Observe: observe})
+		Purposes: []token.Purpose{p}, Observe: observe})
 	if err != nil {
+		a.mintFailed(name, p.Name, w, err)
 		return err
 	}
 	defer m.Stop()
-	// The start made what was missing; Reconcile makes it again, so that a generation the start found made by another minter, or
-	// that joined between the two, is the same pass's (idempotent: a pair is made once for each generation).
-	if _, err := m.Tokens.Reconcile(ctx, connect.NewRequest(&tokenv1.ReconcileRequest{})); err != nil {
-		return fmt.Errorf("reconcile: %w", err)
-	}
 	res, err := m.Tokens.Ring(ctx, connect.NewRequest(&tokenv1.RingRequest{}))
 	if err != nil {
+		a.mintFailed(name, p.Name, w, err)
 		return fmt.Errorf("ring: %w", err)
 	}
+	made := 0
 	for _, r := range res.Msg.GetRings() {
-		made := 0
 		for _, k := range r.GetKeys() {
 			if !slices.Contains(joined, k.GetKid()) {
 				continue
 			}
 			made++
-			_, _ = fmt.Fprintf(w, "minted site=%s purpose=%s generation=%d kid=%s state=%s\n", name, r.GetPurpose(), k.GetGeneration(), k.GetKid(),
-				stateName(k.GetState()))
-			slog.Info("minted", "site", name, "purpose", r.GetPurpose(), "generation", k.GetGeneration(), "kid", k.GetKid(), "state", stateName(k.GetState()))
-		}
-		if made == 0 {
-			_, _ = fmt.Fprintf(w, "nothing to mint site=%s purpose=%s: every generation up to %s ahead is made\n", name, r.GetPurpose(), signin.MintAhead)
+			// The request id of the call that made the pair is the join to CloudTrail's GenerateDataKeyPairWithoutPlaintext event.
+			id, ok := a.pairs.requestID(name, r.GetPurpose(), k.GetGeneration())
+			if !ok {
+				id = noRequestID
+			}
+			_, _ = fmt.Fprintf(w, "minted site=%s purpose=%s generation=%d kid=%s state=%s request_id=%s\n", name, r.GetPurpose(), k.GetGeneration(), k.GetKid(),
+				stateName(k.GetState()), id)
+			slog.Info("minted", "site", name, "purpose", r.GetPurpose(), "generation", k.GetGeneration(), "kid", k.GetKid(), "state", stateName(k.GetState()),
+				"request_id", id)
 		}
 	}
-	if len(res.Msg.GetRings()) == 0 {
-		return fmt.Errorf("the site has no wrapped ring (%s)", strings.Join(signin.RingPurposesFor(login), ", "))
+	if made == 0 {
+		_, _ = fmt.Fprintf(w, "nothing to mint site=%s purpose=%s: every generation up to %s ahead is made\n", name, p.Name, signin.MintAhead)
 	}
 	return nil
+}
+
+// mintFailed says that the ring of a site's purpose could not be made, on w and in the log: with the generation and the KMS request id
+// of the call that failed, when the call reached KMS and KMS gave one, so that the failure joins CloudTrail too.
+func (a *app) mintFailed(site, purpose string, w io.Writer, err error) {
+	attrs := []any{"site", site, "purpose", purpose, "error", err.Error()}
+	line := fmt.Sprintf("failed site=%s purpose=%s", site, purpose)
+	if calls := a.pairs.failures(site, purpose); len(calls) > 0 {
+		c := calls[len(calls)-1]
+		id := c.requestID
+		if id == "" {
+			id = noRequestID
+		}
+		attrs = append(attrs, "generation", c.generation, "request_id", id)
+		line += fmt.Sprintf(" generation=%s request_id=%s", c.generation, id)
+	}
+	_, _ = fmt.Fprintf(w, "%s: %v\n", line, err)
+	slog.Error("mint failed", attrs...)
 }
