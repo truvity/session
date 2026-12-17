@@ -17,9 +17,11 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/go-jose/go-jose/v4"
 
+	tokenv1 "github.com/truvity/atoom/blocks/token/gen/atoom/token/v1alpha1"
 	"github.com/truvity/atoom/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
 	"github.com/truvity/atoom/store/gen/atoom/store/v1alpha1/storev1alpha1connect"
 
@@ -54,7 +56,9 @@ type stand struct {
 	ringRoot  *sealertest.Root
 	wrapping  keyv1alpha1connect.KeyStoreServiceClient
 	ringAhead atomic.Int64
+	started   time.Time
 	signer    signin.Signer
+	identity  signin.Signer
 }
 
 // handlerSigner is the client assertion's signer of the stand's own replica.
@@ -63,7 +67,67 @@ func (st *stand) handlerSigner(t *testing.T) signin.Signer {
 	return st.signer
 }
 
-func (st *stand) ringNow() time.Time { return time.Now().Add(time.Duration(st.ringAhead.Load())) }
+// ringNow is the rings' clock. It starts at the same time of day in every run, half past midnight of day0 (the time ring_test's stand
+// starts at), because the minter makes the next generation from an hour into the day (MintAhead is 23 hours): on the wall clock the
+// first run would make one generation before 01:00 and two after it, and a test that counts the keys would pass or fail by the hour it
+// runs at. It moves with the wall clock from there, and ringAhead moves it further.
+func (st *stand) ringNow() time.Time {
+	return day0.Add(30 * time.Minute).Add(time.Since(st.started)).Add(time.Duration(st.ringAhead.Load()))
+}
+
+// ringKids are the kids of the purpose's ring on the stand's node, one for each generation it publishes: pre-published, active or
+// retiring. A dropped or revoked key stays in the ring's own list and is not published.
+func (st *stand) ringKids(t *testing.T, p string) []string {
+	t.Helper()
+	res, err := st.signer.Tokens.Ring(context.Background(), connect.NewRequest(&tokenv1.RingRequest{Purposes: []string{p}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rings := res.Msg.GetRings()
+	if len(rings) != 1 {
+		t.Fatalf("%d rings for %s", len(rings), p)
+	}
+	var out []string
+	for _, k := range rings[0].GetKeys() {
+		if s := k.GetState(); s == tokenv1.KeyState_KEY_STATE_DROPPED || s == tokenv1.KeyState_KEY_STATE_REVOKED {
+			continue
+		}
+		out = append(out, k.GetKid())
+	}
+	return out
+}
+
+// wantJWKS reads /_session/jwks and holds it to the rings' semantics (decision 0052): it publishes the generations of the two rings
+// and nothing else, each generation once, each with its own kid; the key that signs now is in it for each purpose; the kids of the
+// two purposes differ. perRing is the number of generations each ring holds at this time (the active one, and the next one once the
+// minter made it ahead), which the test derives from the clock it sets, not from the size of the key set.
+func (st *stand) wantJWKS(t *testing.T, perRing int) jose.JSONWebKeySet {
+	t.Helper()
+	set := st.jwks(t)
+	var want []string
+	for p, s := range map[string]signin.Signer{signin.PurposeClientAssertion: st.signer, signin.PurposeIdentityHeader: st.identity} {
+		ks := st.ringKids(t, p)
+		if len(ks) != perRing {
+			t.Fatalf("the %s ring holds %d generations %v, want %d", p, len(ks), ks, perRing)
+		}
+		if active := signedKid(t, s); !slices.Contains(ks, active) {
+			t.Fatalf("the %s ring %v lacks the kid that signs now, %s", p, ks, active)
+		}
+		want = append(want, ks...)
+	}
+	got := kids(set)
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) || len(slices.Compact(slices.Clone(got))) != len(got) {
+		t.Fatalf("the JWKS holds %v, the two rings hold %v (each kid once)", got, want)
+	}
+	for _, k := range set.Keys {
+		if k.Algorithm != "ES256" || !k.IsPublic() || k.KeyID == "" || k.Use != "sig" || strings.Contains(k.KeyID, ":") {
+			t.Fatalf("key %+v", k)
+		}
+	}
+	return set
+}
 
 // replica starts a second server of the node, on the same root and rings.
 func (st *stand) replica(t *testing.T) *sealer.Block {
@@ -131,7 +195,7 @@ func newStand(t *testing.T, opts ...func(*standConfig)) *stand {
 	}
 	kc := kctest.Need(t)
 	ctx := context.Background()
-	st := &stand{kc: kc, audit: &events{}}
+	st := &stand{kc: kc, audit: &events{}, started: time.Now()}
 	mux := http.NewServeMux()
 	var h http.Handler = mux
 	// The test keeps the logout tokens Keycloak sends, to replay one; session itself never logs or keeps them.
@@ -202,7 +266,7 @@ func newStand(t *testing.T, opts ...func(*standConfig)) *stand {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st.core, st.exchange, st.signer = c, issuer, signer
+	st.core, st.exchange, st.signer, st.identity = c, issuer, signer, identity
 	st.handler, err = signin.New(ctx, signin.Options{Core: c,
 		Issuers: []signin.Issuer{{ID: "corp", Label: "Example Corp", URL: st.issuer, ClientID: "session-docs",
 			Scopes: []string{"openid", "profile", "email"}}},
@@ -546,17 +610,14 @@ func TestASignInWithoutAuditIsRefused(t *testing.T) {
 	}
 }
 
-// The JWKS publishes the client key and the identity header's key, each with its own kid.
+// The JWKS publishes the generations of the client assertion's ring and of the identity header's ring, each key once with its own kid
+// (decision 0052). The stand's rings start at half past midnight, when only the first generation of each exists (the next is made
+// from an hour into the day), so the set is one key for each ring, and the key that signs now is in it.
 func TestJWKSPublishesTheClientKeyAndTheIdentityKey(t *testing.T) {
 	st := newStand(t)
-	set := st.jwks(t)
-	if len(set.Keys) != 2 || set.Keys[0].KeyID == set.Keys[1].KeyID {
-		t.Fatalf("jwks %+v", set)
-	}
-	for _, k := range set.Keys {
-		if k.Algorithm != "ES256" || !k.IsPublic() || k.KeyID == "" || k.Use != "sig" {
-			t.Fatalf("key %+v", k)
-		}
+	set := st.wantJWKS(t, 1)
+	if len(set.Keys) != 2 {
+		t.Fatalf("jwks %v", kids(set))
 	}
 }
 
@@ -695,20 +756,13 @@ func TestTheIdentityHeaderVerifiesWithTheJWKS(t *testing.T) {
 
 // Both rings wrapped under a root in AWS KMS (the in-process KMS double; no AWS is called): Keycloak takes the client assertion,
 // whose kid is the pair's thumbprint, for PAR, the code and the token exchange; the identity header verifies with the JWKS; the JWKS
-// publishes the two ring keys; KMS signs nothing, and the root is called only to make the pairs and to open them.
+// publishes the generations of the two rings (one for each, at the stand's first hour); KMS signs nothing, and the root is called only
+// to make the pairs and to open them.
 func TestWrappedRingsUnderAKMSRootAgainstKeycloak(t *testing.T) {
 	root := sealertest.NewRoot(t)
 	fake := root.KMS
 	st := newStand(t, exchangeRoutes, func(c *standConfig) { c.root = root })
-	set := st.jwks(t)
-	if len(set.Keys) != 2 {
-		t.Fatalf("jwks %+v", set)
-	}
-	for _, k := range set.Keys {
-		if strings.Contains(k.KeyID, ":") || k.Algorithm != "ES256" {
-			t.Fatalf("key %+v", k)
-		}
-	}
+	set := st.wantJWKS(t, 1)
 	b := st.browser(t)
 	signs := fake.Signs.Load()
 	st.signIn(t, b, "/")
@@ -763,10 +817,14 @@ func TestARotationOfTheClientAssertionAgainstKeycloak(t *testing.T) {
 		t.Fatalf("exchange with the first key: %+v %s", d, d.Body)
 	}
 	old := assertionKid(t, st.handlerSigner(t))
+	oldIdentity := signedKid(t, st.identity)
+	// Before the minter's run each ring holds the one generation that signs.
+	st.wantJWKS(t, 1)
 
-	// The minter runs ahead of the day's end: the new keys are in the JWKS, the old ones still sign.
+	// The minter runs ahead of the day's end: each ring then holds two generations, the one that signs and the next, published
+	// before it signs; the JWKS holds both of each ring.
 	next := st.replica(t)
-	nextClient, _, err := signin.Signers(next.Tokens)
+	nextClient, nextIdentity, err := signin.Signers(next.Tokens)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -774,16 +832,15 @@ func TestARotationOfTheClientAssertionAgainstKeycloak(t *testing.T) {
 	st.ringAhead.Add(int64(signin.Interval - signin.MintAhead + time.Minute))
 	st.mint(t)
 	st.ringAhead.Add(int64(signin.JWKSCopyAge)) // past the served copy
-	if got := len(st.jwks(t).Keys); got != 4 {
-		t.Fatalf("JWKS after the minter's run: %d keys, want the two rings' two generations", got)
-	}
-	if assertionKid(t, nextClient) != old {
+	st.wantJWKS(t, 2)
+	if assertionKid(t, nextClient) != old || signedKid(t, nextIdentity) != oldIdentity {
 		t.Fatal("the new key signs before its generation starts")
 	}
 	// When the day ends the new key signs on every replica; the old one stays published for Retain.
 	st.ringAhead.Add(int64(signin.Interval))
 	fresh := assertionKid(t, st.handlerSigner(t))
-	if fresh == old {
+	freshIdentity := signedKid(t, st.identity)
+	if fresh == old || freshIdentity == oldIdentity {
 		t.Fatal("the old key still signs after the generation's end")
 	}
 	// Keycloak reads a client's JWKS again on an unknown kid at most once every 10 seconds; it read it at the sign-in.
@@ -793,12 +850,13 @@ func TestARotationOfTheClientAssertionAgainstKeycloak(t *testing.T) {
 	if d := st.check(t, id, "/api/billing/z"); d.Outcome != core.Allow || d.Set["authorization"] == "" {
 		t.Fatalf("refresh and exchange with the new key: %+v %s", d, d.Body)
 	}
-	// After Retain the old key leaves the JWKS; the session goes on.
+	// After Retain the old keys leave the JWKS and the keys that sign stay; each ring holds the generation that signs and the next one
+	// that this run of the minter made ahead; the session goes on.
 	st.ringAhead.Add(int64(f.Retain + signin.JWKSCopyAge))
 	st.mint(t)
-	set := st.jwks(t)
-	if len(set.Keys) != 2 || len(set.Key(old)) != 0 || len(set.Key(fresh)) != 1 {
-		t.Fatalf("JWKS after Retain: %v", set.Keys)
+	set := st.wantJWKS(t, 2)
+	if len(set.Key(old)) != 0 || len(set.Key(oldIdentity)) != 0 || len(set.Key(fresh)) != 1 || len(set.Key(freshIdentity)) != 1 {
+		t.Fatalf("JWKS after Retain: %v, the old kids %s %s, the new %s %s", kids(set), old, oldIdentity, fresh, freshIdentity)
 	}
 	st.ahead.Store(int64(12 * time.Minute))
 	if d := st.check(t, id, "/api/billing/w"); d.Outcome != core.Allow {
