@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -164,6 +166,100 @@ func TestMintMakesNoClientAssertionPairForAnAnchorOrAVerifyOnlySite(t *testing.T
 	for _, site := range []string{"docs", "robots"} {
 		if !slices.ContainsFunc(made, func(l string) bool { return strings.Contains(l, "site="+site+" ") }) {
 			t.Errorf("no pair of %s:\n%s", site, out)
+		}
+	}
+}
+
+// A ring that cannot be made is tried once in the run, said (on the output and in the log, with the request id of the call that
+// failed), and the run goes on to the other ring and exits with an error that names the one that failed; the next run makes it.
+func TestMintOneAttemptForARingAndTheOthersGoOn(t *testing.T) {
+	issuer := discovery(t)
+	m := newMintStand(t, map[string]string{"docs": siteFile("docs", "docs.example.test", issuer, "")})
+	logs := captureLog(t)
+	// The first pair that the minter asks for fails: it is the client assertion's, the first ring of the site.
+	m.kms.Fail(kmstest.OpGenerateDataKeyPairWithoutPlaintext, 1, errors.New("ThrottlingException: the double refuses one call"))
+	out, err := m.run(t)
+	if err == nil || !strings.Contains(err.Error(), "site docs") || !strings.Contains(err.Error(), "purpose client-assertion") ||
+		strings.Contains(err.Error(), "purpose identity-header") {
+		t.Fatalf("the run ended with %v, want an error that names the client-assertion ring alone", err)
+	}
+	calls := func(purpose string) (out []kmstest.RootCall) {
+		for _, c := range m.kms.RootCalls() {
+			if c.Op == kmstest.OpGenerateDataKeyPairWithoutPlaintext && c.Context["purpose"] == purpose {
+				out = append(out, c)
+			}
+		}
+		return out
+	}
+	failedCalls := calls("client-assertion")
+	if len(failedCalls) != 1 {
+		t.Fatalf("the failed ring was tried %d times, want 1:\n%s", len(failedCalls), out)
+	}
+	for _, want := range []string{"failed site=docs purpose=client-assertion generation=" + failedCalls[0].Context["generation"],
+		"request_id=" + failedCalls[0].RequestID} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the output does not say %q:\n%s", want, out)
+		}
+	}
+	// The other ring was made.
+	if len(minted(out)) == 0 || !slices.ContainsFunc(minted(out), func(l string) bool { return strings.Contains(l, "purpose=identity-header ") }) {
+		t.Fatalf("the identity header's ring was not made after the other one failed:\n%s", out)
+	}
+	if slices.ContainsFunc(minted(out), func(l string) bool { return strings.Contains(l, "purpose=client-assertion ") }) {
+		t.Fatalf("a pair of the ring that failed is said to be made:\n%s", out)
+	}
+	rec := logs.records("mint failed")
+	if len(rec) != 1 || rec[0].level != slog.LevelError || rec[0].attrs["site"] != "docs" || rec[0].attrs["purpose"] != "client-assertion" ||
+		rec[0].attrs["generation"] != failedCalls[0].Context["generation"] || rec[0].attrs["request_id"] != failedCalls[0].RequestID {
+		t.Fatalf("the log of the failure: %+v", rec)
+	}
+
+	// The next run makes the ring, and only that: the other is made.
+	before := len(m.kms.RootCalls())
+	second, err := m.run(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(minted(second), func(l string) bool { return strings.Contains(l, "purpose=client-assertion ") }) {
+		t.Fatalf("the next run did not make the ring:\n%s", second)
+	}
+	for _, c := range m.kms.RootCalls()[before:] {
+		if c.Context["purpose"] != "client-assertion" {
+			t.Errorf("the next run called the root for %s, which was made", c.Context["purpose"])
+		}
+	}
+}
+
+// Every pair the minter makes is logged at INFO with its generation, purpose and site, and the request id of the KMS call that made it,
+// which is the one the root's own record has for the call: one line for one call, so that the line joins CloudTrail.
+func TestMintLogsEachPairWithTheRequestIDOfItsKMSCall(t *testing.T) {
+	issuer := discovery(t)
+	m := newMintStand(t, map[string]string{"docs": siteFile("docs", "docs.example.test", issuer, "")})
+	logs := captureLog(t)
+	out, err := m.run(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls []kmstest.RootCall
+	for _, c := range m.kms.RootCalls() {
+		if c.Op == kmstest.OpGenerateDataKeyPairWithoutPlaintext {
+			calls = append(calls, c)
+		}
+	}
+	rec := logs.records("minted")
+	if len(rec) == 0 || len(rec) != len(calls) {
+		t.Fatalf("%d lines for %d calls of the root:\n%s", len(rec), len(calls), out)
+	}
+	for _, r := range rec {
+		i := slices.IndexFunc(calls, func(c kmstest.RootCall) bool {
+			return c.Context["purpose"] == r.attrs["purpose"] && c.Context["generation"] == r.attrs["generation"] && c.Context["scope"] == r.attrs["site"]
+		})
+		if r.level != slog.LevelInfo || i < 0 || r.attrs["request_id"] != calls[i].RequestID || calls[i].RequestID == "" || r.attrs["site"] != "docs" ||
+			r.attrs["kid"] == "" {
+			t.Errorf("the line %+v does not match a call of the root %+v", r, calls)
+		}
+		if !strings.Contains(out, "request_id="+r.attrs["request_id"]) {
+			t.Errorf("the output does not carry the request id %s:\n%s", r.attrs["request_id"], out)
 		}
 	}
 }

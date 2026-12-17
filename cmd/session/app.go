@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -53,6 +54,8 @@ type app struct {
 	// minter is a `session mint` run: it holds the root with the right to make pairs only, and no wrapping key, no anchor key and no
 	// seal block (decision 0052).
 	minter bool
+	// pairs notes the pair calls of the minter's KMS client (the request ids); nil unless the root is on the awskms driver of a minter.
+	pairs *pairCalls
 	// anchors are the sites whose client assertion is on one anchor key (--anchor-client-assertion).
 	anchors map[string]bool
 	// hostKeys are the public keys of the retired slots that the JWKS still publishes (--overlap-key), by site and purpose.
@@ -275,8 +278,21 @@ func (a *app) openInstallation(ctx context.Context) error {
 	if prefix == "" {
 		prefix = "session"
 	}
+	// A minter makes one attempt: the SDK's own retries are off for its KMS client, so that a call in the log is one request in
+	// CloudTrail. The minter's calls are noted for their request ids (kmscalls.go).
+	kmsCfg := cfg
+	if a.minter {
+		kmsCfg.RetryMaxAttempts = 1
+	}
 	keys, err := atoomx.OpenKeys(atoomx.KeyOptions{Slots: slots, Choices: choices, StateDir: f.keyDir, Socket: f.keySocket, AliasPrefix: prefix,
-		Installation: a.installation, KMS: func() (awskms.API, error) { return openKMS(cfg, f), nil }})
+		Installation: a.installation, KMS: func() (awskms.API, error) {
+			api := openKMS(kmsCfg, f)
+			if a.minter {
+				a.pairs = notePairs(api)
+				return a.pairs, nil
+			}
+			return api, nil
+		}})
 	if err != nil {
 		return err
 	}
@@ -287,6 +303,9 @@ func (a *app) openInstallation(ctx context.Context) error {
 	// One key client in front of the drivers (atoom's key/route): each purpose's calls go to the driver that holds it.
 	if a.routed, err = keys.Route(); err != nil {
 		return err
+	}
+	if !a.minter {
+		a.routed = logRefusedOpens(a.routed)
 	}
 	return a.readOverlap(ctx, overlap)
 }
@@ -688,6 +707,32 @@ func (a *app) checkDocuments(sf *site.File) error {
 		return fmt.Errorf("error_page %q: a site file of the installation, not a page", sf.ErrorPage)
 	}
 	return nil
+}
+
+// requireGenerations is the check of a service's start (decision 0052): for every site it serves and each of its wrapped rings, the ring
+// has a generation that is active, so that the site can sign. A server makes no pair, so a ring with none is a ring that the minter has
+// not made yet, and a service that started on it would answer every check that needs a signature with an error until someone ran the
+// minter. The error names each site and purpose that has none and says what to run.
+func (a *app) requireGenerations(ctx context.Context) error {
+	var missing []error
+	for _, s := range a.sites {
+		if len(s.tokens) == 0 {
+			continue
+		}
+		// The wrapped rings' token block is the first; the anchor key of a site that has one is in the second, and is no ring of pairs.
+		res, err := s.tokens[0].Ring(ctx, connect.NewRequest(&tokenv1.RingRequest{}))
+		if err != nil {
+			missing = append(missing, fmt.Errorf("site %q: the signing rings cannot be read: %w", s.name, err))
+			continue
+		}
+		for _, r := range res.Msg.GetRings() {
+			if r.GetSigningKid() == "" {
+				missing = append(missing, fmt.Errorf("site %q, purpose %q: the ring has no active generation: run `session mint` first, "+
+					"which makes the generations (decision 0052), and start the service after it", s.name, r.GetPurpose()))
+			}
+		}
+	}
+	return errors.Join(missing...)
 }
 
 func (a *app) run(ctx context.Context, f serveFlags) error {

@@ -10,7 +10,9 @@
 //
 // It also plays the installation's root of decision 0052: a symmetric key (AddRootKey) that makes asymmetric pairs without plaintext
 // (GenerateDataKeyPairWithoutPlaintext), wraps and unwraps them (Encrypt, Decrypt, GenerateDataKey) with the encryption context bound
-// to the blob, as KMS does, and records every such call with its operation, key and context (RootCalls).
+// to the blob, as KMS does, and records every such call with its operation, key, context and request id (RootCalls). Each call has
+// a request id, which GenerateDataKeyPairWithoutPlaintext answers in the result metadata, where the SDK puts it; Fail makes the next
+// calls of an operation fail, the failure carrying the request id too.
 package kmstest
 
 import (
@@ -30,6 +32,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	awsmiddleware "github.com/aws/aws-sdk-go-v2/aws/middleware"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 	"github.com/aws/aws-sdk-go-v2/service/kms/types"
 
@@ -47,6 +50,9 @@ type KMS struct {
 	n       int
 	calls   map[string]map[string]int // operation to the key id or alias named in the call, to the count
 	root    []RootCall
+	// failures are the failures Fail set, by root operation; requests counts the request ids given.
+	failures map[string]*failure
+	requests int
 
 	// Signs counts the Sign calls that reached the double; Derives the DeriveSharedSecret calls.
 	Signs, Derives atomic.Int64
@@ -243,6 +249,39 @@ type RootCall struct {
 	Op      string
 	Key     string
 	Context map[string]string
+	// RequestID is the request id the double gave the call, as KMS gives one to each (CloudTrail's requestID): "kmstest-req-N".
+	RequestID string
+}
+
+// RequestError is an error of a call that carries the request id of KMS's answer, as the AWS SDK's response errors do
+// (ServiceRequestID): the error a call fails with, when Fail makes it fail, is wrapped in one.
+type RequestError struct {
+	ID  string
+	Err error
+}
+
+func (e *RequestError) Error() string { return e.Err.Error() }
+
+// Unwrap is the error the call failed with.
+func (e *RequestError) Unwrap() error { return e.Err }
+
+// ServiceRequestID is the request id of the failed call.
+func (e *RequestError) ServiceRequestID() string { return e.ID }
+
+// Fail makes the next n calls of the root operation op (one of the Op constants of the root layer) fail with err, after they are
+// recorded (RootCalls), and the calls after them go on as before. Fail(op, 0, nil) takes the failure away.
+func (k *KMS) Fail(op string, n int, err error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.failures == nil {
+		k.failures = map[string]*failure{}
+	}
+	k.failures[op] = &failure{left: n, err: err}
+}
+
+type failure struct {
+	left int
+	err  error
 }
 
 // The root operations of RootCall.
@@ -279,26 +318,38 @@ func (k *KMS) RootCalls() []RootCall {
 	return out
 }
 
-func (k *KMS) rootKey(op string, ref *string, ctx map[string]string) (*Key, error) {
+// rootKey is the start of every call of the root layer: it records the call, gives it a request id and answers the key, or the error
+// the call fails with. The request id is answered with the error too: a failed call has one in KMS.
+func (k *KMS) rootKey(op string, ref *string, ctx map[string]string) (*Key, string, error) {
 	k.record(op, ref)
 	key, err := k.find(ref)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	c := make(map[string]string, len(ctx))
 	for n, v := range ctx {
 		c[n] = v
 	}
 	k.mu.Lock()
-	k.root = append(k.root, RootCall{Op: op, Key: *ref, Context: c})
+	k.requests++
+	id := fmt.Sprintf("kmstest-req-%d", k.requests)
+	k.root = append(k.root, RootCall{Op: op, Key: *ref, Context: c, RequestID: id})
+	var injected error
+	if f := k.failures[op]; f != nil && f.left > 0 {
+		f.left--
+		injected = &RequestError{ID: id, Err: f.err}
+	}
 	k.mu.Unlock()
+	if injected != nil {
+		return nil, id, injected
+	}
 	if key.State != types.KeyStateEnabled {
-		return nil, &types.DisabledException{Message: new("disabled")}
+		return nil, id, &types.DisabledException{Message: new("disabled")}
 	}
 	if key.Usage != types.KeyUsageTypeEncryptDecrypt || len(key.sym) == 0 {
-		return nil, &types.InvalidKeyUsageException{Message: new("not a symmetric key")}
+		return nil, id, &types.InvalidKeyUsageException{Message: new("not a symmetric key")}
 	}
-	return key, nil
+	return key, id, nil
 }
 
 // context is the encryption context as one byte string: the names sorted, each name and value with its length in front.
@@ -366,7 +417,7 @@ func (k *KMS) open(key *Key, blob []byte, ctx map[string]string) ([]byte, error)
 
 // Encrypt encrypts key material under a root key and a context.
 func (k *KMS) Encrypt(_ context.Context, in *kms.EncryptInput, _ ...func(*kms.Options)) (*kms.EncryptOutput, error) {
-	key, err := k.rootKey(OpEncrypt, in.KeyId, in.EncryptionContext)
+	key, _, err := k.rootKey(OpEncrypt, in.KeyId, in.EncryptionContext)
 	if err != nil {
 		return nil, err
 	}
@@ -379,7 +430,7 @@ func (k *KMS) Encrypt(_ context.Context, in *kms.EncryptInput, _ ...func(*kms.Op
 
 // Decrypt opens a blob under a root key and the context it was made with.
 func (k *KMS) Decrypt(_ context.Context, in *kms.DecryptInput, _ ...func(*kms.Options)) (*kms.DecryptOutput, error) {
-	key, err := k.rootKey(OpDecrypt, in.KeyId, in.EncryptionContext)
+	key, _, err := k.rootKey(OpDecrypt, in.KeyId, in.EncryptionContext)
 	if err != nil {
 		return nil, err
 	}
@@ -392,7 +443,7 @@ func (k *KMS) Decrypt(_ context.Context, in *kms.DecryptInput, _ ...func(*kms.Op
 
 // GenerateDataKey makes an AES-256 data key under a root key and a context: the plaintext and its blob.
 func (k *KMS) GenerateDataKey(_ context.Context, in *kms.GenerateDataKeyInput, _ ...func(*kms.Options)) (*kms.GenerateDataKeyOutput, error) {
-	key, err := k.rootKey(OpGenerateDataKey, in.KeyId, in.EncryptionContext)
+	key, _, err := k.rootKey(OpGenerateDataKey, in.KeyId, in.EncryptionContext)
 	if err != nil {
 		return nil, err
 	}
@@ -410,7 +461,7 @@ func (k *KMS) GenerateDataKey(_ context.Context, in *kms.GenerateDataKeyInput, _
 // GenerateDataKeyPairWithoutPlaintext makes a P-256 or P-384 key pair under a root key and a context: the public key as
 // SubjectPublicKeyInfo, and the private key as a blob that Decrypt opens to PKCS#8 DER. The plaintext private key is never answered.
 func (k *KMS) GenerateDataKeyPairWithoutPlaintext(_ context.Context, in *kms.GenerateDataKeyPairWithoutPlaintextInput, _ ...func(*kms.Options)) (*kms.GenerateDataKeyPairWithoutPlaintextOutput, error) {
-	key, err := k.rootKey(OpGenerateDataKeyPairWithoutPlaintext, in.KeyId, in.EncryptionContext)
+	key, id, err := k.rootKey(OpGenerateDataKeyPairWithoutPlaintext, in.KeyId, in.EncryptionContext)
 	if err != nil {
 		return nil, err
 	}
@@ -439,7 +490,10 @@ func (k *KMS) GenerateDataKeyPairWithoutPlaintext(_ context.Context, in *kms.Gen
 	if err != nil {
 		return nil, err
 	}
-	return &kms.GenerateDataKeyPairWithoutPlaintextOutput{KeyId: new(key.ARN), KeyPairSpec: in.KeyPairSpec, PublicKey: pub, PrivateKeyCiphertextBlob: blob}, nil
+	out := &kms.GenerateDataKeyPairWithoutPlaintextOutput{KeyId: new(key.ARN), KeyPairSpec: in.KeyPairSpec, PublicKey: pub, PrivateKeyCiphertextBlob: blob}
+	// The request id is in the result metadata, where the SDK puts it (aws/middleware.GetRequestIDMetadata reads it).
+	awsmiddleware.SetRequestIDMetadata(&out.ResultMetadata, id)
+	return out, nil
 }
 
 // DeriveSharedSecret answers the raw ECDH secret (the x coordinate) of a KEY_AGREEMENT key with the peer's SubjectPublicKeyInfo,

@@ -424,7 +424,10 @@ func appConfigPath(v string, sites bool) (app, env, profile string, err error) {
 // newFlagSet is the flag set of a command; a test makes its own, so that a bad flag is an error to read, not an exit.
 func newFlagSet(name string) *flag.FlagSet { return flag.NewFlagSet(name, flag.ContinueOnError) }
 
-func serve(args []string) error {
+func serve(args []string) error { return serveContext(context.Background(), args) }
+
+// serveContext is `session serve` until parent ends (or a signal does): the tests stop it by ending parent.
+func serveContext(parent context.Context, args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	var f serveFlags
 	commonFlags(fs, &f)
@@ -440,7 +443,7 @@ func serve(args []string) error {
 	if err := f.wrappedRequired(); err != nil {
 		return err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(parent, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	// The flags are parsed and checked, and nothing is read yet: the process is hardened now, before the site file, a key or the
 	// store is opened (atoom's record 0049). A failed step ends the start. On the no-swap path the watcher of atoom's harden stops
@@ -456,6 +459,11 @@ func serve(args []string) error {
 		return err
 	}
 	defer app.close()
+	// The service only reads the generations of the rings and never makes one (decision 0052): a start without an active generation
+	// of a ring signs nothing, so it does not start, and says which ring and what to run.
+	if err := app.requireGenerations(ctx); err != nil {
+		return err
+	}
 	return app.run(ctx, f)
 }
 
