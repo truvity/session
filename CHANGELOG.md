@@ -3,7 +3,7 @@
 What changed in session, newest first. Each entry names the pull request's step of the
 [plan](docs/design.md#16-status-and-next-steps).
 
-## Unreleased
+## v0.4.0 - 2026-12-17
 
 **Breaking for a deployment that signs a policy bundle, a site file or the audit catalogue.** Record [0051](docs/decisions/0051-no-configuration-is-signed.md) (the owner's decision: no configuration is signed anywhere) removes the signatures. The trust in a document comes from its delivery path: who may write its source, and the identity of the process that reads it.
 
