@@ -11,7 +11,8 @@ import (
 )
 
 // CatalogueFile is the path, from the repository's root, of the committed catalogue (decision 0036): the payload of session's
-// AuditCatalogue for the release CatalogueRelease. `just catalogue` writes it and CI fails while it differs from Catalogue.
+// AuditCatalogue for the release CatalogueRelease, as the document the deployment publishes. `just catalogue` writes it and CI
+// fails while it differs from Catalogue.
 const CatalogueFile = "deploy/audit/audit-catalogue.json"
 
 // CatalogueRelease is the release of the committed catalogue. A writer refuses a record whose release is newer than the
@@ -66,9 +67,9 @@ type catalogueFile struct {
 	JSON string `json:"json"`
 }
 
-// Catalogue is the payload of session's signed AuditCatalogue document for release: the one item CatalogueItem, holding the
-// release, the schema policy's version, the action table and its schemas, as indented JSON with a final newline. The same table
-// always gives the same bytes. It fails unless release is a semantic version, the table loads with its schemas, and the schemas
+// Catalogue is session's AuditCatalogue document for release, a plain document that nothing signs (decision 0051): the one item
+// CatalogueItem, holding the release, the schema policy's version, the action table and its schemas, as indented JSON with a final
+// newline. The same table always gives the same bytes. It fails unless release is a semantic version, the table loads with its schemas, and the schemas
 // pass the emitter's schema policy, so that a catalogue that a writer would refuse at its start is never made.
 func Catalogue(release string) ([]byte, error) {
 	if !emitter.ValidRelease(release) {

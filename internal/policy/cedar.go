@@ -1,8 +1,11 @@
-// Package policy decides who may reach a route with Cedar, as a library (decision 0007), on atoom's policy loader (atoom record
-// 0019): the bundle is a signed document of the kind PolicyBundle, read through the source port, verified under the one key the
-// site file pins, validated against its schema in strict mode and swapped in atomically. A failed reload keeps the last good set,
-// a cold start without a valid set is refused, and every decision carries the SHA-384 digest of the payload of its set. A
-// decision does no I/O.
+// Package policy decides who may reach a route with Cedar, as a library (decisions 0007 and 0051). The policy is a plain document
+// of the source port: a JSON object of a Cedar schema and the policies by id, the payload shape of atom's policy bundle without the
+// signature around it. The engine reads it through the source port, validates it against its schema in strict mode and swaps it in
+// atomically. A failed reload keeps the last good set, a cold start without a valid set is refused, and every decision carries the
+// SHA-384 digest of the bytes of the document its set was made from. A decision does no I/O.
+//
+// Nothing in the document is signed. Trust in it comes from the way it is delivered: who may write the source it is read from, and
+// the workload identity of the process that reads it (decision 0051).
 //
 // The entities of a decision come from the session the check already read and from the route (docs/policy.md):
 //
@@ -15,16 +18,21 @@
 package policy
 
 import (
-	"bytes"
 	"context"
-	"crypto/x509"
-	"encoding/pem"
+	"crypto/sha512"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
+	"sync/atomic"
+	"time"
 
+	"connectrpc.com/connect"
 	"github.com/cedar-policy/cedar-go"
 	atpolicy "github.com/truvity/atoom/policy"
+	sourcev1 "github.com/truvity/atoom/source/gen/atoom/source/v1alpha1"
 	"github.com/truvity/atoom/source/gen/atoom/source/v1alpha1/sourcev1alpha1connect"
 
 	"github.com/truvity/session/core"
@@ -50,55 +58,248 @@ action "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS" appliesTo {
 };
 `
 
+// The defaults of Options.
+const (
+	// DefaultMinInterval is the least time between two reads of the source by Run.
+	DefaultMinInterval = time.Second
+	// DefaultPollEvery is how often Run reads a POLL source that gives no poll_after, and how often it reads a NOTIFY source while
+	// its watch cannot be opened.
+	DefaultPollEvery = 30 * time.Second
+	// readTimeout bounds one call to the source.
+	readTimeout = 10 * time.Second
+)
+
 // Options are what Start needs.
 type Options struct {
-	// Source is the client of the source port that serves the bundle.
+	// Source is the client of the source port that serves the document.
 	Source sourcev1alpha1connect.SourceServiceClient
-	// Name is the document of the bundle (the site file's policy.bundle); atoom's default policy-bundle when empty.
+	// Name is the document of the policy (the site file's policy.document). Required.
 	Name string
-	// Publisher is the one key the site file pins (policy.verify_key).
-	Publisher atpolicy.Publisher
+	// MinInterval is the least time between two reads by Run; DefaultMinInterval when zero.
+	MinInterval time.Duration
+	// PollEvery: see DefaultPollEvery; used when zero.
+	PollEvery time.Duration
 	// Log, when set, is told of every reload that is not unchanged; slog's default when nil.
 	Log *slog.Logger
 }
 
-// Engine is atoom's loader for one bundle, as core.Policy.
-type Engine struct {
-	l *atpolicy.Loader
+// held is a compiled policy set and the digest of the bytes it was made from.
+type held struct {
+	set    *atpolicy.Set
+	digest string
 }
 
-// Start reads, verifies and compiles the bundle once. A cold start without a valid set is refused.
+// Engine keeps the policy set of one document in force, as core.Policy.
+type Engine struct {
+	opts    Options
+	log     *slog.Logger
+	current atomic.Pointer[held]
+
+	mu        sync.Mutex // one pass at a time
+	version   string     // the version label of the source for the set in force
+	last      time.Time  // the time of the last read by Run
+	pollAfter time.Duration
+}
+
+// Start reads and compiles the document once. A cold start without a valid set is refused.
 func Start(ctx context.Context, o Options) (*Engine, error) {
+	if o.Source == nil {
+		return nil, errors.New("policy: Options.Source is required")
+	}
+	if o.Name == "" {
+		return nil, errors.New("policy: Options.Name is required: the document of the policy")
+	}
+	if o.MinInterval <= 0 {
+		o.MinInterval = DefaultMinInterval
+	}
+	if o.PollEvery <= 0 {
+		o.PollEvery = DefaultPollEvery
+	}
 	log := o.Log
 	if log == nil {
 		log = slog.Default()
 	}
-	l, err := atpolicy.New(ctx, atpolicy.Options{Source: o.Source, Name: o.Name, Publishers: []atpolicy.Publisher{o.Publisher},
-		OnReload: func(out atpolicy.Outcome) {
-			level := slog.LevelInfo
-			if out.Result != atpolicy.Applied {
-				level = slog.LevelWarn
-			}
-			attrs := []any{"result", out.Result.String(), "digest", out.Digest, "seq", out.Seq}
-			if out.Err != nil {
-				attrs = append(attrs, "error", out.Err.Error())
-			}
-			log.Log(context.Background(), level, "policy bundle", attrs...)
-		}})
+	e := &Engine{opts: o, log: log}
+	if out := e.Reload(ctx); out.Result != atpolicy.Applied {
+		return nil, fmt.Errorf("policy: no valid policy document %q at start: %w", o.Name, out.Err)
+	}
+	return e, nil
+}
+
+// Digest is the digest of the set in force: the SHA-384 of the bytes of its document, in lower-case hex.
+func (e *Engine) Digest() string { return e.current.Load().digest }
+
+// Reload is one pass: read the document, compile it and swap the set in, or keep the set in force. It is safe to call at any time;
+// Run calls it. A document that does not parse, does not validate or is not a plain Cedar bundle is Rejected, and the set stays.
+func (e *Engine) Reload(ctx context.Context) atpolicy.Outcome {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := e.pass(ctx)
+	if cur := e.current.Load(); cur != nil {
+		out.Digest = cur.digest
+	}
+	if out.Result != atpolicy.Unchanged {
+		level := slog.LevelInfo
+		if out.Result != atpolicy.Applied {
+			level = slog.LevelWarn
+		}
+		attrs := []any{"document", e.opts.Name, "result", out.Result.String(), "digest", out.Digest}
+		if out.Err != nil {
+			attrs = append(attrs, "error", out.Err.Error())
+		}
+		e.log.Log(context.Background(), level, "policy document", attrs...)
+	}
+	return out
+}
+
+func (e *Engine) pass(ctx context.Context) atpolicy.Outcome {
+	ctx, cancel := context.WithTimeout(ctx, readTimeout)
+	defer cancel()
+	resp, err := e.opts.Source.Read(ctx, connect.NewRequest(&sourcev1.ReadRequest{Name: e.opts.Name, IfNoneMatch: e.version}))
+	if err != nil {
+		return atpolicy.Outcome{Result: atpolicy.Unavailable, Err: fmt.Errorf("policy: read %q: %w", e.opts.Name, err)}
+	}
+	m := resp.Msg
+	if pa := m.GetPollAfter(); pa != nil {
+		e.pollAfter = pa.AsDuration()
+	}
+	cur := e.current.Load()
+	if m.GetUnchanged() {
+		if cur != nil {
+			return atpolicy.Outcome{Result: atpolicy.Unchanged}
+		}
+		return atpolicy.Outcome{Result: atpolicy.Unavailable, Err: errors.New("policy: the source answered unchanged with nothing in force")}
+	}
+	data := m.GetData()
+	sum := sha512.Sum384(data)
+	digest := hex.EncodeToString(sum[:])
+	if cur != nil && cur.digest == digest {
+		e.version = m.GetVersion()
+		return atpolicy.Outcome{Result: atpolicy.Unchanged}
+	}
+	compiled, err := Compile(data)
+	if err != nil {
+		return atpolicy.Outcome{Result: atpolicy.Rejected, Err: err}
+	}
+	e.current.Store(&held{set: compiled, digest: digest})
+	e.version = m.GetVersion()
+	return atpolicy.Outcome{Result: atpolicy.Applied}
+}
+
+// Compile reads a plain policy document and compiles it: a JSON object of the Cedar schema and the policies by id (atoom's
+// ParseBundle shape), every policy checked against the schema in strict mode. A document that is a signed bundle is refused with a
+// message that says so: policy documents are no longer signed (decision 0051).
+func Compile(doc []byte) (*atpolicy.Set, error) {
+	if looksSigned(doc) {
+		return nil, errors.New("policy: the document is a signed bundle (a JWS); policy documents are plain Cedar bundles now, " +
+			"unsigned: publish the JSON object of the schema and the policies, which is the payload of the signed bundle")
+	}
+	b, err := atpolicy.ParseBundle(doc)
 	if err != nil {
 		return nil, err
 	}
-	return &Engine{l: l}, nil
+	return atpolicy.Compile(b)
 }
 
-// Run keeps the set current, as the source says it can (a watch of the file driver), until ctx ends.
-func (e *Engine) Run(ctx context.Context) error { return e.l.Run(ctx) }
+// looksSigned says whether doc is a signed document of atoom's format (a JSON object with payload and signatures). It decides only
+// which message to give.
+func looksSigned(doc []byte) bool {
+	var top map[string]json.RawMessage
+	if json.Unmarshal(doc, &top) != nil {
+		return false
+	}
+	_, hasP := top["payload"]
+	_, hasS := top["signatures"]
+	return hasP && hasS
+}
 
-// Reload is one pass of the loader: read, verify, compile, swap; or keep the set in force.
-func (e *Engine) Reload(ctx context.Context) atpolicy.Outcome { return e.l.Reload(ctx) }
+// Run keeps the set current, as the source says it can, until ctx ends: NOTIFY, a watch of the document and a read after each
+// message; POLL, a read after poll_after; NONE, nothing (a Lambda layer does not change), and Run returns at once. Two reads are at
+// least MinInterval apart. A failed read or a refused document keeps the set in force.
+func (e *Engine) Run(ctx context.Context) error {
+	caps, err := e.opts.Source.Capabilities(ctx, connect.NewRequest(&sourcev1.CapabilitiesRequest{}))
+	if err != nil {
+		return fmt.Errorf("policy: the capabilities of the source: %w", err)
+	}
+	switch caps.Msg.GetWatch() {
+	case sourcev1.Watch_NONE:
+		return nil
+	case sourcev1.Watch_NOTIFY:
+		return e.runWatch(ctx)
+	default:
+		return e.runPoll(ctx)
+	}
+}
 
-// Digest is the digest of the set in force: the SHA-384 of its payload, in lower-case hex.
-func (e *Engine) Digest() string { return e.l.Current().Digest() }
+// throttled waits until MinInterval has passed since the last read, then reads. It returns false when ctx ended.
+func (e *Engine) throttled(ctx context.Context) bool {
+	if wait := time.Until(e.last.Add(e.opts.MinInterval)); wait > 0 {
+		if !sleep(ctx, wait) {
+			return false
+		}
+	}
+	e.last = time.Now()
+	e.Reload(ctx)
+	return ctx.Err() == nil
+}
+
+func (e *Engine) runPoll(ctx context.Context) error {
+	for {
+		wait := e.opts.PollEvery
+		if d := e.pollAfterHeld(); d > 0 {
+			wait = d
+		}
+		if !sleep(ctx, max(wait, e.opts.MinInterval)) || !e.throttled(ctx) {
+			return nil
+		}
+	}
+}
+
+func (e *Engine) runWatch(ctx context.Context) error {
+	for ctx.Err() == nil {
+		stream, err := e.opts.Source.Watch(ctx, connect.NewRequest(&sourcev1.SourceWatchRequest{Name: e.opts.Name}))
+		if err != nil {
+			// The watch cannot be opened: read on a timer until it can.
+			if !sleep(ctx, e.opts.PollEvery) || !e.throttled(ctx) {
+				return nil
+			}
+			continue
+		}
+		// A change may have come between the last read and the opening of the watch.
+		if !e.throttled(ctx) {
+			_ = stream.Close()
+			return nil
+		}
+		for stream.Receive() {
+			if !e.throttled(ctx) {
+				_ = stream.Close()
+				return nil
+			}
+		}
+		_ = stream.Close()
+		if !sleep(ctx, e.opts.MinInterval) {
+			return nil
+		}
+	}
+	return nil
+}
+
+func (e *Engine) pollAfterHeld() time.Duration {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.pollAfter
+}
+
+func sleep(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
 
 // Request builds the Cedar request and entities of a check.
 func Request(in core.PolicyInput) atpolicy.Request {
@@ -136,32 +337,19 @@ func Request(in core.PolicyInput) atpolicy.Request {
 }
 
 // Decide implements core.Policy. A policy that errors counts as neither permit nor forbid, as Cedar defines. A request that
-// does not fit the bundle's schema (an action it does not declare, say) is a denial with Misfit set.
+// does not fit the bundle's schema (an action it does not declare, say) is a denial with Misfit set. The result carries the digest of
+// the set that decided.
 func (e *Engine) Decide(_ context.Context, in core.PolicyInput) (core.PolicyResult, error) {
-	d, err := e.l.Decide(Request(in))
+	cur := e.current.Load()
+	d, err := cur.set.Decide(Request(in))
 	var misfit *atpolicy.Misfit
 	if errors.As(err, &misfit) {
-		return core.PolicyResult{Allow: false, Misfit: true, Digest: d.Digest}, nil
+		return core.PolicyResult{Allow: false, Misfit: true, Digest: cur.digest}, nil
 	}
 	if err != nil {
 		return core.PolicyResult{}, err
 	}
-	return core.PolicyResult{Allow: d.Allow, Digest: d.Digest}, nil
+	return core.PolicyResult{Allow: d.Allow, Digest: cur.digest}, nil
 }
 
 var _ core.Policy = (*Engine)(nil)
-
-// PublisherFromPEM is the pinned key of the site file: a kid and a P-384 public key, PEM "PUBLIC KEY" (a SubjectPublicKeyInfo).
-func PublisherFromPEM(kid, text string) (atpolicy.Publisher, error) {
-	if kid == "" {
-		return atpolicy.Publisher{}, errors.New("policy: the kid of the verify key is required")
-	}
-	block, rest := pem.Decode([]byte(text))
-	if block == nil || block.Type != "PUBLIC KEY" || len(bytes.TrimSpace(rest)) != 0 {
-		return atpolicy.Publisher{}, errors.New("policy: the verify key is one PEM block of the type PUBLIC KEY")
-	}
-	if _, err := x509.ParsePKIXPublicKey(block.Bytes); err != nil {
-		return atpolicy.Publisher{}, fmt.Errorf("policy: the verify key: %w", err)
-	}
-	return atpolicy.PublisherFromSPKI(kid, block.Bytes)
-}

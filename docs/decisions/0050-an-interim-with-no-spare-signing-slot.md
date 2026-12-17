@@ -65,6 +65,8 @@ The release that moves to the root scheme removes `none`, or keeps it refused: a
 
 ## Known gaps of the interim deployment
 
+*Both gaps below are closed by [0051](0051-no-configuration-is-signed.md), which removes the signature on a policy bundle: there is no bundle to scope to an installation by a claim, and no sequence floor to persist. What replaces them is the delivery path (see 0051).*
+
 These belong to the deployment this record serves, not to the setting. They are named here because the deployment runs as it is until a gate below is met.
 
 - **A signed policy bundle does not name its installation.** The protected header of a signed bundle names its kind, and not the installation it is for. Within one environment a bundle signed for one site therefore also verifies at another. Until a claim in the header is checked, each bundle's policies are scoped to their own site, and checking the claim is a gate before any production bundle.

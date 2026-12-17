@@ -28,7 +28,7 @@ var purposesNote io.Writer = os.Stderr
 // same name.
 func purposesCmd(args []string, w io.Writer) error {
 	fs := flag.NewFlagSet("purposes", flag.ContinueOnError)
-	var sites, slots, files, publishers listFlag
+	var sites, slots, files listFlag
 	var installation string
 	fs.Var(&sites, "site", "a site of the installation (as `session serve --site`), repeatable; at least one")
 	fs.StringVar(&installation, "installation", "", "the installation's name (as `session serve --installation`): its wrapping key's purpose is "+
@@ -36,7 +36,6 @@ func purposesCmd(args []string, w io.Writer) error {
 	fs.Var(&files, "site-file", "the site file of a --site (the YAML, as `session serve` reads it), repeatable: a site whose issuers are all "+
 		"verify-only (login: false) declares only the identity header's purposes, so the card driver needs no slot for the client "+
 		"assertion's. Once any is given, every --site needs one. Without it every site declares all four signing purposes")
-	fs.Var(&publishers, "site-publisher", "[SITE/]KID=FILE, as `session serve --site-publisher`: verify the signature of a signed --site-file")
 	fs.Var(&slots, "slot", "PURPOSE=HH: the PIV slot of a purpose on a card (two lower-case hex digits), repeatable; the card driver needs a "+
 		"slot for every purpose, and the other drivers ignore it")
 	if err := fs.Parse(args); err != nil {
@@ -48,7 +47,7 @@ func purposesCmd(args []string, w io.Writer) error {
 	if len(sites) == 0 {
 		return errors.New("purposes: --site is required: the signing purposes are a site's")
 	}
-	login, err := siteLogins(sites, files, publishers)
+	login, err := siteLogins(sites, files)
 	if err != nil {
 		return err
 	}
@@ -70,13 +69,9 @@ func purposesCmd(args []string, w io.Writer) error {
 
 // siteLogins reads the --site-file of each site and says whether the site has an issuer people sign in at. Nil without files: every
 // site is taken to have one. With files, each --site has exactly one, whose site is its name.
-func siteLogins(sites, files, publishers []string) (map[string]bool, error) {
+func siteLogins(sites, files []string) (map[string]bool, error) {
 	if len(files) == 0 {
 		return nil, nil
-	}
-	pubs, err := readPublishers(publishers, sites)
-	if err != nil {
-		return nil, err
 	}
 	out := map[string]bool{}
 	for _, path := range files {
@@ -84,18 +79,18 @@ func siteLogins(sites, files, publishers []string) (map[string]bool, error) {
 		if err != nil {
 			return nil, fmt.Errorf("purposes: --site-file: %w", err)
 		}
-		name := site.NameOf(text)
+		doc, err := site.Plain(text)
+		if err != nil {
+			return nil, fmt.Errorf("purposes: --site-file %q: %w", path, err)
+		}
+		name := site.NameOf(doc)
 		if !slices.Contains(sites, name) {
 			return nil, fmt.Errorf("purposes: --site-file %q is the site %q, which is not one of the --site", path, name)
 		}
 		if _, dup := out[name]; dup {
 			return nil, fmt.Errorf("purposes: two --site-file for the site %q", name)
 		}
-		doc, err := site.Open(text, name, pubs)
-		if err != nil {
-			return nil, fmt.Errorf("purposes: --site-file %q: %w", path, err)
-		}
-		sf, err := site.Parse(doc.Text)
+		sf, err := site.Parse(doc)
 		if err != nil {
 			return nil, fmt.Errorf("purposes: --site-file %q: %w", path, err)
 		}

@@ -21,11 +21,11 @@ permit (principal, action, resource == Route::"corp-only") when { principal.issu
 
 A subject is unique only within its issuer: a policy that names one person (`principal == User::"<subject>"`) tests `principal.issuer` too.
 
-A route that does not need a session (`public`) is never asked about. Without a policy bundle the route table decides alone. A denial is a 403 `{"error":"forbidden"}` and a security-audit event `denied` that carries the digest of the policy set. A request that does not fit the bundle's schema (a method it does not declare, say) is a denial too, audited with the reason `misfit`.
+A route that does not need a session (`public`) is never asked about. Without a policy the route table decides alone. A denial is a 403 `{"error":"forbidden"}` and a security-audit event `denied` that carries the digest of the policy set. A request that does not fit the bundle's schema (a method it does not declare, say) is a denial too, audited with the reason `misfit`.
 
-## The bundle
+## The policy document
 
-A bundle is atoom's signed policy bundle ([0021](decisions/0021-atoom-policy-loader-and-seal-block.md), atoom record 0019): a JWS in the general JSON serialisation, signed with ES384, with the protected header `{"alg":"ES384","kid":"<kid>","seq":<n>,"kind":"PolicyBundle"}`. Its payload is a JSON object of the schema (Cedar schema syntax) and the policies by id; `cedar-go` has no templates, so a bundle with templates or links is refused. `seq` grows with every bundle: a lower one, or the same one with another payload, is refused.
+The policy is a plain document of the source port, with no signature ([0051](decisions/0051-no-configuration-is-signed.md)): a JSON object of the schema (Cedar schema syntax) and the policies by id, which is the payload shape of atoom's policy bundle without the signed document around it. `cedar-go` has no templates, so a document with templates or links is refused. A document that is still a signed bundle (a JSON object with `payload` and `signatures`) is refused with a message that says so; publish its payload instead.
 
 The schema of the entities above is `internal/policy.Schema`. The example payload, [examples/policy-bundle.json](../examples/policy-bundle.json), carries it:
 
@@ -36,26 +36,21 @@ permit (principal, action, resource) unless { resource == Route::"admin" };
 permit (principal in Group::"admins", action, resource == Route::"admin");
 ```
 
-The site file names the bundle and pins the one key that verifies it:
+The site file names the document:
 
 ```yaml
 policy:
-  bundle: policy-bundle          # the document policy-bundle.jws next to site.jws
-  verify_key:
-    kid: publisher-1             # the kid of the bundle's signature
-    public_key: |                # the publisher's P-384 public key, PEM
-      -----BEGIN PUBLIC KEY-----
-      ...
-      -----END PUBLIC KEY-----
+  document: policy-bundle        # the document policy-bundle next to site (the file driver reads policy-bundle.jws, whatever it holds)
 ```
 
-`session` does not sign bundles: the publisher's pipeline does, in atoom's format (the format of sluis's signed config). A new publisher key is a new site file and a restart.
+`policy.bundle` and `policy.verify_key`, the keys of the signed bundle, are refused with a message that names `policy.document`. Nothing signs the document and no key is pinned: what makes it trustworthy is who may write the source it is read from (the review of its repository, the deployment's IAM or the orchestrator's RBAC on the source) and the identity of the process that reads it. A change of the policy is a change of the document in the source.
 
 ## Loading
 
-atoom's loader (`github.com/truvity/atoom/policy`) keeps the set, by the loading rules of 0007:
+session's loader (`internal/policy`) keeps the set: it reads the document through the source port, reads it with atoom's `ParseBundle`, compiles it with atoom's `Compile` and decides with the set's `Decide`. The loading rules of 0007 that are not about the signature stand:
 
-- the signature is verified under the pinned key before the payload is read, and the payload is validated against its schema in strict mode;
-- the set is compiled once and swapped in atomically; a reload that fails keeps the last good set; a cold start without a valid set refuses to run;
-- the loader watches `policy-bundle.jws` and reads it again on a change, at least a second apart; each reload's outcome is a line in the operational log;
-- a decision does no I/O and carries the digest of its set: the SHA-384 of the payload, in lower-case hex, the `policy_digest` of the audit event.
+- the document is validated against its schema in strict mode, every policy checked against it;
+- the set is compiled once and swapped in atomically; a reload that fails keeps the last good set, and is logged; a cold start without a valid set refuses the site (503 `site_unavailable`);
+- the loader reads the document again on a change, as the source says it can (a watch, a poll, or never on a Lambda layer), at least a second apart; each reload's outcome is a line in the operational log;
+- there is no `seq`: whatever the source serves last, if it is valid, is in force, so an older document replaces a newer one when the source serves it;
+- a decision does no I/O and carries the digest of its set: the SHA-384 of the document's bytes, in lower-case hex, the `policy_digest` of the audit event.

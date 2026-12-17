@@ -2,17 +2,13 @@ package policy_test
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/sha512"
-	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	atpolicy "github.com/truvity/atoom/policy"
 
@@ -31,19 +27,18 @@ func sha384hex(b []byte) string {
 	return hex.EncodeToString(d[:])
 }
 
+// A plain document loads and decides, and its digest is the SHA-384 of its bytes, in lower-case hex.
 func TestDecide(t *testing.T) {
-	pub := policytest.NewPublisher(t, "p1")
 	payload := policytest.Payload(t, map[string]string{
 		"admins": `permit (principal in Group::"admins", action == Action::"GET", resource == Route::"admin");`,
 		"root":   `permit (principal, action, resource == Route::"admin") when { principal.email == "root@example.test" && context.method == "GET" };`,
 	})
-	e, err := policytest.NewDir(t, pub.Sign(t, 1, payload)).Start(context.Background(), pub)
+	e, err := policytest.NewDir(t, payload).Start(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The digest is atoom's: the SHA-384 of the payload, in lower-case hex.
 	if e.Digest() != sha384hex(payload) {
-		t.Fatalf("digest %q, want the SHA-384 of the payload", e.Digest())
+		t.Fatalf("digest %q, want the SHA-384 of the bytes of the document", e.Digest())
 	}
 	for _, tc := range []struct {
 		in           core.PolicyInput
@@ -63,57 +58,142 @@ func TestDecide(t *testing.T) {
 	}
 }
 
-// The loading rules of atoom record 0019, through session's engine: a cold start without a valid set is refused (a broken
-// bundle, a bundle signed by another key, a missing bundle), and a failed reload keeps the last good set.
-func TestLoadingRules(t *testing.T) {
-	ctx := context.Background()
-	pub := policytest.NewPublisher(t, "p1")
-	other := policytest.NewPublisher(t, "p1")
+// The digest is of the bytes as they are, not of the policies: the same policies in a document that differs by a space are a
+// document with another digest.
+func TestDigestIsOfTheBytes(t *testing.T) {
 	good := policytest.Payload(t, map[string]string{"all": `permit (principal, action, resource);`})
-	for name, doc := range map[string][]byte{
-		"a policy that does not parse":    pub.Sign(t, 1, policytest.Payload(t, map[string]string{"bad": "permit ("})),
-		"a policy that does not validate": pub.Sign(t, 1, policytest.Payload(t, map[string]string{"bad": `permit (principal, action, resource) when { principal.age > 3 };`})),
-		"another key":                     other.Sign(t, 1, good),
-		"plain Cedar text":                []byte(`permit (principal, action, resource);`),
+	spaced := append(append([]byte(nil), good...), '\n')
+	a, err := policytest.NewDir(t, good).Start(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := policytest.NewDir(t, spaced).Start(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Digest() == b.Digest() || b.Digest() != sha384hex(spaced) {
+		t.Fatalf("digests %q and %q", a.Digest(), b.Digest())
+	}
+}
+
+// A cold start without a valid set is refused: a document that does not parse, one that fails strict validation against its schema,
+// one that is not a bundle, plain Cedar text, a signed bundle and a missing document.
+func TestColdStartRefused(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		doc  []byte
+		want string
+	}{
+		"a policy that does not parse":    {policytest.Payload(t, map[string]string{"bad": "permit ("}), "bad"},
+		"a policy that does not validate": {policytest.Payload(t, map[string]string{"bad": `permit (principal, action, resource) when { principal.age > 3 };`}), "bad"},
+		"a schema that does not parse":    {[]byte(`{"schema":"entity (","policies":{}}`), "schema"},
+		"a member that is not a bundle's": {[]byte(`{"schema":"","policies":{},"extra":1}`), "member"},
+		"plain Cedar text":                {[]byte(`permit (principal, action, resource);`), ""},
+		"a signed bundle":                 {[]byte(`{"payload":"e30","signatures":[{"protected":"e30","signature":"AA"}]}`), "signed bundle"},
 	} {
-		if _, err := policytest.NewDir(t, doc).Start(ctx, pub); err == nil {
+		_, err := policytest.NewDir(t, tc.doc).Start(ctx)
+		if err == nil {
 			t.Fatalf("%s: started", name)
 		}
+		if tc.want != "" && !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%s: %v, want %q", name, err, tc.want)
+		}
 	}
-	empty := policytest.NewDir(t, pub.Sign(t, 1, good))
+	empty := policytest.NewDir(t, policytest.Payload(t, map[string]string{"all": `permit (principal, action, resource);`}))
 	if err := os.Remove(empty.Path + "/policy-bundle.jws"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := empty.Start(ctx, pub); err == nil {
-		t.Fatal("a cold start without a bundle started")
+	if _, err := empty.Start(ctx); err == nil {
+		t.Fatal("a cold start without a document started")
 	}
+	if _, err := policy.Start(ctx, policy.Options{}); err == nil {
+		t.Fatal("started without a source")
+	}
+	if _, err := policy.Start(ctx, policytest.NewDir(t, nil).Options()); err == nil {
+		t.Fatal("started with an empty document")
+	}
+}
 
-	d := policytest.NewDir(t, pub.Sign(t, 2, good))
-	e, err := d.Start(ctx, pub)
+// A failed reload keeps the last good set; a good one replaces it; the same bytes are unchanged.
+func TestReloadKeepsTheLastGoodSet(t *testing.T) {
+	ctx := context.Background()
+	good := policytest.Payload(t, map[string]string{"all": `permit (principal, action, resource);`})
+	d := policytest.NewDir(t, good)
+	e, err := d.Start(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	digest := e.Digest()
 	for name, doc := range map[string][]byte{
-		"a broken bundle": pub.Sign(t, 3, policytest.Payload(t, map[string]string{"bad": "permit ("})),
-		"another key":     other.Sign(t, 3, good),
-		"an older seq":    pub.Sign(t, 1, policytest.Payload(t, map[string]string{"none": `forbid (principal, action, resource);`})),
+		"a broken policy":   policytest.Payload(t, map[string]string{"bad": "permit ("}),
+		"a failing policy":  policytest.Payload(t, map[string]string{"bad": `permit (principal, action, resource) when { principal.age > 3 };`}),
+		"a signed bundle":   []byte(`{"payload":"e30","signatures":[{"protected":"e30","signature":"AA"}]}`),
+		"not JSON at all":   []byte("permit (principal, action, resource);"),
+		"an empty document": nil,
 	} {
 		d.Write(t, doc)
-		if out := e.Reload(ctx); out.Result != atpolicy.Rejected || e.Digest() != digest {
-			t.Fatalf("%s: %v, digest %q", name, out.Result, e.Digest())
+		if out := e.Reload(ctx); out.Result != atpolicy.Rejected || out.Err == nil || e.Digest() != digest {
+			t.Fatalf("%s: %v %v, digest %q", name, out.Result, out.Err, e.Digest())
+		}
+		if res, _ := e.Decide(ctx, in("x")); !res.Allow || res.Digest != digest {
+			t.Fatalf("%s: the last good set is not in use: %+v", name, res)
 		}
 	}
-	if res, _ := e.Decide(ctx, in("x")); !res.Allow {
-		t.Fatal("the last good set is not in use")
+	d.Write(t, good)
+	if out := e.Reload(ctx); out.Result != atpolicy.Unchanged || e.Digest() != digest {
+		t.Fatalf("the good document again: %v", out.Result)
+	}
+	// There is no sequence floor: an older document is not refused for being older. Any valid document replaces the set.
+	deny := policytest.Payload(t, map[string]string{"none": `forbid (principal, action, resource);`})
+	d.Write(t, deny)
+	if out := e.Reload(ctx); out.Result != atpolicy.Applied || e.Digest() != sha384hex(deny) {
+		t.Fatalf("a new document: %v %v", out.Result, out.Err)
+	}
+	if res, _ := e.Decide(ctx, in("x")); res.Allow || res.Digest != sha384hex(deny) {
+		t.Fatalf("the new set is not in use: %+v", res)
+	}
+	d.Write(t, good)
+	if out := e.Reload(ctx); out.Result != atpolicy.Applied || e.Digest() != digest {
+		t.Fatalf("an earlier document: %v %v", out.Result, out.Err)
+	}
+}
+
+// Run reads the document again when it changes, and a bad change leaves the set as it was.
+func TestRunReloadsOnChange(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	allow := policytest.Payload(t, map[string]string{"all": `permit (principal, action, resource);`})
+	d := policytest.NewDir(t, allow)
+	o := d.Options()
+	o.MinInterval, o.PollEvery = 10*time.Millisecond, 50*time.Millisecond
+	e, err := policy.Start(ctx, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- e.Run(ctx) }()
+	wait := func(want string) {
+		t.Helper()
+		for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+			if e.Digest() == want {
+				return
+			}
+		}
+		t.Fatalf("digest %q, want %q", e.Digest(), want)
 	}
 	deny := policytest.Payload(t, map[string]string{"none": `forbid (principal, action, resource);`})
-	d.Write(t, pub.Sign(t, 3, deny))
-	if out := e.Reload(ctx); out.Result != atpolicy.Applied || e.Digest() != sha384hex(deny) {
-		t.Fatalf("a newer bundle: %v", out.Result)
+	d.Write(t, deny)
+	wait(sha384hex(deny))
+	d.Write(t, policytest.Payload(t, map[string]string{"bad": "permit ("}))
+	time.Sleep(300 * time.Millisecond)
+	if e.Digest() != sha384hex(deny) {
+		t.Fatalf("a bad document replaced the set: %q", e.Digest())
 	}
-	if res, _ := e.Decide(ctx, in("x")); res.Allow {
-		t.Fatal("the newer set is not in use")
+	d.Write(t, allow)
+	wait(sha384hex(allow))
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -129,8 +209,7 @@ func TestExampleBundle(t *testing.T) {
 	if err := json.Unmarshal(payload, &b); err != nil || b.Schema != policy.Schema {
 		t.Fatalf("the example's schema is not policy.Schema (%v)", err)
 	}
-	pub := policytest.NewPublisher(t, "p1")
-	e, err := policytest.NewDir(t, pub.Sign(t, 1, payload)).Start(context.Background(), pub)
+	e, err := policytest.NewDir(t, payload).Start(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,34 +222,6 @@ func TestExampleBundle(t *testing.T) {
 		if res, err := e.Decide(context.Background(), tc.in); err != nil || res.Allow != tc.allow {
 			t.Fatalf("%s on %s: %+v %v", tc.in.Subject, tc.in.Route.Name, res, err)
 		}
-	}
-}
-
-func TestPublisherFromPEM(t *testing.T) {
-	pub := policytest.NewPublisher(t, "p1")
-	if _, err := policy.PublisherFromPEM("p1", pub.PEM(t)); err != nil {
-		t.Fatal(err)
-	}
-	for name, tc := range map[string][2]string{
-		"no kid":       {"", pub.PEM(t)},
-		"not PEM":      {"p1", "abc"},
-		"two blocks":   {"p1", pub.PEM(t) + pub.PEM(t)},
-		"another type": {"p1", strings.Replace(pub.PEM(t), "PUBLIC KEY", "CERTIFICATE", 2)},
-	} {
-		if _, err := policy.PublisherFromPEM(tc[0], tc[1]); err == nil {
-			t.Fatalf("%s: accepted", name)
-		}
-	}
-	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	der, err := x509.MarshalPKIXPublicKey(&k.PublicKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := policy.PublisherFromPEM("p1", string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))); err == nil {
-		t.Fatal("a key that is not P-384 was accepted")
 	}
 }
 

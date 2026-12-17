@@ -27,7 +27,7 @@ A shape is the consumer's wiring of atom's drivers, not an atoom feature. Where 
 
 | State | What |
 | --- | --- |
-| Built, on `master` | Browser sessions, the exchange client and the identity header, Envoy (gRPC and HTTP), nginx and Lambda authorizer adapters, several issuers per site, signing keys on AWS KMS with a rotation ring, the audit emitter, the conformance suite; bearer callers beside browsers (0040) and verify-only issuers; several sites per installation with the signed site file and `session site erase` (0039); the store and the keys over a socket and `session purposes` (0044); the level-1 generator and its five small settings (0043); atoom 0.15.0 (0042). The latest release is v0.2.0 (2026-11-30): the [changelog](CHANGELOG.md) lists what is "Unreleased" |
+| Built, on `master` | Browser sessions, the exchange client and the identity header, Envoy (gRPC and HTTP), nginx and Lambda authorizer adapters, several issuers per site, signing keys on AWS KMS with a rotation ring, the audit emitter, the conformance suite; bearer callers beside browsers (0040) and verify-only issuers; several sites per installation and `session site erase` (0039); no configuration is signed (0051); the store and the keys over a socket and `session purposes` (0044); the level-1 generator and its five small settings (0043); atoom 0.15.0 (0042). The latest release is v0.2.0 (2026-11-30): the [changelog](CHANGELOG.md) lists what is "Unreleased" |
 | Planned | The generator writing verify-only entries for a `jwt` provider that is no login issuer; the deployment's row kind for an installation of several sites; the demo's entry pages; a browser login for an ephemeral test host (a host-pattern site, development only); the run on a core node; a real-account Lambda run; the asks of atoom ([design, section 16](docs/design.md#16-status-and-next-steps)) |
 
 `core/` is the session core, the block of [0009](docs/decisions/0009-session-core-block.md); it stays in `session` unless a second consumer of browser sessions appears. `spike/` holds throwaway prototype code from the first spike and the fit spike.
@@ -45,12 +45,12 @@ A shape is the consumer's wiring of atom's drivers, not an atoom feature. Where 
 | `internal/envoy` | The Envoy adapters: gRPC (`envoy.service.auth.v3.Authorization`, preferred) and HTTP external authorisation |
 | `internal/nginx` | The nginx adapter: the check for `auth_request`, answering every refusal as a 401 with markers |
 | `internal/exchange` | The exchange client: the RFC 8693 token exchange and the refresh at the issuer's token endpoint, for the route mode `exchange` |
-| `examples/` | A site file and the payload of a policy bundle; `envoy/envoy.yaml` and `nginx/nginx.conf`, the Envoy and nginx configurations the tests run; `envoy-gateway/`, the same rules in Envoy Gateway's API (not run) |
+| `examples/` | A site file and a policy document (a plain Cedar bundle); `envoy/envoy.yaml` and `nginx/nginx.conf`, the Envoy and nginx configurations the tests run; `envoy-gateway/`, the same rules in Envoy Gateway's API (not run) |
 | `internal/atoomx` | atoom's drivers mounted in this process, called through their generated clients; the key driver of each key slot (`--key`: software, AWS KMS or a driver over a socket), and the store and key clients of a driver that runs apart (`--store-socket`, `--key-socket`) |
 | `conformance/` | The conformance suite: the same scenarios in a headless browser through Envoy (gRPC and HTTP) and nginx, against Keycloak, and a site of two issuers (two realms), and one installation of two sites (two hosts) |
 | `internal/kmstest` | A test double of AWS KMS for atoom's `key/awskms` driver (atoom's own is internal to its module); no AWS is called |
 | `internal/sealer` | atoom's `seal` block in this process, as the core's `Sealer`: session's purposes and rules, the wrapping key on the key port |
-| `internal/policy` | The Cedar route policy on atoom's loader: the signed bundle, the entities and their schema ([docs/policy.md](docs/policy.md)) |
+| `internal/policy` | The Cedar route policy: a plain policy document, the entities and their schema ([docs/policy.md](docs/policy.md)) |
 | `internal/sites` | The dispatcher of an installation of several sites (decision record 0039): the host table, the 404 of a host no site has, the 503 of a site not served, each site's cap of checks in flight |
 | `internal/site` | The site file: its issuers (one or more, decision 0034), lifetimes, policy and routes |
 | `internal/egcompat` | The generator behind `session from-securitypolicy`: reads Envoy Gateway's `SecurityPolicy` (`oidc`, `jwt`) and `HTTPRoute`, writes session's files and the report of what could not be carried over; its golden tests are in `testdata/` |
@@ -66,7 +66,7 @@ atoom is pinned to its release 0.15.0 in `go.mod`, one version for every atoom m
 
 - [Design](docs/design.md): purpose, shapes, behaviour contract, flows, the use of atoom, site file, repository contents, threat model, status and open questions.
 - [Decision records](docs/decisions/README.md): 43 records, one for each subject (0017 is reserved), with the table that maps the old numbers.
-- [Sites in an installation](docs/sites.md): for operators, the signed site file and its pins, adding a site, the migration of an installation of one site, offboarding a site with `session site erase`, and promoting a site to an installation of its own.
+- [Sites in an installation](docs/sites.md): for operators, the plain site file, adding a site, the migration of an installation of one site, offboarding a site with `session site erase`, and promoting a site to an installation of its own.
 - [Migrating from Envoy Gateway's OIDC filter](docs/migrating-from-envoy-gateway-oidc.md): `session from-securitypolicy`, the order of the move, what stays different, and the outcome of each field of `oidc` and `jwt`.
 - [Signing keys](docs/key-rotation.md): for operators, the KMS keys of a site, the move onto the rotation ring, a scheduled rotation, a compromise and `session ring`.
 - [Changelog](CHANGELOG.md).

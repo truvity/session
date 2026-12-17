@@ -28,7 +28,7 @@ check: lint check-catalogue build test test-dynamodb test-nats test-keycloak tes
 build:
     CGO_ENABLED=0 go build ./...
 
-# The committed catalogue (decision 0036): the payload of session's AuditCatalogue made from the action table in internal/audit,
+# The committed catalogue (decisions 0036 and 0051): session's AuditCatalogue document, plain and unsigned, made from the action table in internal/audit,
 # for the release 0.0.0, which every build before the first tag is a pre-release of. Run it after a change to the table.
 catalogue:
     go run ./cmd/session catalogue --release 0.0.0 > deploy/audit/audit-catalogue.json

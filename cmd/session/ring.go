@@ -128,9 +128,9 @@ func ring(args []string, w io.Writer) error {
 				failed = append(failed, fmt.Errorf("site %s: site file: %w", name, err))
 				continue
 			}
-			doc = &d
+			doc = d
 		}
-		sf, err := site.Parse(doc.Text)
+		sf, err := site.Parse(doc)
 		if err != nil {
 			failed = append(failed, fmt.Errorf("site %s: %w", name, err))
 			continue
@@ -138,7 +138,7 @@ func ring(args []string, w io.Writer) error {
 		// openSigning reads the site's issuers from the file: without it `session ring` stopped on a nil pointer.
 		s.file = sf
 		if sf.Policy != nil {
-			bundle = sf.Policy.Bundle
+			bundle = sf.Policy.Document
 		}
 		sg, err := a.openSigning(ctx, s, bundle)
 		if err != nil {

@@ -44,8 +44,8 @@ type Options struct {
 	Release string
 	// Scope is the scope of the log: metadata.log_name, and actor.user.uid session@<scope>. Required.
 	Scope string
-	// Policy names the policy set of a denial's record: policy.uid, the name of the site's signed bundle. Empty when the site has
-	// no bundle.
+	// Policy names the policy set of a denial's record: policy.uid, the name of the site's policy document. Empty when the site has
+	// no policy.
 	Policy string
 	// Timeout bounds a best-effort emit; zero is DefaultTimeout.
 	Timeout time.Duration

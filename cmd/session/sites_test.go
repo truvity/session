@@ -152,21 +152,11 @@ func TestTwoSitesOfOneInstallationAnswerOnTheirHosts(t *testing.T) {
 	}
 }
 
-// D4: each site is loaded alone. A site with a file that does not parse, one whose bundle is not there and one that takes the host
+// D4: each site is loaded alone. A site with a file that does not parse, one whose policy document is not there and one that takes the host
 // of another are not served, and answer 503 on their hosts; the others serve; the start fails only when none does.
 func TestASiteThatFailsAtStartAnswers503AndTheOthersServe(t *testing.T) {
 	issuer := discovery(t)
-	pin := `policy:
-  bundle: policy-missing
-  verify_key:
-    kid: publisher-1
-    public_key: |
-      -----BEGIN PUBLIC KEY-----
-      MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEKwsvu/lKOYwP0gNG9wTasVXZHfp1bEWk
-      oSq/SzJQbWqYGN9urpU1EFl6ypRKdcc8olyuacxsRDML4ZGtDcLA2gcsTUXZGfvL
-      hkPfEOilNuWdXkXOQrrZsO/Retc6BTZk
-      -----END PUBLIC KEY-----
-`
+	pin := "policy:\n  document: policy-missing\n"
 	a, err := installation(t, map[string]string{
 		"site-docs":  siteFile("docs", "docs.example.test", issuer, ""),
 		"site-nobun": siteFile("nobun", "nobundle.example.test", issuer, pin),
@@ -215,7 +205,7 @@ func TestASiteThatFailsAtStartAnswers503AndTheOthersServe(t *testing.T) {
 	}
 }
 
-// A site file that is another site's (its name is not the flag's), and a bundle or error page that is a site file of the
+// A site file that is another site's (its name is not the flag's), and a policy document or error page that is a site file of the
 // installation, are refused for that site.
 func TestASiteFileNamesItsOwnSiteAndOwnDocuments(t *testing.T) {
 	issuer := discovery(t)
