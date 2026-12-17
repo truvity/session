@@ -24,15 +24,7 @@ session:
   idle: 20m
   max: 4h
 policy:
-  bundle: policy-bundle
-  verify_key:
-    kid: publisher-1
-    public_key: |
-      -----BEGIN PUBLIC KEY-----
-      MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEKwsvu/lKOYwP0gNG9wTasVXZHfp1bEWk
-      oSq/SzJQbWqYGN9urpU1EFl6ypRKdcc8olyuacxsRDML4ZGtDcLA2gcsTUXZGfvL
-      hkPfEOilNuWdXkXOQrrZsO/Retc6BTZk
-      -----END PUBLIC KEY-----
+  document: policy-bundle
 routes:
   - match: { prefix: /assets/ }
     mode: public
@@ -54,7 +46,7 @@ func TestAGoodSiteFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	if r.Site != "docs" || r.Idle != 20*time.Minute || r.Max != 4*time.Hour || len(r.Routes) != 3 ||
-		r.Routes[1].Unauthenticated != core.Unauthenticated401 || r.Routes[1].Name != "api" || f.Policy.Bundle != "policy-bundle" ||
+		r.Routes[1].Unauthenticated != core.Unauthenticated401 || r.Routes[1].Name != "api" || f.Policy.Document != "policy-bundle" ||
 		len(r.Issuers) != 1 || r.Issuers[0] != (core.SiteIssuer{ID: "corp", Identifier: "https://issuer.example.test/realms/docs"}) || f.Remember() != 0 {
 		t.Fatalf("%+v", r)
 	}
@@ -84,10 +76,9 @@ func TestBadSiteFiles(t *testing.T) {
 		"error page is the site": strings.Replace(good, "routes:", "error_page: site\nroutes:", 1),
 		"bad site name":          strings.Replace(good, "site: docs", "site: Docs_1", 1),
 		"own prefix":             strings.Replace(good, "prefix: /assets/", "prefix: /_session/x", 1),
-		"empty bundle":           strings.Replace(good, "bundle: policy-bundle", "bundle: \"\"", 1),
-		"no kid":                 strings.Replace(good, "kid: publisher-1", "kid: \"\"", 1),
-		"no verify key":          good[:strings.Index(good, "  verify_key:")] + good[strings.Index(good, "routes:"):],
-		"a broken verify key":    strings.Replace(good, "MHYw", "MHYx", 1),
+		"empty document":         strings.Replace(good, "document: policy-bundle", "document: \"\"", 1),
+		"no document":            strings.Replace(good, "policy:\n  document: policy-bundle\n", "policy: {}\n", 1),
+		"error page is policy":   strings.Replace(good, "routes:", "error_page: policy-bundle\nroutes:", 1),
 	}
 	for name, text := range cases {
 		if _, err := site.Parse([]byte(text)); err == nil {

@@ -12,11 +12,9 @@ import (
 	"strings"
 	"time"
 
-	atpolicy "github.com/truvity/atoom/policy"
 	"go.yaml.in/yaml/v3"
 
 	"github.com/truvity/session/core"
-	"github.com/truvity/session/internal/policy"
 )
 
 // File is the site file as written.
@@ -124,23 +122,15 @@ type Session struct {
 	Max  string `yaml:"max"`
 }
 
-// Policy names the policy bundle, a document of the source port, and the one key that verifies it. Without it the route table
-// decides alone.
+// Policy names the policy, a plain Cedar bundle document of the source port: the JSON object of a schema and the policies, with no
+// signature and no key to pin (decision 0051). Without it the route table decides alone.
 type Policy struct {
-	Bundle    string    `yaml:"bundle"`
-	VerifyKey VerifyKey `yaml:"verify_key"`
-}
+	// Document is the name of the policy document in the source port (a file driver serves it as <name>.jws, whatever it holds).
+	Document string `yaml:"document"`
 
-// VerifyKey is the publisher's key the site pins (atoom record 0019): the kid its signature names, and the P-384 public key as
-// PEM (PUBLIC KEY). A key is pinned here and never by a document.
-type VerifyKey struct {
-	KID       string `yaml:"kid"`
-	PublicKey string `yaml:"public_key"`
-}
-
-// Publisher is the pinned key for the policy loader.
-func (p *Policy) Publisher() (atpolicy.Publisher, error) {
-	return policy.PublisherFromPEM(p.VerifyKey.KID, p.VerifyKey.PublicKey)
+	// The keys of the signed bundle before decision 0051, decoded only to refuse them with a message that names the move.
+	OldBundle    yaml.Node `yaml:"bundle"`
+	OldVerifyKey yaml.Node `yaml:"verify_key"`
 }
 
 // Route is one row of the route table.
@@ -311,15 +301,16 @@ func (f *File) Rules() (core.Rules, error) {
 	if err := f.checkPostLogoutRedirect(); err != nil {
 		errs = append(errs, err)
 	}
-	if f.Policy != nil && f.Policy.Bundle == "" {
-		errs = append(errs, errors.New("policy.bundle: the name of the bundle document"))
-	}
 	if f.Policy != nil {
-		if _, err := f.Policy.Publisher(); err != nil {
-			errs = append(errs, fmt.Errorf("policy.verify_key: a kid and a P-384 public key (PEM): %w", err))
+		switch {
+		case !f.Policy.OldBundle.IsZero() || !f.Policy.OldVerifyKey.IsZero():
+			errs = append(errs, errors.New("policy.bundle and policy.verify_key: removed: the policy is unsigned now, a plain Cedar bundle "+
+				"document with no key to pin (decision 0051); name the document with policy.document and drop verify_key"))
+		case f.Policy.Document == "":
+			errs = append(errs, errors.New("policy.document: the name of the plain Cedar bundle document"))
 		}
 	}
-	if f.ErrorPage != "" && (f.ErrorPage == "site" || (f.Policy != nil && f.ErrorPage == f.Policy.Bundle)) {
+	if f.ErrorPage != "" && (f.ErrorPage == "site" || (f.Policy != nil && f.ErrorPage == f.Policy.Document)) {
 		errs = append(errs, fmt.Errorf("error_page %q: a document of its own", f.ErrorPage))
 	}
 	r := core.Rules{Site: f.Site, Host: f.Host, Idle: idle, Max: maxLife}

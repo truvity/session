@@ -15,7 +15,7 @@ Added after the first version of this record, and nothing above it is changed. T
 | --- | --- | --- |
 | T1 | A | The host the proxy routed on |
 | T2 | A | `--site NAME`, repeatable |
-| T3 | **B**, right after phase 2 | Not at the end: one installation hosts several publishers' files. Phase 5 of the plan below follows phase 2, and phase 3 does not wait for it |
+| T3 | **B**, right after phase 2 | Not at the end: one installation hosts several publishers' files. Phase 5 of the plan below follows phase 2, and phase 3 does not wait for it. *Superseded by [0051](0051-no-configuration-is-signed.md): the signed site file is removed.* |
 | T4 | A | A seal block per site |
 | T5 | A | A token block per site |
 | T6 | B | A cap of checks in flight per site |
@@ -45,7 +45,7 @@ The phases of the plan below keep their numbers. Their order of work, with the a
 
 | Part | Today | Where "one site" is built in |
 | --- | --- | --- |
-| The site file | The document `site` of the source port (`site.jws` under `--config-dir`, or the AppConfig profile of `--source-appconfig APP/ENV/PROFILE`), YAML decoded strictly by `internal/site`, read once at start. **It is not signed**: only the policy bundle it names is a signed JWS, verified under the key the site file pins ([0021](0021-atoom-policy-loader-and-seal-block.md)) | One document name; one `core.Core`, one `signin.Handler` |
+| The site file | The document `site` of the source port (`site.jws` under `--config-dir`, or the AppConfig profile of `--source-appconfig APP/ENV/PROFILE`), YAML decoded strictly by `internal/site`, read once at start. **It is not signed**: only the policy bundle it names is a signed JWS, verified under the key the site file pins ([0021](0021-atoom-policy-loader-and-seal-block.md)). *Since [0051](0051-no-configuration-is-signed.md) the bundle is not signed either.* | One document name; one `core.Core`, one `signin.Handler` |
 | The check | `core.Request` carries `Host`; the core compares `Origin` with `https://<host>` for CSRF (S5), and does not look at `Host` otherwise | The process answers for its one site whatever the host |
 | The store | One `store/dynamodb` table per site. Keys `s/` (sessions, their index entries `sid` and `sub`, and the items under each session key: `e/` cached tokens, `l/` locks), `t/` tombstones, `x/` sign-in transactions, `o/` claimed `jti`, `seal/` the seal block's wraps, `token-ring/` the rings | No site in any key |
 | Sealing | One seal block, installation `session/<site>`, the installation's own (empty) scope only; `internal/sealer.Rules` refuses any other scope and refuses `Erase` | The installation is the site |
@@ -98,7 +98,7 @@ Each site of an installation has its own of everything below; nothing of one sit
 | Per site | How |
 | --- | --- |
 | The site file | The document `site-<name>` of the installation's source (D5), with its own issuers, clients, routes, lifetimes and error page |
-| The policy bundle | The bundle its site file names, verified under the key its site file pins, by its own instance of atoom's policy loader: its own last good set, its own refresh, its own digest in its records |
+| The policy bundle | The bundle its site file names, verified under the key its site file pins, by its own instance of atoom's policy loader: its own last good set, its own refresh, its own digest in its records. *Superseded by [0051](0051-no-configuration-is-signed.md) in part: no key is pinned and nothing is verified; the engine is session's own, one for each site, with the same last good set, refresh and digest.* |
 | The core and the sign-in handler | One `core.Core` and one `signin.Handler` per site; a dispatcher by host (D2) in front of the Envoy, nginx and HTTP handlers |
 | The cookies | `__Host-<site>`, `__Host-<site>-signin`, `__Host-<site>-issuer`, as today (S1). Site names are unique within an installation, and the cookie of one host never reaches another |
 | The issuers' clients | The site's client at each of its issuers, with `https://<host>/_session/callback`, `https://<host>/_session/backchannel-logout` and, at an issuer that reads keys by URL, `https://<host>/_session/jwks`. One installation never shares a client between two sites |
@@ -259,7 +259,7 @@ An installation deployed today serves one site, with keys without the site. Reco
 | --- | --- | --- | --- |
 | T1 | How a request names its site | A: the host the proxy routed on, exact match with the site files' `host`. B: a header the Gateway sets. C: the path | **A** (D2) |
 | T2 | Where the list of sites comes from | A: `--site NAME`, repeatable; a new site is a restart. B: an index document in the source, read again on change | **A**: a new site needs new key-port purposes, which the drivers take only at start (D5) |
-| T3 | Is the site file signed | A: no, as today: YAML from the installation's source, whose access is the deployment's. B: signed in the signed config format as a kind of its own (`SessionSite`), verified under one publisher key the installation pins at start (`--site-publisher FILE`). C: B with a publisher key per site, pinned in a signed index of the installation | **B, after step 2**: one publisher per installation is what "a signed site file" needs, and makes a site file written outside the deployment's pipeline refused like a bundle. C waits for a site whose file another party publishes |
+| T3 | Is the site file signed | A: no, as today: YAML from the installation's source, whose access is the deployment's. B: signed in the signed config format as a kind of its own (`SessionSite`), verified under one publisher key the installation pins at start (`--site-publisher FILE`). C: B with a publisher key per site, pinned in a signed index of the installation | **B, after step 2**: one publisher per installation is what "a signed site file" needs, and makes a site file written outside the deployment's pipeline refused like a bundle. C waits for a site whose file another party publishes. *Superseded by [0051](0051-no-configuration-is-signed.md): the owner decided that no configuration is signed; the built `--site-publisher` and the kind `SessionSite` are removed, so T3 is A.* |
 | T4 | One seal block per site, or one for the installation | A: one per site, `KeyPrefix` `<site>/seal/`, the scope `<site>`. B: one block, the scope named on each call, the wraps under `seal/wrap/<site>/` | **A** (D6): every item of a site under one prefix, so listing, moving and deleting a site is one prefix |
 | T5 | Where a site's name goes in its signing keys | A: one token block per site, purposes as today, slots `<purpose>-<site>-a\|b`, aliases `alias/<prefix>/<site>/<purpose>-a\|b`. B: one token block, purposes `<purpose>-<site>`, rings under one `token-ring/` | **A** (D6): the JWKS and token names unchanged; B puts rings outside the site's prefix |
 | T6 | Limits per site | A: none in session; the Gateway's rate limits only. B: A, plus a cap of checks in flight per site in session. C: B, plus a token bucket per site in session | **B** (D9) |

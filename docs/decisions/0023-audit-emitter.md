@@ -52,7 +52,7 @@ session's action table is code in `internal/audit` (`Table`, `Schemas`): one row
 | `Reason` | `status_code` of a failure, when it is a closed word (a letter, then letters, digits and `_ . : -`, at most 64); otherwise `unrecognised`. An issuer's error code is the issuer's text, and a record never carries text a request brought |
 | `Subject` | The pseudonym: `user.uid` of an Authentication (`type_id` 1, User), the resource (`type` `person`) of an API Activity. The subject's kind is `person`, its value the issuer's subject |
 | `Site`, `Issuer`, `Route`, `Audience` | Members of the product object `unmapped.session`: `site` (every record), `issuer`, `route` (a denial) and `audience` (a token exchange, every record) |
-| `PolicyDigest` | `policy.version` of a policy denial; `policy.uid` is the name of the site's bundle (`policy.bundle`, `policy-bundle` in the example); `action_id` 2, Denied |
+| `PolicyDigest` | `policy.version` of a policy denial; `policy.uid` is the name of the site's bundle (`policy.bundle`, `policy-bundle` in the example; the key is `policy.document` since [0051](0051-no-configuration-is-signed.md)); `action_id` 2, Denied |
 | `Time` | Not used: the emitter's clock |
 
 - A denial's `api.operation` is `check`, or `logout` for the CSRF refusal of the logout path; its `src_endpoint.name` is `unknown`, because the transport of the check names no peer: session is not told which proxy asked.

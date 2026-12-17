@@ -52,6 +52,7 @@ Each record stands alone: status and date, context, decision, consequences and r
 | [0045](0045-keys-on-a-card-working-keys-sealed-to-every-nodes-card.md) | Keys on a card: working keys made in software and sealed to every node's card; the cases of a node added, removed, or a card lost (proposed) |
 | [0049](0049-csrf-by-origin-alone-on-a-route-whose-upstream-has-its-own-forms.md) | CSRF by origin alone on a route whose upstream has its own forms: the route setting `csrf: same-origin` |
 | [0050](0050-an-interim-with-no-spare-signing-slot.md) | An interim: a signing purpose with no spare slot (`--key SLOT=none`), until the root key scheme; suspends 0038's two-slot rule for login sites (proposed) |
+| [0051](0051-no-configuration-is-signed.md) | No configuration is signed: a plain policy document (`policy.document`), a plain site file, a plain audit catalogue; supersedes the signed parts of 0007, 0021, 0036 and 0039 (T3 B) |
 
 ## How the records are kept
 

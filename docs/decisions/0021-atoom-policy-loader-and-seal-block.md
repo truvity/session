@@ -20,14 +20,14 @@ The records say what to use. Where they are silent, the build chose; those choic
 
 | Subject | Choice |
 | --- | --- |
-| The pinned key | The site file holds it: `policy.verify_key`, a `kid` and a P-384 public key as PEM (`PUBLIC KEY`), one key. `session check` refuses a missing or broken key. A key is pinned by configuration and never by a document |
-| Rotating the publisher's key | A new site file with the new key and a restart, as the site file is read once at start; the bundle signed by the new key goes out with it |
+| The pinned key | The site file holds it: `policy.verify_key`, a `kid` and a P-384 public key as PEM (`PUBLIC KEY`), one key. `session check` refuses a missing or broken key. A key is pinned by configuration and never by a document. *Superseded by [0051](0051-no-configuration-is-signed.md): no key is pinned; `policy.verify_key` is refused.* |
+| Rotating the publisher's key | A new site file with the new key and a restart, as the site file is read once at start; the bundle signed by the new key goes out with it. *Superseded by [0051](0051-no-configuration-is-signed.md): there is no key to rotate.* |
 | The schema | The bundle carries it, as atoom's format says. `session` gives every decision the same entities as before (`User`, `Group`, `Route`, an action per HTTP method, the context `path` and `method`) and ships their schema: `internal/policy.Schema`, the schema of `examples/policy-bundle.json`. Its actions are `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE` and `OPTIONS`; a bundle that serves other methods declares them |
 | A request that does not fit the schema | A denial (atoom's misfit): 403 `forbidden`, as any denial, and an audit event `denied` with the reason `misfit`, so a schema that does not match `session`'s entities is found in the audit log |
 | The digest | atoom's value as it is: the SHA-384 of the payload in lower-case hex, 96 characters, in the audit field `policy_digest`. No prefix: it is what `sha384sum` of the payload and the loader's own outcome show |
 | Refresh | The loader's `Run`: a watch of the file driver's `policy-bundle.jws`, reads at least a second apart. On Lambda the source never changes and `Run` returns |
 | Outcomes of a reload | Logged in the operational log (applied, rejected, unavailable, with digest and seq). Not a security-audit event: [0008](0008-audit.md) lists the kinds, and a kind for a policy change would be a decision of its own |
-| Signing a bundle | Not in `session`. A bundle is signed by its publisher's pipeline in atoom's format, the format of sluis's signed config; `internal/policy/policytest` signs bundles for the tests only |
+| Signing a bundle | Not in `session`. A bundle is signed by its publisher's pipeline in atoom's format, the format of sluis's signed config; `internal/policy/policytest` signs bundles for the tests only. *Superseded by [0051](0051-no-configuration-is-signed.md): a bundle is a plain document and nobody signs it; `policytest` writes plain documents.* |
 
 ### Sealing
 
@@ -47,8 +47,8 @@ The records say what to use. Where they are silent, the build chose; those choic
 
 ## Consequences
 
-- A tampered, unsigned or older bundle is refused before it is parsed, and the last good set stays; a bundle that does not validate against its schema never replaces one that does.
-- A site with a policy needs a publisher key pair and a pipeline that signs bundles; the example's public key is a placeholder to replace.
+- A tampered, unsigned or older bundle is refused before it is parsed, and the last good set stays; a bundle that does not validate against its schema never replaces one that does. *Superseded by [0051](0051-no-configuration-is-signed.md) in part: a tampered, unsigned or older bundle is no longer refused, because nothing is signed and there is no `seq`; a bundle that does not parse or validate still never replaces the last good set.*
+- A site with a policy needs a publisher key pair and a pipeline that signs bundles; the example's public key is a placeholder to replace. *Superseded by [0051](0051-no-configuration-is-signed.md): a site with a policy needs a document in its source, and no key.*
 - A stolen store no longer holds anything that opens with a file next to it: the data keys are wrapped by a key on the key port, on KMS where it must not leave.
 - The deployment makes one more KMS key when the wrapping key is on KMS.
 - What sluis key@ and `session` seal now runs on the same code in atoom.

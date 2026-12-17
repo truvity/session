@@ -59,14 +59,11 @@ type app struct {
 	// installation is the installation's name; names the sites it serves, in order.
 	installation string
 	names        []string
-	// legacyDoc is the site file of an installation without --site (the YAML, verified when a publisher is pinned), read once to
-	// learn the site's name.
-	legacyDoc *site.Signed
+	// legacyDoc is the site file of an installation without --site (the YAML), read once to learn the site's name; nil with --site.
+	legacyDoc []byte
 	// files are the site files openInstallation read to learn which purposes each site uses, by site, so that loadSite does not read
 	// them twice.
-	files map[string]siteRead
-	// pubs are the publisher keys pinned for the site files (--site-publisher, decision 0039, T3 B).
-	pubs    *site.Publishers
+	files   map[string]siteRead
 	sites   []*siteApp
 	table   *sites.Table
 	closers []func()
@@ -79,7 +76,7 @@ type app struct {
 
 // siteRead is a site file as openInstallation read it: the document, or the reason it could not be read.
 type siteRead struct {
-	doc site.Signed
+	doc []byte
 	err error
 }
 
@@ -183,22 +180,17 @@ func (a *app) openInstallation(ctx context.Context) error {
 		a.src = src
 		a.closers = append(a.closers, src.Stop)
 	}
-	if a.erase == "" {
-		if a.pubs, err = f.publishers(names); err != nil {
-			return err
-		}
-	}
 	if len(names) == 0 {
 		// An installation without --site is the one site of the document site, whose file names it.
 		doc, err := a.siteText(ctx, "")
 		if err != nil {
 			return err
 		}
-		sf, err := site.Parse(doc.Text)
+		sf, err := site.Parse(doc)
 		if err != nil {
 			return err
 		}
-		a.legacyDoc, names = &doc, []string{sf.Site}
+		a.legacyDoc, names = doc, []string{sf.Site}
 	}
 	a.names = names
 	a.installation = f.installation
@@ -296,9 +288,9 @@ func (a *app) logins(ctx context.Context, names []string) map[string]bool {
 			if err != nil {
 				continue
 			}
-			doc = &d
+			doc = d
 		}
-		if sf, err := site.Parse(doc.Text); err == nil {
+		if sf, err := site.Parse(doc); err == nil {
 			out[n] = sf.HasLoginIssuer()
 		}
 	}
@@ -332,20 +324,16 @@ func (a *app) read(ctx context.Context, name string) ([]byte, error) {
 	return doc.Msg.GetData(), nil
 }
 
-// siteText reads the document of a site and, when a publisher is pinned for it, verifies it (decision 0039, T3 B): what comes back is
-// the site file's YAML. An empty name is the one site of an installation without --site. A refused file is an error that names the
-// reason, and nothing of the file has been read.
-func (a *app) siteText(ctx context.Context, name string) (site.Signed, error) {
+// siteText reads the document of a site: the site file's YAML, as it is (decision 0051: nothing is signed, so nothing is verified). An
+// empty name is the one site of an installation without --site. A document that is a signed one is refused, with the reason.
+func (a *app) siteText(ctx context.Context, name string) ([]byte, error) {
 	doc, err := a.read(ctx, a.f.siteDocument(name))
 	if err != nil {
-		return site.Signed{}, err
+		return nil, err
 	}
-	out, err := site.Open(doc, name, a.pubs)
+	out, err := site.Plain(doc)
 	if err != nil {
-		return site.Signed{}, fmt.Errorf("%s: %w", a.f.siteDocument(name), err)
-	}
-	if out.Signed {
-		slog.Info("site file", "document", a.f.siteDocument(name), "signed", true, "kid", strings.Join(out.KIDs, ","), "seq", out.Seq, "digest", out.Digest)
+		return nil, fmt.Errorf("%s: %w", a.f.siteDocument(name), err)
 	}
 	return out, nil
 }
@@ -451,17 +439,16 @@ func (a *app) loadSite(ctx context.Context, name string, serve bool) (*siteApp, 
 		}
 		d, err := r.doc, r.err
 		if err != nil {
-			// A file that could not be read, or whose signature is refused, names no host: nothing of it is trusted, so its host is a
-			// 404 like any host no site has, and a forged file cannot take another site's host from it.
+			// A file that could not be read, or that is a signed document, names no host: its host is a 404 like any host no site has.
 			st.Err = fmt.Errorf("site file: %w", err)
 			return nil, st
 		}
-		doc = &d
+		doc = d
 	}
 	// A file that does not parse, once it is read, still names the host that answers 503 for it.
-	st.Host = site.HostOf(doc.Text)
+	st.Host = site.HostOf(doc)
 	sa := &siteApp{name: name, site: st}
-	if err := a.assemble(ctx, sa, doc.Text, serve); err != nil {
+	if err := a.assemble(ctx, sa, doc, serve); err != nil {
 		sa.close()
 		st.Err = err
 		return nil, st
@@ -511,16 +498,12 @@ func (a *app) assemble(ctx context.Context, sa *siteApp, doc []byte, serve bool)
 	var pol core.Policy
 	bundle := ""
 	if sf.Policy != nil {
-		pub, err := sf.Policy.Publisher()
+		bundle = sf.Policy.Document
+		eng, err := policy.Start(ctx, policy.Options{Source: a.src.Source, Name: sf.Policy.Document})
 		if err != nil {
-			return err
+			return fmt.Errorf("policy document: %w", err)
 		}
-		bundle = sf.Policy.Bundle
-		eng, err := policy.Start(ctx, policy.Options{Source: a.src.Source, Name: sf.Policy.Bundle, Publisher: pub})
-		if err != nil {
-			return fmt.Errorf("policy bundle: %w", err)
-		}
-		slog.Info("policy bundle", "site", sa.name, "digest", eng.Digest())
+		slog.Info("policy document", "site", sa.name, "digest", eng.Digest())
 		sa.runners = append(sa.runners, eng.Run)
 		pol = eng
 	}
@@ -580,15 +563,15 @@ func (a *app) assemble(ctx context.Context, sa *siteApp, doc []byte, serve bool)
 	return nil
 }
 
-// checkDocuments refuses a site file that names another site's file as its bundle or its error page: a document of its own, never
+// checkDocuments refuses a site file that names another site's file as its policy or its error page: a document of its own, never
 // a site file of the installation (decision 0039, D3).
 func (a *app) checkDocuments(sf *site.File) error {
 	own := map[string]bool{atoomx.SiteDocument: true}
 	for _, n := range a.names {
 		own[a.f.siteDocument(n)] = true
 	}
-	if sf.Policy != nil && own[sf.Policy.Bundle] {
-		return fmt.Errorf("policy.bundle %q: a site file of the installation, not a bundle", sf.Policy.Bundle)
+	if sf.Policy != nil && own[sf.Policy.Document] {
+		return fmt.Errorf("policy.document %q: a site file of the installation, not a policy document", sf.Policy.Document)
 	}
 	if own[sf.ErrorPage] {
 		return fmt.Errorf("error_page %q: a site file of the installation, not a page", sf.ErrorPage)
