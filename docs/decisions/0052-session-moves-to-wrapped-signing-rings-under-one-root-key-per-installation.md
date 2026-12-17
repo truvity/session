@@ -125,4 +125,5 @@ Scheduling. `session mint` runs **every hour** and must run at least every 22 ho
 
 - Whether the release needs a bridge: a release that lists the new rings in the JWKS and still signs with the slots, deployed before the switch, so that old and new replicas never disagree about the JWKS. The code publishes the overlap keys at the switch; the mixed window is the deployment's to keep short.
 - Whether the minter should write an audit record for a minted pair, with a pseudonym key of its own (the catalogue would gain an action).
-- The deployment's asks: `swapoff` on the CI runner of the socket-drivers job, the pins of atoom's images in the `Justfile` (0.15.0) to 0.20.0, and an atoom software root driver for the socket-drivers proof.
+- The deployment's asks: the pins of atoom's images in the `Justfile` (0.15.0) to 0.20.0.
+- atoom's side, in [atoom#217](https://github.com/truvity/atoom/issues/217): a software root driver (so the socket-drivers proof of `serve` runs again), the KMS request id on root calls (so `session mint` drops its layer over the KMS client, and a root over a socket logs the id too), and a distinct permission-denied for a refused root `Decrypt` (so the log says `access_denied` rather than `refused`).
