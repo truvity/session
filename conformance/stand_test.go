@@ -108,14 +108,25 @@ type stand struct {
 func (st *stand) ringNow() time.Time { return time.Now().Add(time.Duration(st.ringAhead.Load())) }
 
 // rotate moves the rings to their next generation, as time does in a deployment (decision 0052): the minter runs once the next
-// generation is due (mint-ahead before it starts), the new keys are published, and when the generation's interval has passed the
-// servers sign with it; the earlier generation stays in the key set for Retain.
+// generation is due (mint-ahead before it starts), the new keys are published, and when the generation starts the servers sign with
+// it; the earlier generation stays in the key set for Retain.
+//
+// The clock moves to the next generation's boundary, not by fixed amounts: a generation is the number of the interval since the epoch
+// (a UTC day), so a fixed step would land in another generation by the hour the run starts at. With +2 h and then +1 interval, a run
+// after 22:00 UTC minted in the next day already, the minter retired the generation that signed before, and the second step dropped
+// it from the key set: the same tree passed at 19:05 and failed at 23:00.
 func (st *stand) rotate(t *testing.T) {
 	t.Helper()
-	st.ringAhead.Add(int64(2 * time.Hour))
+	interval := int64(signin.Interval)
+	now := st.ringNow()
+	next := time.Unix(0, (now.UnixNano()/interval+1)*interval)
+	// The minter runs inside the current generation, an hour before the next starts: within MintAhead, and more than Lead before it.
+	if mint := next.Add(-signin.MintAheadMargin); now.Before(mint) {
+		st.ringAhead.Add(int64(mint.Sub(now)))
+	}
 	st.drivers.root.Mint(t, sealertest.Site, st.ringItems, sealertest.Purposes(sealertest.Site, true, false), st.ringNow)
 	// The servers read the ring at every signature, so they sign with the new generation as soon as the clock reaches its start.
-	st.ringAhead.Add(int64(signin.Interval))
+	st.ringAhead.Add(int64(next.Sub(st.ringNow()) + time.Minute))
 }
 
 // records is the writer of the driver of JSON lines: what the stand's emitter delivered, one record a line.
