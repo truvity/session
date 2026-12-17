@@ -3,6 +3,32 @@
 What changed in session, newest first. Each entry names the pull request's step of the
 [plan](docs/design.md#16-status-and-next-steps).
 
+## Unreleased
+
+**Breaking for a deployment: `session serve` hardens its process and does not start when it cannot.** The signing keys and the flags that name them do not change in this release. Record [0052](docs/decisions/0052-session-moves-to-wrapped-signing-rings-under-one-root-key-per-installation.md) (proposed) decides how the keys move later.
+
+### Decision 0052: wrapped signing rings under one root key per installation (proposed)
+
+- A new record, proposed, that supersedes [0050](docs/decisions/0050-an-interim-with-no-spare-signing-slot.md) (the interim with `--key SLOT=none`) and the slots, the scheduled rotation and the slot flags of [0038](docs/decisions/0038-signing-key-rotation-on-the-token-blocks-ring.md) once it is built. Per site, the client assertion and the identity header become wrapped rings of atoom 0.20.0 (`class: working`, ES256, the kid the thumbprint, a generation a day), minted ahead by a new command `session mint`, run as a workload of its own whose role may only make a signing pair under the installation's root key and write the store. `session serve` never mints, and its seal rules admit `sign_wrapped` and `revoke_wrapped` only for the in-process token server. Both commands harden the process and refuse to start without it. The four KMS keys of each site, the slots and `--key SLOT=none` are retired, and the JWKS lists the old slot keys and the new ring keys for one overlap.
+- Records 0038 and 0050 carry a note in their Status line. Nothing in the code carries it out yet except the hardening below. Nothing to do for a deployment.
+
+### Upgrade: atoom 0.20.0
+
+Not breaking by itself: the flags, the keys, the store layout, the JWKS and the audit catalogue do not change. Every `github.com/truvity/atoom` module moves from v0.15.0 to v0.20.0 (`blocks/seal`, `blocks/token`, `common`, `key`, `key/awskms`, `key/software`, `policy`, `socket`, `source`, `source/appconfig`, `source/file`, `store`, `store/dynamodb`, `transport`, `transport/nats`, `transport/sqs`; `signed` follows as an indirect module, and `driver` is new as one).
+
+- **Every token purpose declares its class** (atoom 0.19.0, no default). The two signing purposes are declared `class: anchor`, which is what they are until record 0052 is built: each signs with a key of the key port in its slot, and no wrapped-pair ring is declared, which an anchor refuses.
+- **`awskms.API` gained four methods** (`Encrypt`, `Decrypt`, `GenerateDataKey`, `GenerateDataKeyPairWithoutPlaintext`) with the root layer of the key port. The KMS test double of `internal/kmstest` refuses all four, as it refuses `CreateKey`. The driver calls them only for a purpose of the new algorithm `ROOT`, which session does not declare yet, so nothing changes at run time.
+- No other breaking change of atoom 0.16 to 0.20 reaches session: `socket/spiffe` (0.18.0) and the card driver's `Run` (0.19.0) are not used, the seal and key service interfaces that gained calls are not implemented here, and the policy loader's new plain mode (0.20.0) is not used (the engine of record 0051 is session's own).
+- Not moved here: the pins of atoom's own images in the `Justfile` (`atoom_store_rqlite_image`, `atoom_key_software_image`, release 0.15.0), which need new digests.
+
+### Upgrade (breaking): `session serve` hardens the process
+
+- **`session serve` calls atoom's `harden.Process` (record 0049, decision 0052) after its flags are parsed and checked and before it reads the site file, the policy, a key or the store, and does not start when a step fails**: the error names the step, and the status is 1. The steps are: not dumpable (`PR_SET_DUMPABLE` 0, read back), no core file (`RLIMIT_CORE` 0), no debug endpoint on the default mux (and no heap profile), and the memory out of swap (`mlockall`, or, only when the process may not lock, no swap at all). There is no flag that skips a step. The start logs one `process hardened` line with the steps and the memory path (`mlocked` or `no-swap`).
+- **On the no-swap path atoom's watcher re-reads `/proc/swaps` and `/proc/meminfo` at least every 60 seconds.** When swap appears, `serve` logs it and stops serving (its app closes), and the process exits with status 70.
+- **Linux only.** On another platform `serve` does not start: a development host runs the tests, not `serve`.
+- What the deployment must change: the process needs `RLIMIT_MEMLOCK` unlimited (a unit's `LimitMEMLOCK=infinity`, a container runtime's `memlock` ulimit) or `CAP_IPC_LOCK`, or the node must have no swap at all (the orchestrator switches it off; nothing hibernates to disk). A container that has neither and runs on a node with swap fails at the memory step. The CI job of the socket drivers turns swap off for its runner (`swapoff -a`) for the same reason. `session serve` behind the Lambda Web Adapter is not checked yet (open question in record 0052); `session authorizer`, `session ring` and `session site erase` are not hardened by this change.
+- Tests: `serve` hardens before it builds the app (the order of the hook of a swap loss, the steps and the build); a step that fails stops the start with the failed step in the message and the app is never built, even where the config directory could not be read; a start with bad flags is refused before any step; the hook of a swap loss stops the serving context; the default mux serves no debug endpoint.
+
 ## v0.4.0 - 2026-12-17
 
 **Breaking for a deployment that signs a policy bundle, a site file or the audit catalogue.** Record [0051](docs/decisions/0051-no-configuration-is-signed.md) (the owner's decision: no configuration is signed anywhere) removes the signatures. The trust in a document comes from its delivery path: who may write its source, and the identity of the process that reads it.

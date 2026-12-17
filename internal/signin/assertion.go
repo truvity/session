@@ -388,9 +388,10 @@ func CheckKeyFlags(values []string) error {
 }
 
 // TokenPurposes are the same purposes declared to the token block of a site (decisions 0022, 0038 and 0039): ES256, one type each,
-// the kid the key port's key_id (decisions 0016 and 0019), and a ring of the site's two slots with the current slot of current, the
-// figures of FiguresOf, Bootstrap 0, AtOnce and Confirm off. The purposes keep their names in every site's block, so the JWKS and
-// the typ of each token are the same as with one site.
+// the kid the key port's key_id (decisions 0016 and 0019), the class anchor (atoom's record 0049: each purpose signs with a key of
+// the key port in its slot, and no wrapped-pair source is declared; there is no default class, decision 0052), and a ring of the
+// site's two slots with the current slot of current, the figures of FiguresOf, Bootstrap 0, AtOnce and Confirm off. The purposes
+// keep their names in every site's block, so the JWKS and the typ of each token are the same as with one site.
 func TokenPurposes(site string, current CurrentSlots) []token.Purpose {
 	return TokenPurposesFor(site, current, true)
 }
@@ -419,6 +420,7 @@ func TokenPurposesWith(site string, current CurrentSlots, login bool, noSpare ma
 		}
 		f := FiguresOf(p)
 		out = append(out, token.Purpose{Name: p, Algorithm: purpose.ES256, Types: []string{types[p]}, Kid: token.KidKeyID,
+			Class: token.ClassAnchor,
 			Ring: &token.Ring{
 				Slots: slots, Current: Slot(p, site, letter),
 				Lead: f.Lead, Retain: f.Retain, CacheMaxAge: f.CacheMaxAge, TokenLifetime: f.TokenLifetime,
