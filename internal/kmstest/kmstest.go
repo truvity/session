@@ -7,16 +7,24 @@
 // as KMS does for an ECC_NIST_P256 SIGN_VERIFY key, and DeriveSharedSecret for an ECC_NIST_P384 KEY_AGREEMENT key (the seal
 // block's wrapping key), counts the Sign and DeriveSharedSecret calls, records every DescribeKey, GetPublicKey, Sign and
 // DeriveSharedSecret call by the key id or alias it names (Calls), and refuses CreateKey: session never makes its keys.
+//
+// It also plays the installation's root of decision 0052: a symmetric key (AddRootKey) that makes asymmetric pairs without plaintext
+// (GenerateDataKeyPairWithoutPlaintext), wraps and unwraps them (Encrypt, Decrypt, GenerateDataKey) with the encryption context bound
+// to the blob, as KMS does, and records every such call with its operation, key and context (RootCalls).
 package kmstest
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -38,6 +46,7 @@ type KMS struct {
 	aliases map[string]string // alias name to ARN
 	n       int
 	calls   map[string]map[string]int // operation to the key id or alias named in the call, to the count
+	root    []RootCall
 
 	// Signs counts the Sign calls that reached the double; Derives the DeriveSharedSecret calls.
 	Signs, Derives atomic.Int64
@@ -60,6 +69,7 @@ type Key struct {
 	Usage   types.KeyUsageType
 	State   types.KeyState
 	private *ecdsa.PrivateKey
+	sym     []byte // a root key's key material (AddRootKey)
 }
 
 var _ awskms.API = (*KMS)(nil)
@@ -223,27 +233,213 @@ func (k *KMS) ScheduleKeyDeletion(context.Context, *kms.ScheduleKeyDeletionInput
 	return nil, errNotMade
 }
 
-var errNoRoot = errors.New("kmstest: the double holds no root key (the root layer of the key port is not used yet)")
+// The symmetric root layer of the double (atoom's root layer, records 0048 and 0050): a root key is a SYMMETRIC_DEFAULT
+// ENCRYPT_DECRYPT key (AddRootKey) whose AES-256-GCM blobs name the key and bind the encryption context as associated data, so a blob
+// opens only under the context it was made with, as under KMS. Every call that carries a context is recorded (RootCalls).
 
-// Encrypt is refused: the double holds no symmetric root key. awskms.API has had the four root calls since atoom 0.19.0, and the
-// driver calls them only for a purpose declared with the algorithm ROOT, which session does not declare yet.
-func (k *KMS) Encrypt(context.Context, *kms.EncryptInput, ...func(*kms.Options)) (*kms.EncryptOutput, error) {
-	return nil, errNoRoot
+// RootCall is one call of the root layer that reached the double: the operation (Encrypt, Decrypt, GenerateDataKey or
+// GenerateDataKeyPairWithoutPlaintext), the key it named and the encryption context it carried, as KMS saw them.
+type RootCall struct {
+	Op      string
+	Key     string
+	Context map[string]string
 }
 
-// Decrypt is refused, as Encrypt.
-func (k *KMS) Decrypt(context.Context, *kms.DecryptInput, ...func(*kms.Options)) (*kms.DecryptOutput, error) {
-	return nil, errNoRoot
+// The root operations of RootCall.
+const (
+	OpEncrypt                             = "Encrypt"
+	OpDecrypt                             = "Decrypt"
+	OpGenerateDataKey                     = "GenerateDataKey"
+	OpGenerateDataKeyPairWithoutPlaintext = "GenerateDataKeyPairWithoutPlaintext"
+)
+
+// AddRootKey makes an enabled SYMMETRIC_DEFAULT ENCRYPT_DECRYPT key, as the deployment would, named by alias when it is not empty.
+func (k *KMS) AddRootKey(alias string) string {
+	sym := make([]byte, 32)
+	if _, err := rand.Read(sym); err != nil {
+		panic(err)
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.n++
+	arn := fmt.Sprintf("%s%08d-0000-4000-8000-000000000000", arnPrefix, k.n)
+	k.keys[arn] = &Key{ARN: arn, Spec: types.KeySpecSymmetricDefault, Usage: types.KeyUsageTypeEncryptDecrypt, State: types.KeyStateEnabled, sym: sym}
+	if alias != "" {
+		k.aliases[alias] = arn
+	}
+	return arn
 }
 
-// GenerateDataKey is refused, as Encrypt.
-func (k *KMS) GenerateDataKey(context.Context, *kms.GenerateDataKeyInput, ...func(*kms.Options)) (*kms.GenerateDataKeyOutput, error) {
-	return nil, errNoRoot
+// RootCalls are the calls of the root layer so far, in order, each with the context it carried. The slice is a copy.
+func (k *KMS) RootCalls() []RootCall {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	out := make([]RootCall, len(k.root))
+	copy(out, k.root)
+	return out
 }
 
-// GenerateDataKeyPairWithoutPlaintext is refused, as Encrypt.
-func (k *KMS) GenerateDataKeyPairWithoutPlaintext(context.Context, *kms.GenerateDataKeyPairWithoutPlaintextInput, ...func(*kms.Options)) (*kms.GenerateDataKeyPairWithoutPlaintextOutput, error) {
-	return nil, errNoRoot
+func (k *KMS) rootKey(op string, ref *string, ctx map[string]string) (*Key, error) {
+	k.record(op, ref)
+	key, err := k.find(ref)
+	if err != nil {
+		return nil, err
+	}
+	c := make(map[string]string, len(ctx))
+	for n, v := range ctx {
+		c[n] = v
+	}
+	k.mu.Lock()
+	k.root = append(k.root, RootCall{Op: op, Key: *ref, Context: c})
+	k.mu.Unlock()
+	if key.State != types.KeyStateEnabled {
+		return nil, &types.DisabledException{Message: new("disabled")}
+	}
+	if key.Usage != types.KeyUsageTypeEncryptDecrypt || len(key.sym) == 0 {
+		return nil, &types.InvalidKeyUsageException{Message: new("not a symmetric key")}
+	}
+	return key, nil
+}
+
+// context is the encryption context as one byte string: the names sorted, each name and value with its length in front.
+func canonical(ctx map[string]string) []byte {
+	names := make([]string, 0, len(ctx))
+	for n := range ctx {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	var out []byte
+	for _, n := range names {
+		for _, s := range []string{n, ctx[n]} {
+			out = binary.BigEndian.AppendUint32(out, uint32(len(s))) //nolint:gosec // a test double's context value
+			out = append(out, s...)
+		}
+	}
+	return out
+}
+
+func (k *Key) gcm() cipher.AEAD {
+	block, err := aes.NewCipher(k.sym)
+	if err != nil {
+		panic(err)
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		panic(err)
+	}
+	return aead
+}
+
+// seal makes the blob of a plaintext: the key's ARN length and ARN in the clear, the nonce and the ciphertext with the context bound.
+func (k *Key) seal(plaintext []byte, ctx map[string]string) ([]byte, error) {
+	aead := k.gcm()
+	nonce := make([]byte, aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, err
+	}
+	blob := append([]byte{byte(len(k.ARN))}, k.ARN...) //nolint:gosec // G115: the double's ARNs are well under 256 bytes
+	blob = append(blob, nonce...)
+	return aead.Seal(blob, nonce, plaintext, canonical(ctx)), nil
+}
+
+// open reads a blob under a context and the key the request names: a blob of another key is IncorrectKey, one that does not open under
+// the context (or is not one) is InvalidCiphertext, as under KMS.
+func (k *KMS) open(key *Key, blob []byte, ctx map[string]string) ([]byte, error) {
+	bad := &types.InvalidCiphertextException{Message: new("the ciphertext is not valid for this key and context")}
+	if len(blob) < 1 || len(blob) < 1+int(blob[0]) {
+		return nil, bad
+	}
+	if arn := string(blob[1 : 1+int(blob[0])]); arn != key.ARN {
+		return nil, &types.IncorrectKeyException{Message: new("the key cannot decrypt the ciphertext")}
+	}
+	aead := key.gcm()
+	rest := blob[1+int(blob[0]):]
+	if len(rest) < aead.NonceSize() {
+		return nil, bad
+	}
+	pt, err := aead.Open(nil, rest[:aead.NonceSize()], rest[aead.NonceSize():], canonical(ctx))
+	if err != nil {
+		return nil, bad
+	}
+	return pt, nil
+}
+
+// Encrypt encrypts key material under a root key and a context.
+func (k *KMS) Encrypt(_ context.Context, in *kms.EncryptInput, _ ...func(*kms.Options)) (*kms.EncryptOutput, error) {
+	key, err := k.rootKey(OpEncrypt, in.KeyId, in.EncryptionContext)
+	if err != nil {
+		return nil, err
+	}
+	blob, err := key.seal(in.Plaintext, in.EncryptionContext)
+	if err != nil {
+		return nil, err
+	}
+	return &kms.EncryptOutput{KeyId: new(key.ARN), CiphertextBlob: blob}, nil
+}
+
+// Decrypt opens a blob under a root key and the context it was made with.
+func (k *KMS) Decrypt(_ context.Context, in *kms.DecryptInput, _ ...func(*kms.Options)) (*kms.DecryptOutput, error) {
+	key, err := k.rootKey(OpDecrypt, in.KeyId, in.EncryptionContext)
+	if err != nil {
+		return nil, err
+	}
+	pt, err := k.open(key, in.CiphertextBlob, in.EncryptionContext)
+	if err != nil {
+		return nil, err
+	}
+	return &kms.DecryptOutput{KeyId: new(key.ARN), Plaintext: pt}, nil
+}
+
+// GenerateDataKey makes an AES-256 data key under a root key and a context: the plaintext and its blob.
+func (k *KMS) GenerateDataKey(_ context.Context, in *kms.GenerateDataKeyInput, _ ...func(*kms.Options)) (*kms.GenerateDataKeyOutput, error) {
+	key, err := k.rootKey(OpGenerateDataKey, in.KeyId, in.EncryptionContext)
+	if err != nil {
+		return nil, err
+	}
+	pt := make([]byte, 32)
+	if _, err := rand.Read(pt); err != nil {
+		return nil, err
+	}
+	blob, err := key.seal(pt, in.EncryptionContext)
+	if err != nil {
+		return nil, err
+	}
+	return &kms.GenerateDataKeyOutput{KeyId: new(key.ARN), Plaintext: pt, CiphertextBlob: blob}, nil
+}
+
+// GenerateDataKeyPairWithoutPlaintext makes a P-256 or P-384 key pair under a root key and a context: the public key as
+// SubjectPublicKeyInfo, and the private key as a blob that Decrypt opens to PKCS#8 DER. The plaintext private key is never answered.
+func (k *KMS) GenerateDataKeyPairWithoutPlaintext(_ context.Context, in *kms.GenerateDataKeyPairWithoutPlaintextInput, _ ...func(*kms.Options)) (*kms.GenerateDataKeyPairWithoutPlaintextOutput, error) {
+	key, err := k.rootKey(OpGenerateDataKeyPairWithoutPlaintext, in.KeyId, in.EncryptionContext)
+	if err != nil {
+		return nil, err
+	}
+	var curve elliptic.Curve
+	switch in.KeyPairSpec {
+	case types.DataKeyPairSpecEccNistP256:
+		curve = elliptic.P256()
+	case types.DataKeyPairSpecEccNistP384:
+		curve = elliptic.P384()
+	default:
+		return nil, &types.InvalidKeyUsageException{Message: new("the double makes P-256 and P-384 pairs")}
+	}
+	priv, err := ecdsa.GenerateKey(curve, rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	pub, err := x509.MarshalPKIXPublicKey(&priv.PublicKey)
+	if err != nil {
+		return nil, err
+	}
+	pkcs8, err := x509.MarshalPKCS8PrivateKey(priv)
+	if err != nil {
+		return nil, err
+	}
+	blob, err := key.seal(pkcs8, in.EncryptionContext)
+	if err != nil {
+		return nil, err
+	}
+	return &kms.GenerateDataKeyPairWithoutPlaintextOutput{KeyId: new(key.ARN), KeyPairSpec: in.KeyPairSpec, PublicKey: pub, PrivateKeyCiphertextBlob: blob}, nil
 }
 
 // DeriveSharedSecret answers the raw ECDH secret (the x coordinate) of a KEY_AGREEMENT key with the peer's SubjectPublicKeyInfo,

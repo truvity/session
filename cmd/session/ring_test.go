@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -17,7 +16,6 @@ import (
 	tokenv1 "github.com/truvity/atoom/blocks/token/gen/atoom/token/v1alpha1"
 	"github.com/truvity/atoom/blocks/token/gen/atoom/token/v1alpha1/tokenv1alpha1connect"
 
-	"github.com/truvity/session/internal/atoomx"
 	"github.com/truvity/session/internal/audit"
 	"github.com/truvity/session/internal/sealer"
 	"github.com/truvity/session/internal/sealer/sealertest"
@@ -47,19 +45,12 @@ func ringBlocks(t *testing.T, out *lockedBuffer) (*sealer.Block, *audit.KeyRing)
 // ringBlocksFor is ringBlocks for a site whose issuers can log people in (login) or are all verify-only (decision 0040).
 func ringBlocksFor(t *testing.T, out *lockedBuffer, login bool) (*sealer.Block, *audit.KeyRing) {
 	t.Helper()
-	dir := t.TempDir()
-	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: the key driver wants its state directory private
-		t.Fatal(err)
-	}
-	keys, err := atoomx.OpenKeys(atoomx.KeyOptions{Slots: signin.KeySlots("docs"), StateDir: dir, AliasPrefix: "session", Installation: "docs"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(keys.Stop)
 	items, stop := storetest.New(nil).Client()
 	t.Cleanup(stop)
 	kr := audit.NewKeyRing("docs")
-	b, err := sealertest.TokensOn(t, sealertest.Options{Keys: keys, Purposes: signin.TokenPurposesFor("docs", nil, login), Items: items, Observe: kr.Observe})
+	b, err := sealertest.TokensOn(t, sealertest.Options{Purposes: sealertest.Purposes("docs", login, false), Items: items, Observe: kr.Observe, Site: "docs",
+		// Half past midnight: each ring holds its one generation of the day, and the next one is not yet made.
+		Clock: func() time.Time { return time.Date(2026, time.December, 17, 0, 30, 0, 0, time.UTC) }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,8 +100,8 @@ func TestTheRingCommands(t *testing.T) {
 	b, kr := ringBlocks(t, out)
 	ctx := context.Background()
 	kr.Wait()
-	// The records go out in the background, in any order.
-	if got := signingKeyRecords(t, out.String()); strings.Join(slices.Sorted(slices.Values(got)), ",") != "client-assertion joined reconcile,identity-header joined reconcile" {
+	// The server makes no generation (the minter does), so its start records nothing.
+	if got := signingKeyRecords(t, out.String()); len(got) != 0 {
 		t.Fatalf("the start's records: %v", got)
 	}
 	var show bytes.Buffer
@@ -123,8 +114,8 @@ func TestTheRingCommands(t *testing.T) {
 	}
 	identityKid := res.Msg.GetRings()[1].GetSigningKid()
 	lines := strings.Split(strings.TrimSpace(show.String()), "\n")
-	if len(lines) != 3 || !strings.HasPrefix(lines[0], "PURPOSE") || !strings.Contains(lines[1], "client-assertion-docs-a") ||
-		!strings.Contains(lines[2], "identity-header-docs-a") || !strings.Contains(lines[2], "active") || !strings.Contains(lines[2], "yes") ||
+	if len(lines) != 3 || !strings.HasPrefix(lines[0], "PURPOSE") || !strings.HasPrefix(lines[1], "client-assertion ") ||
+		!strings.HasPrefix(lines[2], "identity-header ") || !strings.Contains(lines[2], "active") || !strings.Contains(lines[2], "yes") ||
 		!strings.HasSuffix(lines[2], identityKid) {
 		t.Fatalf("show:\n%s", show.String())
 	}
@@ -148,7 +139,7 @@ func TestTheRingCommands(t *testing.T) {
 	}
 	kr.Wait()
 	got := signingKeyRecords(t, out.String())
-	if len(got) != 3 || !slices.Contains(got, "identity-header revoked revoke") {
+	if len(got) != 1 || !slices.Contains(got, "identity-header revoked revoke") {
 		t.Fatalf("records %v: one for the revocation, made by the command", got)
 	}
 	if err := ring(nil, &bytes.Buffer{}); err == nil {

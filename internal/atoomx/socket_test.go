@@ -29,7 +29,7 @@ func TestKeyChoicesOnASocketDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got[sealer.WrappingPurpose("docs")].Driver != atoomx.DriverSoftware || got[caSlot].Driver != atoomx.DriverSocket || got[ihSlot].Driver != atoomx.DriverSocket {
+	if got[sealer.WrappingPurpose("docs")].Driver != atoomx.DriverSoftware || got[caSlot].Driver != atoomx.DriverSocket {
 		t.Fatalf("choices: %+v", got)
 	}
 	if _, err := atoomx.ParseKeyChoicesOn([]string{"wrapping=socket:alias/x"}, slots, atoomx.DriverSoftware); err == nil ||
@@ -106,7 +106,7 @@ func TestAPurposeOnTheKeySocketSignsThere(t *testing.T) {
 		t.Fatalf("an undeclared purpose: %v", err)
 	}
 	// SocketKeys is the same set for a tool.
-	if atoomx.SocketKeys(sock, slots).For(ihSlot) == nil {
+	if atoomx.SocketKeys(sock, slots).For(caSlot) == nil {
 		t.Fatal("no client for a slot")
 	}
 }

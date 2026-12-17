@@ -1,6 +1,6 @@
 # 0050. An interim: a signing purpose with no spare slot (`--key SLOT=none`), until the root key scheme
 
-Status: proposed, 2026-12-16 (the maintainer accepts on the pull request). Superseded by [0052](0052-session-moves-to-wrapped-signing-rings-under-one-root-key-per-installation.md) (proposed 2026-12-17): the root key scheme this record waits for. It stays in force, and its code stays, until the release that builds 0052 retires the slots and `--key SLOT=none`
+Status: proposed, 2026-12-16 (the maintainer accepts on the pull request). Superseded by [0052](0052-session-moves-to-wrapped-signing-rings-under-one-root-key-per-installation.md) (proposed 2026-12-17): the root key scheme this record waits for. The code that builds 0052 retires the slots and `--key SLOT=none` (an unknown value is refused); until that release is tagged, the text below describes the last tagged release
 Date: 2026-12-16
 
 An interim that suspends, in part, the two-slot rule of [0038](0038-signing-key-rotation-on-the-token-blocks-ring.md) for login sites. A site may leave the spare slot `b` of a signing purpose unbound, on an explicit setting, until the key scheme that replaces the per-slot keys is in. It adds one value of `--key` and changes nothing for a deployment that binds all four slots. It ends with the release that moves to the root scheme.

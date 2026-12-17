@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -17,7 +18,88 @@ import (
 
 // serveFlagsOK are the flags of a serve that passes the checks of the flags and reads nothing yet.
 func serveFlagsOK(dir string) []string {
-	return []string{"--config-dir", dir, "--dynamodb-table", "t", "--listen", "127.0.0.1:0", "--admin", "127.0.0.1:0"}
+	return []string{"--config-dir", dir, "--dynamodb-table", "t", "--listen", "127.0.0.1:0", "--admin", "127.0.0.1:0",
+		"--root-installation", testRootInstallation, "--root-key", "awskms"}
+}
+
+// noListener runs a command that has no listener flags (the authorizer) with the flags of a serve less those.
+func noListener(run func([]string) error) func([]string) error {
+	return func(args []string) error {
+		var out []string
+		for i := 0; i < len(args); i++ {
+			if args[i] == "--listen" || args[i] == "--admin" {
+				i++
+				continue
+			}
+			out = append(out, args[i])
+		}
+		return run(out)
+	}
+}
+
+// A command that opens or makes the wrapped pairs does not start without the installation of the root's encryption context, and a
+// refused start has nothing to protect yet: the flags are checked before the hardening, as for every other flag.
+func TestACommandWithoutTheRootInstallationIsRefusedBeforeTheProcessIsHardened(t *testing.T) {
+	events, _ := stubHarden(t, func() (harden.Report, error) { return harden.Report{}, nil })
+	t.Setenv("AWS_LAMBDA_RUNTIME_API", "127.0.0.1:1")
+	base := []string{"--config-dir", t.TempDir(), "--dynamodb-table", "t"}
+	for name, run := range map[string]func([]string) error{
+		"serve":      serve,
+		"mint":       func(a []string) error { return mint(a, &bytes.Buffer{}) },
+		"authorizer": noListener(authorizer),
+	} {
+		for _, c := range []struct {
+			args []string
+			want string
+		}{
+			{base, "--root-installation"},
+			{append(slices.Clone(base), "--root-key", "awskms"), "--root-installation"},
+			{append(slices.Clone(base), "--root-installation", testRootInstallation), "--root-key"},
+			{append(slices.Clone(base), "--root-installation", testRootInstallation, "--root-key", "software"), "software"},
+		} {
+			err := run(c.args)
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("%s %v: %v, want a refusal that names %q", name, c.args, err, c.want)
+			}
+		}
+	}
+	if len(*events) != 0 {
+		t.Fatalf("events = %v, want none: the flags are checked first", *events)
+	}
+}
+
+// `session mint` and `session authorizer` hold or open the pairs, so they take the same steps as serve, after their flags and before
+// they read anything; neither starts when a step fails. A command with no hardening would let a root and a pair sit in swappable memory.
+func TestMintAndTheAuthorizerAreHardenedBeforeTheyReadAnything(t *testing.T) {
+	t.Setenv("AWS_LAMBDA_RUNTIME_API", "127.0.0.1:1")
+	for name, run := range map[string]func([]string) error{
+		"mint":       func(a []string) error { return mint(a, &bytes.Buffer{}) },
+		"authorizer": noListener(authorizer),
+	} {
+		step := &harden.StepError{Step: "memory-lock", Err: errors.New("swap is on and memlock is low")}
+		events, _ := stubHarden(t, func() (harden.Report, error) { return harden.Report{}, step })
+		err := run(serveFlagsOK(t.TempDir()))
+		if err == nil || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), "does not start") {
+			t.Fatalf("%s = %v, want the failed step in a refusal to start", name, err)
+		}
+		if want := []string{"swap-hook", "harden"}; !slices.Equal(*events, want) {
+			t.Fatalf("%s: events = %v, want %v and no build", name, *events, want)
+		}
+		// With the steps taken, the command goes on to read: the authorizer builds its app, the minter opens the installation.
+		events, errStop := stubHarden(t, func() (harden.Report, error) {
+			return harden.Report{Steps: []string{"dumpable: 0"}, MemoryPath: harden.MemoryMlocked}, nil
+		})
+		err = run(serveFlagsOK(t.TempDir()))
+		if len(*events) < 2 || (*events)[0] != "swap-hook" || (*events)[1] != "harden" {
+			t.Fatalf("%s: events = %v, want the hook, then the steps, first", name, *events)
+		}
+		if name == "authorizer" && !errors.Is(err, errStop) {
+			t.Fatalf("authorizer = %v, want the stop of the stubbed build", err)
+		}
+		if name == "mint" && err == nil {
+			t.Fatal("mint read an installation that is not there")
+		}
+	}
 }
 
 // stubHarden replaces the steps and the build for one test and returns the events in the order they happen. The build stops the

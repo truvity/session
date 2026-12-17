@@ -58,7 +58,11 @@ func erasable(t *testing.T, sites ...string) *eraseStand {
 	var f serveFlags
 	fs := newFlagSet("serve")
 	commonFlags(fs, &f)
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(withRoot(t, args)); err != nil {
+		t.Fatal(err)
+	}
+	// The installation that ran has its generations made, as `session mint` does before the service starts (decision 0052).
+	if err := runMint(context.Background(), f, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
 	a, err := build(context.Background(), f, true)

@@ -173,11 +173,12 @@ func TestTheAuditScopeIsTheLabel(t *testing.T) {
 // and the store like `session serve`.
 func TestTheAuthorizerRunsOnLambdaOnly(t *testing.T) {
 	t.Setenv("AWS_LAMBDA_RUNTIME_API", "")
-	if err := authorizer([]string{"--config-dir", t.TempDir(), "--dynamodb-table", "sessions"}); err == nil ||
+	root := []string{"--root-installation", testRootInstallation, "--root-key", "awskms"}
+	if err := authorizer(append([]string{"--config-dir", t.TempDir(), "--dynamodb-table", "sessions"}, root...)); err == nil ||
 		!strings.Contains(err.Error(), "AWS_LAMBDA_RUNTIME_API") {
 		t.Fatalf("outside Lambda: %v", err)
 	}
-	if err := authorizer([]string{"--source-appconfig", "session/devel/site", "--dynamodb-table", "sessions"}); err == nil ||
+	if err := authorizer(append([]string{"--source-appconfig", "session/devel/site", "--dynamodb-table", "sessions"}, root...)); err == nil ||
 		!strings.Contains(err.Error(), "AWS_LAMBDA_RUNTIME_API") {
 		t.Fatalf("outside Lambda, on AppConfig: %v", err)
 	}

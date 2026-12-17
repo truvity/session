@@ -34,6 +34,10 @@ func TestSessionOnSocketDrivers(t *testing.T) {
 	if storeSock == "" || keySock == "" || bin == "" {
 		t.Skip("run `just test-socket-drivers`: it starts rqlite, atoom's store-rqlite and key-software, and builds the binary")
 	}
+	// Decision 0052: the wrapped signing rings need a root, which only a key driver that declares one can hold: AWS KMS, or a driver on
+	// a socket that holds a ROOT purpose. atoom's key/software, which this recipe starts, holds none, so `session serve` does not start
+	// on it. The figures of this test are to be taken again when a socket key driver with a root is part of the recipe.
+	t.Skip("decision 0052: atoom's key/software holds no root, so session serve cannot start on it; the figures wait for a socket driver with a root")
 	kill := os.Getenv("SESSION_TEST_KILL_LEADER")
 	report := &figures{path: os.Getenv("SESSION_TEST_REPORT")}
 

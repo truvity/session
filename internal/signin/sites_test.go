@@ -6,12 +6,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
 
 	"github.com/truvity/session/core"
-	"github.com/truvity/session/internal/atoomx"
 	"github.com/truvity/session/internal/sealer/sealertest"
 	"github.com/truvity/session/internal/signin"
 	"github.com/truvity/session/internal/storetest"
@@ -29,19 +27,11 @@ func newTwoSites(t *testing.T) *twoSites {
 	mem := storetest.New(nil)
 	items, stop := mem.Client()
 	t.Cleanup(stop)
-	keyDir := t.TempDir()
-	if err := os.Chmod(keyDir, 0o700); err != nil { //nolint:gosec // G302: the key driver wants its state directory private
-		t.Fatal(err)
-	}
-	keys, err := atoomx.OpenKeys(atoomx.KeyOptions{Slots: signin.KeySlots("docs", "wiki"), StateDir: keyDir, AliasPrefix: "session", Installation: "vendor"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(keys.Stop)
+	root := sealertest.NewRoot(t)
 	out := &twoSites{mem: mem, sites: map[string]*issuersSite{}}
 	for _, name := range []string{"docs", "wiki"} {
 		fake := newFakeIssuer(t, true, http.StatusOK)
-		blocks, err := sealertest.Tokens(t, keys, signin.TokenPurposes(name, nil))
+		blocks, err := sealertest.TokensOn(t, sealertest.Options{Purposes: sealertest.Purposes(name, true, false), Root: root, Site: name})
 		if err != nil {
 			t.Fatal(err)
 		}

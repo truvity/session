@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -17,7 +16,6 @@ import (
 	tokenv1 "github.com/truvity/atoom/blocks/token/gen/atoom/token/v1alpha1"
 
 	"github.com/truvity/session/core"
-	"github.com/truvity/session/internal/atoomx"
 	"github.com/truvity/session/internal/sealer"
 	"github.com/truvity/session/internal/sealer/sealertest"
 	"github.com/truvity/session/internal/signin"
@@ -40,16 +38,7 @@ type verifyOnlySite struct {
 func newVerifyOnlySite(t *testing.T, robots *keyIssuer, login ...*fakeIssuer) *verifyOnlySite {
 	t.Helper()
 	hasLogin := len(login) > 0
-	keyDir := t.TempDir()
-	if err := os.Chmod(keyDir, 0o700); err != nil { //nolint:gosec // G302: the key driver wants its state directory private
-		t.Fatal(err)
-	}
-	keys, err := atoomx.OpenKeys(atoomx.KeyOptions{Slots: signin.KeySlots("docs"), StateDir: keyDir, AliasPrefix: "session", Installation: "docs"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(keys.Stop)
-	blocks, err := sealertest.Tokens(t, keys, signin.TokenPurposesFor("docs", nil, hasLogin))
+	blocks, err := sealertest.Tokens(t, nil, sealertest.Purposes(sealertest.Site, hasLogin, false))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,11 +195,29 @@ func TestASiteOfVerifyOnlyIssuersAloneHasNoSignInAndNoClientAssertion(t *testing
 			t.Errorf("%s: %d", p, w.Code)
 		}
 	}
-	// The key set holds the identity header's key and no other.
+	// The key set holds the identity header's keys (its generations: the current one and, within a day of the next, the next) and no
+	// other.
 	w := s.get(core.PathJWKS)
 	var set struct{ Keys []struct{ Kid string } }
-	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &set) != nil || len(set.Keys) != 1 {
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &set) != nil || len(set.Keys) == 0 {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	ih, err := s.tokens.Tokens.Ring(context.Background(), connect.NewRequest(&tokenv1.RingRequest{Purposes: []string{signin.PurposeIdentityHeader}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	for _, k := range ih.Msg.GetRings()[0].GetKeys() {
+		want = append(want, k.GetKid())
+	}
+	var got []string
+	for _, k := range set.Keys {
+		got = append(got, k.Kid)
+	}
+	slices.Sort(want)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Fatalf("the key set %v is not the identity header's ring %v", got, want)
 	}
 	// The token block has the one ring, and no slot of the client assertion.
 	res, err := s.tokens.Tokens.Ring(context.Background(), connect.NewRequest(&tokenv1.RingRequest{}))
@@ -226,58 +233,25 @@ func TestASiteOfVerifyOnlyIssuersAloneHasNoSignInAndNoClientAssertion(t *testing
 	}
 }
 
-// KeySlots (every purpose of the sites it names) is what a site with a login issuer declares; a verify-only site declares only the
-// identity header's (KeySlotsFor), and has no ring and makes no client assertion: the token block has the identity header's ring
-// alone.
-func TestAVerifyOnlySiteKeepsItsClientAssertionKeySlotsButHasNoRingForThem(t *testing.T) {
-	names := func(slots []atoomx.KeySlot) string {
-		var n []string
-		for _, k := range slots {
-			n = append(n, k.Declaration.Name)
-		}
-		return strings.Join(n, " ")
-	}
-	if got := names(signin.KeySlots("docs")); got != "client-assertion-docs-a client-assertion-docs-b identity-header-docs-a identity-header-docs-b" {
-		t.Fatalf("the slots of a site: %s", got)
-	}
+// A site with a login issuer has both rings; a verify-only site has the identity header's alone, makes no client assertion and mints
+// no generation for one: the wrapped purposes name no client assertion, and no anchor key is declared for it.
+func TestAVerifyOnlySiteHasNoRingForTheClientAssertion(t *testing.T) {
 	if got := signin.RingPurposesFor(true); !slices.Equal(got, signin.RingPurposes) {
 		t.Fatalf("rings of a login site %v", got)
 	}
 	if got := signin.RingPurposesFor(false); !slices.Equal(got, []string{signin.PurposeIdentityHeader}) {
 		t.Fatalf("rings %v", got)
 	}
-	ps := signin.TokenPurposesFor("docs", signin.CurrentSlots{signin.PurposeIdentityHeader: signin.SlotB}, false)
-	if len(ps) != 1 || ps[0].Name != signin.PurposeIdentityHeader || ps[0].Ring.Current != "identity-header-docs-b" {
+	ps := signin.WrappedPurposes("docs", "root-docs", false, false)
+	if len(ps) != 1 || ps[0].Name != signin.PurposeIdentityHeader || ps[0].Ring.Wrapped == nil || ps[0].Ring.Wrapped.Scope != "docs" {
 		t.Fatalf("%+v", ps)
 	}
-	// The drivers bind every slot of the installation, the client assertion's too, and the token block uses none of them: the software
-	// driver, which makes a key when a ring asks for it, makes none for the client assertion.
-	dir := t.TempDir()
-	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: the key driver wants its state directory private
-		t.Fatal(err)
+	if got := signin.AnchorPurposes("docs", false, true); len(got) != 0 {
+		t.Fatalf("an anchor purpose for a verify-only site: %+v", got)
 	}
-	keys, err := atoomx.OpenKeys(atoomx.KeyOptions{Slots: signin.KeySlots("docs"), StateDir: dir, AliasPrefix: "session", Installation: "docs"})
+	blocks, err := sealertest.Tokens(t, nil, sealertest.Purposes(sealertest.Site, false, false))
 	if err != nil {
 		t.Fatal(err)
-	}
-	t.Cleanup(keys.Stop)
-	blocks, err := sealertest.Tokens(t, keys, signin.TokenPurposesFor("docs", nil, false))
-	if err != nil {
-		t.Fatal(err)
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var made []string
-	for _, e := range entries {
-		made = append(made, e.Name())
-	}
-	if got := keys.Driver("client-assertion-docs-a"); got != atoomx.DriverSoftware {
-		t.Fatalf("the client assertion's slot is bound as on every site: driver %q", got)
-	}
-	if strings.Contains(strings.Join(made, " "), "client-assertion") {
-		t.Fatalf("no ring asks for a client assertion's key: %v", made)
 	}
 	res, err := blocks.Tokens.Ring(context.Background(), connect.NewRequest(&tokenv1.RingRequest{}))
 	if err != nil {

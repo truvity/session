@@ -18,6 +18,8 @@ import (
 	"github.com/go-jose/go-jose/v4"
 
 	"github.com/truvity/session/core"
+	"github.com/truvity/session/internal/atoomx"
+	"github.com/truvity/session/internal/sealer/sealertest"
 	"github.com/truvity/session/internal/signin"
 )
 
@@ -35,10 +37,32 @@ func TestTheSignInAgainstSluisV1(t *testing.T) {
 		t.Skip("set SESSION_TEST_SLUIS_V1_IMAGE or SESSION_TEST_SLUIS_V1_BIN (just test-sluis-v1)")
 	}
 	ctx := context.Background()
-	r := newRingStand(t)
-	first := r.start(nil)
-	keys := testSigners{client: first.client, identity: first.identity, sealer: first.blocks.Sealer}
-	issuerURL := startSluisV1(t, image, bin, r.slotJWK(signin.PurposeClientAssertion, signin.SlotA), r.slotJWK(signin.PurposeClientAssertion, signin.SlotB))
+	// Decision 0052, D5: sluis v1 holds the client assertion's key inline and cannot follow a key set, so the site is on an anchor key,
+	// which never rotates; the identity header is on a wrapped ring all the same.
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: the key driver wants its state directory private
+		t.Fatal(err)
+	}
+	ks, err := atoomx.OpenKeys(atoomx.KeyOptions{Slots: signin.KeySlots("docs"), StateDir: dir, AliasPrefix: "session", Installation: "docs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(ks.Stop)
+	purposes := append(signin.AnchorPurposes("docs", true, true), sealertest.Purposes("docs", true, true)...)
+	b, wrapped, err := sealertest.Both(t, sealertest.Options{Keys: ks, Purposes: purposes, Site: "docs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	anchor, identity, err := signin.SignersOf(b.Tokens, wrapped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := testSigners{client: anchor, identity: identity, sealer: b.Sealer}
+	anchorJWK, err := anchor.JWK(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuerURL := startSluisV1(t, image, bin, anchorJWK)
 
 	// The setting must match the discovery: required is refused at an issuer with no PAR.
 	if _, _, err := newSignInAt(t, issuerURL, false, keys); err == nil || !strings.Contains(err.Error(), "client.par: unavailable") {
@@ -103,22 +127,11 @@ func TestTheSignInAgainstSluisV1(t *testing.T) {
 		t.Errorf("the same assertion again: %d, want a refusal", got)
 	}
 
-	// A rotation to the spare slot (decision 0038): after Lead and Overlap the new key signs, and sluis, which holds both slots'
-	// keys inline, takes its assertion.
-	spare := r.start(signin.CurrentSlots{signin.PurposeClientAssertion: signin.SlotB})
-	f := signin.FiguresOf(signin.PurposeClientAssertion)
-	r.advance(f.Lead)
-	reconcile(t, spare)
-	r.advance(f.Overlap)
-	reconcile(t, spare)
-	if signedKid(t, keys.client) != r.slotKid(signin.PurposeClientAssertion, signin.SlotB) {
-		t.Fatal("the spare slot's key does not sign after the rotation")
+	// The anchor key never rotates: the kid stays what sluis holds, and a day of the identity header's rings changes nothing for it.
+	if signedKid(t, keys.client) != anchorJWK.KeyID {
+		t.Fatal("the anchor key's kid changed")
 	}
-	sign(keys.client)
-	if got := revoke(); got != http.StatusOK {
-		t.Errorf("revoke with the new key's assertion: %d, want 200", got)
-	}
-	// A slot made current whose key sluis does not hold is refused at its token endpoints: what R5 A's procedure prevents.
+	// A key sluis does not hold is refused at its token endpoints: the anchor key is the one registered, and no other.
 	sign(newTestSigners(t).client)
 	if got := revoke(); got < 400 {
 		t.Errorf("an assertion of a key sluis does not hold: %d, want a refusal", got)

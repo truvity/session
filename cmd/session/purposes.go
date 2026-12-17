@@ -23,19 +23,23 @@ var purposesNote io.Writer = os.Stderr
 // purposesCmd writes the declaration of the key purposes of an installation (decision 0044): the JSON file that a key driver's
 // --purposes takes (atoom's key/software and key/yubikeypiv thin mains), so that the driver holds, and offers session, the keys
 // session asks for with --key-socket. A driver serves only the purposes its host declared, and the purposes session asks for are the
-// four signing slots of each --site and the installation's wrapping key (wrapping-<installation>). The driver scopes nothing by caller: every uid its guard
-// admits may use every purpose it declares, so a purpose of another client of the same driver is declared beside these, never the
-// same name.
+// installation's wrapping key (wrapping-<installation>), the anchor client-assertion key of each --anchor-client-assertion site
+// (decision 0052: the wrapped rings hold no key of the key port), and with --root-for the root. The driver scopes nothing by caller:
+// every uid its guard admits may use every purpose it declares, so a purpose of another client of the same driver is declared beside
+// these, never the same name.
 func purposesCmd(args []string, w io.Writer) error {
 	fs := flag.NewFlagSet("purposes", flag.ContinueOnError)
-	var sites, slots, files listFlag
-	var installation string
+	var sites, slots, files, anchors listFlag
+	var installation, rootFor string
+	fs.StringVar(&rootFor, "root-for", "", "mint or serve: declare the installation's root (root-NAME, decision 0052) for that process, with the one operation "+
+		"it may do under it: encrypt for mint, which declares nothing else, decrypt for serve, the authorizer and ring")
+	fs.Var(&anchors, "anchor-client-assertion", "a --site whose client assertion is on one anchor key (as `session serve --anchor-client-assertion`), repeatable")
 	fs.Var(&sites, "site", "a site of the installation (as `session serve --site`), repeatable; at least one")
 	fs.StringVar(&installation, "installation", "", "the installation's name (as `session serve --installation`): its wrapping key's purpose is "+
 		"wrapping-NAME. Required with two or more --site; with one it is the site's name")
-	fs.Var(&files, "site-file", "the site file of a --site (the YAML, as `session serve` reads it), repeatable: a site whose issuers are all "+
-		"verify-only (login: false) declares only the identity header's purposes, so the card driver needs no slot for the client "+
-		"assertion's. Once any is given, every --site needs one. Without it every site declares all four signing purposes")
+	fs.Var(&files, "site-file", "the site file of a --site (the YAML, as `session serve` reads it), repeatable: it lets an "+
+		"--anchor-client-assertion of a site whose issuers are all verify-only (login: false) be refused here, as `session serve` refuses it. "+
+		"Once any is given, every --site needs one")
 	fs.Var(&slots, "slot", "PURPOSE=HH: the PIV slot of a purpose on a card (two lower-case hex digits), repeatable; the card driver needs a "+
 		"slot for every purpose, and the other drivers ignore it")
 	if err := fs.Parse(args); err != nil {
@@ -52,10 +56,10 @@ func purposesCmd(args []string, w io.Writer) error {
 		return err
 	}
 	if files == nil {
-		_, _ = fmt.Fprintln(purposesNote, "session purposes: no --site-file given, so every site declares all four signing purposes; a site whose "+
-			"issuers are all verify-only (login: false) uses only the identity header's two, and declares only those when its --site-file is given")
+		_, _ = fmt.Fprintln(purposesNote, "session purposes: no --site-file given, so every site is taken to have an issuer people sign in at; an "+
+			"--anchor-client-assertion of a site whose issuers are all verify-only (login: false) is refused only when its --site-file is given")
 	}
-	set, err := declarations(installation, sites, slots, login)
+	set, err := declarations(installation, sites, slots, login, anchors, rootFor)
 	if err != nil {
 		return err
 	}
@@ -107,7 +111,7 @@ func siteLogins(sites, files []string) (map[string]bool, error) {
 // declarations are the purposes of the installation of the sites, with the PIV slots that --slot names. An installation that is not
 // named is the one site's name, as `session serve` takes it (decision 0039, D11). login says for each site whether it has an issuer
 // people sign in at, and so declares the client assertion's purposes; nil is every site.
-func declarations(installation string, sites, slots []string, login map[string]bool) (*purpose.Set, error) {
+func declarations(installation string, sites, slots []string, login map[string]bool, anchors []string, rootFor string) (*purpose.Set, error) {
 	for _, n := range sites {
 		if !core.ValidSiteName(n) {
 			return nil, fmt.Errorf("purposes: --site %q: 1 to 32 lower-case letters, digits and '-'", n)
@@ -127,7 +131,36 @@ func declarations(installation string, sites, slots []string, login map[string]b
 			login[n] = true
 		}
 	}
-	all := append(sealer.KeySlots(installation), signin.KeySlotsFor(login)...)
+	all := sealer.KeySlots(installation)
+	for _, s := range sites {
+		if slices.Contains(anchors, s) {
+			if !login[s] {
+				return nil, fmt.Errorf("purposes: --anchor-client-assertion %q: the site has no issuer people sign in at, so no client assertion", s)
+			}
+			all = append(all, signin.KeySlots(s)...)
+		}
+	}
+	for _, s := range anchors {
+		if !slices.Contains(sites, s) {
+			return nil, fmt.Errorf("purposes: --anchor-client-assertion %q is not one of the --site", s)
+		}
+	}
+	// The root is declared to the process that holds it with the one operation it may do (decision 0052): `session mint` encrypts
+	// (it makes pairs), `session serve`, `session authorizer` and `session ring` decrypt. A driver holds one declaration, so each
+	// of the two has a key driver of its own.
+	switch rootFor {
+	case "":
+	case "mint":
+		all = append(all, sealer.RootKeySlot(installation, purpose.Encrypt))
+	case "serve":
+		all = append(all, sealer.RootKeySlot(installation, purpose.Decrypt))
+	default:
+		return nil, fmt.Errorf("purposes: --root-for %q: mint or serve", rootFor)
+	}
+	if rootFor == "mint" {
+		// A minter holds the root and nothing else.
+		all = all[len(all)-1:]
+	}
 	byName := map[string]*purpose.Declaration{}
 	var out []purpose.Declaration
 	for _, k := range all {
