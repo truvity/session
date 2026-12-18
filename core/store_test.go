@@ -122,6 +122,10 @@ func TestALogoutBySubjectRunAgainEndsNoLaterSession(t *testing.T) {
 			if n, err := e.core.LogoutUntil(ctx, iss, "", "alice", issued); err != nil || n != 0 || !alive(a2) {
 				t.Fatalf("the logout run again: %d, %v, alive %v", n, err, alive(a2))
 			}
+			// The token came more than LogoutSkew after its iat, so the session it left alone is counted, not passed silently.
+			if got := e.core.Metrics().LogoutsSkippedLate(); got != 1 {
+				t.Fatalf("sessions left alone after a late cut: %d", got)
+			}
 			// A session within the skew after iat is the logout's: the issuer's clock may run behind.
 			issued = e.clock.Now()
 			e.clock.Add(core.LogoutSkew / 2)

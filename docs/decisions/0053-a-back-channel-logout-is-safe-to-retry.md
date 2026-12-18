@@ -32,8 +32,9 @@ Swapping the two steps alone is not safe. Step 2 writes the tombstone at the tim
 
 - A failed back-channel logout is no longer lost: the issuer's retry ends the sessions.
 - `LogoutSkew` allows for an issuer's clock that runs behind session's: a session created up to one minute after `iat` is ended by a logout by subject. A session created later is not. A sign-in that started between `iat` plus the skew and the arrival of the token is no longer refused by a logout by subject, because the person signed in at the issuer after the issuer ended the subject's sessions.
+- An issuer's clock that runs behind session's by more than `LogoutSkew` would make a logout by subject miss sessions opened between `iat` plus the skew and the token's arrival. That is not silent: a session a logout by subject leaves alone, when the token arrived more than `LogoutSkew` after its `iat`, is counted in `session_logout_skipped_late_total`.
 - A logout writes its tombstone with a read and a conditional put, where it was one put before. The rare path pays.
-- A replayed logout token, before or after its `jti` is claimed, runs step 2 again. That ends no session the first run would not have, and costs the same writes.
+- A replayed logout token, before or after its `jti` is claimed, runs step 2 again. That ends no session the first run would not have. It costs a tombstone read, a conditional put and a linearizable query before the replay is refused, where it was one claim before. Only a validly signed token of a site's issuer gets that far, and the back channel is reached from the issuer. If the path is ever reachable from outside the issuer's network, it needs a rate limit per issuer.
 
 ## Roads not taken
 
