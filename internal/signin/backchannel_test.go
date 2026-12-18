@@ -57,10 +57,10 @@ func TestABackChannelLogoutThatFailedOnceEndsTheSessionsOnTheRetry(t *testing.T)
 	}
 }
 
-// The jti was claimed by an earlier try that still answered an error (a claim whose write had an unknown outcome): the
-// issuer's retry ends the sessions, and is then refused as a replay. Before decision 0053 the claim came first, the retry was
-// refused, and the sessions lived on.
-func TestABackChannelLogoutWhoseClaimWasAppliedStillEndsTheSessions(t *testing.T) {
+// A logout whose jti is claimed ends nothing (decision 0053): the claim is written only after the sessions have ended, so the
+// token is refused as a replay before the logout runs. That holds even for a claim written by a release before 0053, which
+// claimed first; the sessions of such a failed try stay until they expire or are logged out again.
+func TestABackChannelLogoutWhoseJtiIsClaimedEndsNothing(t *testing.T) {
 	s := newIssuersSite(t, 0, newFakeIssuer(t, true, http.StatusOK))
 	f := s.fakes[0]
 	ctx := context.Background()
@@ -71,14 +71,45 @@ func TestABackChannelLogoutWhoseClaimWasAppliedStillEndsTheSessions(t *testing.T
 	if fresh, err := s.core.ClaimOnce(ctx, f.srv.URL+"\x00j1", s.core.Now().Add(10*time.Minute)); err != nil || !fresh {
 		t.Fatalf("the earlier claim: %v, %v", fresh, err)
 	}
-	tok := f.logoutToken(t, "session-corp", "alice", "sid-1", "j1", s.core.Now())
+	if code := s.postLogout(t, f.logoutToken(t, "session-corp", "alice", "sid-1", "j1", s.core.Now())); code != http.StatusBadRequest {
+		t.Fatalf("the replay: %d", code)
+	}
+	if !s.alive(id) {
+		t.Fatal("a replay ended a session")
+	}
+	if k := s.audit.kinds(); len(k) != 1 || k[0] != "back-channel-logout:replay" {
+		t.Fatalf("events %v", k)
+	}
+}
+
+// A replay of a logout by subject whose iat is in the future does not end a session opened after the logout: its cut would
+// be its own arrival, so it is refused at the claim before the logout runs.
+func TestAReplayOfALogoutWithAFutureIatEndsNoLaterSession(t *testing.T) {
+	s := newIssuersSite(t, 0, newFakeIssuer(t, true, http.StatusOK))
+	f := s.fakes[0]
+	ctx := context.Background()
+	before, err := s.core.Create(ctx, &core.Record{Subject: "alice", Issuer: f.srv.URL}, s.core.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok := f.logoutTokenAt(t, "session-corp", "alice", "", "j-ahead", s.core.Now().Add(3*time.Minute).Unix())
+	if code := s.postLogout(t, tok); code != http.StatusOK {
+		t.Fatalf("the logout: %d", code)
+	}
+	if s.alive(before) {
+		t.Fatal("the session opened before the logout is alive")
+	}
+	time.Sleep(5 * time.Millisecond) // the tombstone is in milliseconds: the next sign-in begins after it
+	after, err := s.core.Create(ctx, &core.Record{Subject: "alice", Issuer: f.srv.URL}, s.core.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
 	if code := s.postLogout(t, tok); code != http.StatusBadRequest {
-		t.Fatalf("the retry: %d", code)
+		t.Fatalf("the replay: %d", code)
 	}
-	if s.alive(id) {
-		t.Fatal("the session is alive after a retry whose jti was already claimed")
+	if !s.alive(after) {
+		t.Fatal("the replay ended a session opened after the logout")
 	}
-	// The logout is in the audit trail although its claim was refused: it was recorded when it ended the session.
 	if k := s.audit.kinds(); len(k) != 2 || k[0] != "back-channel-logout:" || k[1] != "back-channel-logout:replay" {
 		t.Fatalf("events %v", k)
 	}
@@ -109,8 +140,8 @@ func TestABackChannelLogoutBySubjectEndsTheSubjectsSessions(t *testing.T) {
 	}
 }
 
-// An iat before 1970 is refused, and nothing is claimed.
-func TestABackChannelLogoutWithAnIatBefore1970IsRefused(t *testing.T) {
+// An iat before 1970, or after the token's own exp (which no honest issuer sends), is refused, and nothing is claimed.
+func TestABackChannelLogoutWithAnImplausibleIatIsRefused(t *testing.T) {
 	s := newIssuersSite(t, 0, newFakeIssuer(t, true, http.StatusOK))
 	f := s.fakes[0]
 	ctx := context.Background()
@@ -118,11 +149,13 @@ func TestABackChannelLogoutWithAnIatBefore1970IsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code := s.postLogout(t, f.logoutTokenAt(t, "session-corp", "alice", "", "j-negative", -1)); code != http.StatusBadRequest {
-		t.Fatalf("the logout: %d", code)
-	}
-	if fresh, err := s.core.ClaimOnce(ctx, f.srv.URL+"\x00j-negative", s.core.Now().Add(time.Minute)); err != nil || !fresh {
-		t.Errorf("the jti was claimed: %v, %v", fresh, err)
+	for name, iat := range map[string]int64{"before-1970": -1, "after-exp": 1 << 62} {
+		if code := s.postLogout(t, f.logoutTokenAt(t, "session-corp", "alice", "", "j-"+name, iat)); code != http.StatusBadRequest {
+			t.Errorf("%s: %d", name, code)
+		}
+		if fresh, err := s.core.ClaimOnce(ctx, f.srv.URL+"\x00j-"+name, s.core.Now().Add(time.Minute)); err != nil || !fresh {
+			t.Errorf("%s: the jti was claimed: %v, %v", name, fresh, err)
+		}
 	}
 	if !s.alive(id) {
 		t.Fatal("a refused token ended a session")
@@ -130,11 +163,10 @@ func TestABackChannelLogoutWithAnIatBefore1970IsRefused(t *testing.T) {
 }
 
 // An iat in the future is an issuer's clock that runs ahead: the logout is taken as issued at its arrival, ends the subject's
-// sessions and is counted, however far ahead the iat is.
+// sessions and is counted.
 func TestABackChannelLogoutWithAnIatInTheFutureEndsTheSessions(t *testing.T) {
 	for name, ahead := range map[string]func(now time.Time) int64{
 		"ahead": func(now time.Time) int64 { return now.Add(2 * core.LogoutSkew).Unix() },
-		"huge":  func(time.Time) int64 { return 1 << 62 },
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newIssuersSite(t, 0, newFakeIssuer(t, true, http.StatusOK))

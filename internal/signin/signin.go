@@ -704,10 +704,10 @@ func (h *Handler) BackChannel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := h.core.Now()
-	// The iat bounds a logout by subject (decision 0053). One before 1970 is refused. One in the future is an issuer's clock
+	// The iat bounds a logout by subject (decision 0053). One before 1970, or after the token's own exp, is refused. One in the future is an issuer's clock
 	// that runs ahead: the logout is taken as issued now, so that issuer's logouts still end the sessions, and it is logged
 	// and counted. The seconds are compared before time.Unix, so a huge iat cannot overflow.
-	if cl.IAT < 0 {
+	if cl.IAT < 0 || (!tok.Expiry.IsZero() && cl.IAT > tok.Expiry.Unix()) {
 		refuse("claims")
 		return
 	}
@@ -727,10 +727,21 @@ func (h *Handler) BackChannel(w http.ResponseWriter, r *http.Request) {
 	if until.IsZero() || until.Before(now) {
 		until = now.Add(10 * time.Minute)
 	}
-	// The sessions end first and the jti is claimed after (decision 0053): an issuer that retries after a refused answer, or
-	// after a claim whose write had an unknown outcome, still ends the sessions. Ending them again is harmless: a logout by sid
-	// reaches only that sid's sessions, and one by subject only the sessions whose sign-in began up to its iat plus
-	// core.LogoutSkew (core.LogoutUntil).
+	// The jti is read first (decision 0053). The claim is written only after the sessions have ended, so a claim that is there
+	// proves they did: a replay is refused here and ends nothing. Without that read, a replay of a token whose iat is in the
+	// future would take a new cut, now, at each arrival, and end sessions opened after the logout.
+	jti := tok.Issuer + "\x00" + cl.JTI
+	if claimed, err := h.core.Claimed(ctx, jti); err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "temporarily_unavailable"})
+		return
+	} else if claimed {
+		refuse("replay")
+		return
+	}
+	// The sessions end first and the jti is claimed after: an issuer that retries after a failed try, or after a claim whose
+	// write had an unknown outcome, still ends the sessions or finds the claim. Only first arrivals that run at once can both
+	// get here; ending the sessions twice is harmless: a logout by sid reaches only that sid's sessions, and one by subject
+	// only the sessions whose sign-in began up to its cut (core.LogoutUntil).
 	n, err := h.core.LogoutUntil(ctx, tok.Issuer, cl.SID, tok.Subject, issued)
 	if err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "temporarily_unavailable"})
@@ -741,7 +752,7 @@ func (h *Handler) BackChannel(w http.ResponseWriter, r *http.Request) {
 	if recorded {
 		h.core.Emit(ctx, core.Event{Kind: core.EventBackChannelLogout, Subject: tok.Subject, Issuer: tok.Issuer})
 	}
-	fresh, err := h.core.ClaimOnce(ctx, tok.Issuer+"\x00"+cl.JTI, until.Add(time.Minute))
+	fresh, err := h.core.ClaimOnce(ctx, jti, until.Add(time.Minute))
 	if err != nil {
 		// The sessions have ended; a retry of the issuer ends nothing more and is then claimed or refused as a replay.
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "temporarily_unavailable"})

@@ -405,7 +405,8 @@ const LogoutSkew = time.Minute
 // tombstone, finds the sessions by their index entry with a linearizable Query, and deletes them with the items under their
 // keys. It returns how many sessions it deleted.
 //
-// It may run more than once for one logout token (an issuer's retry after a refused answer, or a replay, decision 0053):
+// It may run more than once for one logout token (an issuer's retry after a failed try, or first arrivals that run at once;
+// the handler refuses a replay of a claimed jti before it, decision 0053):
 //   - By sid it reaches all of the sid's sessions, at the time it arrives. That rests on the issuer's contract: a sign-in
 //     completed after a logout never carries the sid that logout names.
 //   - By subject it reaches only the sessions whose sign-in began up to its cut, the earlier of now and issued plus LogoutSkew
@@ -538,6 +539,26 @@ func (c *Core) ClaimOnce(ctx context.Context, name string, until time.Time) (boo
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// Claimed says whether a name was claimed by ClaimOnce and is still held, with a linearizable read. A logout reads its jti
+// first (decision 0053): the claim is written only after the logout's sessions have ended, so a claim that is there proves
+// they did, and a replay is refused before it can end anything.
+func (c *Core) Claimed(ctx context.Context, name string) (bool, error) {
+	ctx, cancel := c.bound(ctx)
+	defer cancel()
+	k, err := c.lookupKey(ctx, "o/", name)
+	if err != nil {
+		return false, err
+	}
+	_, err = c.items.Get(ctx, connect.NewRequest(&storev1.ItemGetRequest{Key: k, Linearizable: true}))
+	switch {
+	case notFound(err):
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	return true, nil
 }
 
 // SignIn is a sign-in transaction: what the callback needs, kept by state, sealed, used once.
