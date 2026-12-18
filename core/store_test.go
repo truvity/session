@@ -103,7 +103,7 @@ func TestLogoutBySidAndBySubject(t *testing.T) {
 }
 
 // A logout by subject may run more than once for one token (an issuer's retry, decision 0053): it reaches only the sessions
-// created up to its iat plus LogoutSkew, so running it again ends no session the person opened later, and its tombstone never
+// whose sign-in began up to its iat plus LogoutSkew, so running it again ends no session begun later, and its tombstone never
 // moves back over a later logout's.
 func TestALogoutBySubjectRunAgainEndsNoLaterSession(t *testing.T) {
 	for _, backend := range stores() {
@@ -116,7 +116,7 @@ func TestALogoutBySubjectRunAgainEndsNoLaterSession(t *testing.T) {
 			if n, err := e.core.LogoutUntil(ctx, iss, "", "alice", issued); err != nil || n != 1 || alive(a1) {
 				t.Fatalf("the logout: %d, %v", n, err)
 			}
-			// A session opened after the logout, beyond the skew, survives the same logout run again.
+			// A session begun after the logout, beyond the skew, survives the same logout run again.
 			e.clock.Add(2 * core.LogoutSkew)
 			a2 := e.signIn(t, "alice", "")
 			if n, err := e.core.LogoutUntil(ctx, iss, "", "alice", issued); err != nil || n != 0 || !alive(a2) {
@@ -126,14 +126,18 @@ func TestALogoutBySubjectRunAgainEndsNoLaterSession(t *testing.T) {
 			if got := e.core.Metrics().LogoutsSkippedLate(); got != 1 {
 				t.Fatalf("sessions left alone after a late cut: %d", got)
 			}
-			// A session within the skew after iat is the logout's: the issuer's clock may run behind.
+			// The skew: a token that arrives 90 s after its iat ends a session begun 30 s after iat (the issuer's clock may run
+			// behind) and leaves one begun 75 s after iat.
 			issued = e.clock.Now()
-			e.clock.Add(core.LogoutSkew / 2)
-			a3 := e.signIn(t, "alice", "")
-			if n, err := e.core.LogoutUntil(ctx, iss, "", "alice", issued); err != nil || n != 2 || alive(a2) || alive(a3) {
-				t.Fatalf("within the skew: %d, %v", n, err)
+			e.clock.Add(30 * time.Second)
+			within := e.signIn(t, "bob", "")
+			e.clock.Add(45 * time.Second)
+			beyond := e.signIn(t, "bob", "")
+			e.clock.Add(15 * time.Second)
+			if n, err := e.core.LogoutUntil(ctx, iss, "", "bob", issued); err != nil || n != 1 || alive(within) || !alive(beyond) {
+				t.Fatalf("the skew: %d, %v, within %v, beyond %v", n, err, alive(within), alive(beyond))
 			}
-			// A later logout's tombstone stays when the earlier one runs again: a sign-in that started before the later logout is
+			// A later logout's tombstone stays when the earlier one runs again: a sign-in that began before the later logout is
 			// still refused.
 			e.clock.Add(2 * core.LogoutSkew)
 			started := e.clock.Now()
@@ -145,7 +149,68 @@ func TestALogoutBySubjectRunAgainEndsNoLaterSession(t *testing.T) {
 				t.Fatal(err)
 			}
 			if _, err := e.core.Create(ctx, &core.Record{Subject: "alice", Issuer: iss}, started); !errors.Is(err, core.ErrLoggedOut) {
-				t.Fatalf("a sign-in that started before the later logout: %v", err)
+				t.Fatalf("a sign-in that began before the later logout: %v", err)
+			}
+		})
+	}
+}
+
+// The race of decision 0010 for a logout by subject (decision 0053): a sign-in that began before the logout's cut and stored
+// its session after it, past the tombstone read, is ended by the logout, although the session was created after the cut. The
+// logout judges by the sign-in's start, as the sign-in's tombstone check does.
+func TestALogoutBySubjectEndsASessionWhoseSignInBeganBeforeItsCut(t *testing.T) {
+	for _, backend := range stores() {
+		t.Run(backend, func(t *testing.T) {
+			e := newEnv(t, backend)
+			ctx := context.Background()
+			began := e.clock.Now()
+			e.clock.Add(2 * core.LogoutSkew)
+			// The session is stored now (created after the cut below), with a sign-in that began before it, and no tombstone yet.
+			id, err := e.core.Create(ctx, &core.Record{Subject: "carol", Issuer: iss}, began)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The logout's cut: its iat plus the skew, 30 s after the sign-in began and well before the session was created.
+			n, err := e.core.LogoutUntil(ctx, iss, "", "carol", began.Add(30*time.Second-core.LogoutSkew))
+			if err != nil || n != 1 {
+				t.Fatalf("the logout: %d, %v", n, err)
+			}
+			if _, err := e.core.Load(ctx, id); !errors.Is(err, core.ErrNotFound) {
+				t.Fatalf("a session whose sign-in began before the cut survived: %v", err)
+			}
+		})
+	}
+}
+
+// Logouts of one subject that run at once leave the latest cut as the tombstone, whatever order their writes land in.
+func TestConcurrentLogoutsKeepTheLatestTombstone(t *testing.T) {
+	for _, backend := range stores() {
+		t.Run(backend, func(t *testing.T) {
+			e := newEnv(t, backend)
+			ctx := context.Background()
+			base := e.clock.Now().Add(-time.Hour)
+			var wg sync.WaitGroup
+			errs := make(chan error, 8)
+			for i := range 8 {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					if _, err := e.core.LogoutUntil(ctx, iss, "", "dave", base.Add(time.Duration(i)*time.Minute)); err != nil {
+						errs <- err
+					}
+				}()
+			}
+			wg.Wait()
+			close(errs)
+			for err := range errs {
+				t.Fatal(err)
+			}
+			latest := base.Add(7*time.Minute + core.LogoutSkew)
+			if _, err := e.core.Create(ctx, &core.Record{Subject: "dave", Issuer: iss}, latest); !errors.Is(err, core.ErrLoggedOut) {
+				t.Fatalf("a sign-in that began at the latest cut: %v", err)
+			}
+			if _, err := e.core.Create(ctx, &core.Record{Subject: "dave", Issuer: iss}, latest.Add(time.Millisecond)); err != nil {
+				t.Fatalf("a sign-in that began after the latest cut: %v", err)
 			}
 		})
 	}

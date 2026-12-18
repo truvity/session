@@ -78,4 +78,60 @@ func TestABackChannelLogoutWhoseClaimWasAppliedStillEndsTheSessions(t *testing.T
 	if s.alive(id) {
 		t.Fatal("the session is alive after a retry whose jti was already claimed")
 	}
+	// The logout is in the audit trail although its claim was refused: it was recorded when it ended the session.
+	if k := s.audit.kinds(); len(k) != 2 || k[0] != "back-channel-logout:" || k[1] != "back-channel-logout:replay" {
+		t.Fatalf("events %v", k)
+	}
+}
+
+// A logout token with no sid ends the subject's sessions of that issuer, through the handler.
+func TestABackChannelLogoutBySubjectEndsTheSubjectsSessions(t *testing.T) {
+	s := newIssuersSite(t, 0, newFakeIssuer(t, true, http.StatusOK))
+	f := s.fakes[0]
+	ctx := context.Background()
+	a1, err := s.core.Create(ctx, &core.Record{Subject: "alice", Issuer: f.srv.URL, SID: "sid-1"}, s.core.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a2, err := s.core.Create(ctx, &core.Record{Subject: "alice", Issuer: f.srv.URL, SID: "sid-2"}, s.core.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b1, err := s.core.Create(ctx, &core.Record{Subject: "bob", Issuer: f.srv.URL, SID: "sid-3"}, s.core.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := s.postLogout(t, f.logoutToken(t, "session-corp", "alice", "", "j3", s.core.Now())); code != http.StatusOK {
+		t.Fatalf("the logout: %d", code)
+	}
+	if s.alive(a1) || s.alive(a2) || !s.alive(b1) {
+		t.Fatalf("alive: %v %v %v", s.alive(a1), s.alive(a2), s.alive(b1))
+	}
+}
+
+// An iat before 1970, or more than LogoutSkew ahead, would make a logout by subject end nothing and answer 200: it is refused,
+// and nothing is claimed.
+func TestABackChannelLogoutWithAnImplausibleIatIsRefused(t *testing.T) {
+	s := newIssuersSite(t, 0, newFakeIssuer(t, true, http.StatusOK))
+	f := s.fakes[0]
+	ctx := context.Background()
+	id, err := s.core.Create(ctx, &core.Record{Subject: "alice", Issuer: f.srv.URL}, s.core.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, iat := range map[string]int64{
+		"negative": -1,
+		"ahead":    s.core.Now().Add(2 * core.LogoutSkew).Unix(),
+		"huge":     1 << 62,
+	} {
+		if code := s.postLogout(t, f.logoutTokenAt(t, "session-corp", "alice", "", "j-"+name, iat)); code != http.StatusBadRequest {
+			t.Errorf("%s: %d", name, code)
+		}
+		if fresh, err := s.core.ClaimOnce(ctx, f.srv.URL+"\x00j-"+name, s.core.Now().Add(time.Minute)); err != nil || !fresh {
+			t.Errorf("%s: the jti was claimed: %v, %v", name, fresh, err)
+		}
+	}
+	if !s.alive(id) {
+		t.Fatal("a refused token ended a session")
+	}
 }
