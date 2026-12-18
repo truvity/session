@@ -19,10 +19,14 @@ type Metrics struct {
 	cacheWriteFailed atomic.Int64
 	// revocationFailed counts refresh tokens a logout could not revoke at the issuer (decision 0031): the logout went on.
 	revocationFailed atomic.Int64
-	// logoutSkippedLate counts sessions a logout by subject left alone because their sign-in began after its cut, when the token
-	// arrived more than LogoutSkew after its iat (decision 0053): an issuer's clock that runs behind would show here, not pass
-	// silently.
+	// logoutSkippedLate counts sessions a logout by subject left alone because their sign-in began after its cut and before
+	// the token arrived, when it arrived more than LogoutSkew after its iat (decision 0053). It is either an issuer's clock that
+	// runs behind or a person who signed in again before a late delivery; it does not tell the two apart, but the first does
+	// not pass silently.
 	logoutSkippedLate atomic.Int64
+	// logoutIatAhead counts logout tokens whose iat was in the future, taken as issued at their arrival (decision 0053): an
+	// issuer's clock that runs ahead.
+	logoutIatAhead atomic.Int64
 }
 
 // NewMetrics returns zeroed counters.
@@ -57,6 +61,12 @@ func (m *Metrics) RevocationsFailed() int64 { return m.revocationFailed.Load() }
 
 // LogoutsSkippedLate is the number of sessions logouts by subject left alone after a late cut (decision 0053).
 func (m *Metrics) LogoutsSkippedLate() int64 { return m.logoutSkippedLate.Load() }
+
+// CountLogoutIatAhead counts a logout token whose iat was in the future.
+func (m *Metrics) CountLogoutIatAhead() { m.logoutIatAhead.Add(1) }
+
+// LogoutsIatAhead is the number of logout tokens whose iat was in the future (decision 0053).
+func (m *Metrics) LogoutsIatAhead() int64 { return m.logoutIatAhead.Load() }
 
 // AuditDropped is the number of security-audit events the Auditor refused.
 func (m *Metrics) AuditDropped() int64 { return m.auditDropped.Load() }
@@ -122,6 +132,7 @@ func WriteSites(w io.Writer, sites []SiteMetrics) error {
 		{"session_exchange_cache_write_failed_total", func(m *Metrics) int64 { return m.cacheWriteFailed.Load() }},
 		{"session_logout_revocation_failed_total", func(m *Metrics) int64 { return m.revocationFailed.Load() }},
 		{"session_logout_skipped_late_total", func(m *Metrics) int64 { return m.logoutSkippedLate.Load() }},
+		{"session_logout_iat_ahead_total", func(m *Metrics) int64 { return m.logoutIatAhead.Load() }},
 	} {
 		if _, err := fmt.Fprintf(w, "# TYPE %s counter\n", g.name); err != nil {
 			return err

@@ -271,7 +271,8 @@ func (c *Core) Create(ctx context.Context, r *Record, started time.Time) (string
 		_ = c.deleteKey(ctx, key)
 		return "", err
 	}
-	if !at.IsZero() && !at.Before(started) {
+	// In milliseconds, as r.Started is kept, so this check and a logout's (startedOf) draw the same boundary.
+	if !at.IsZero() && !at.Before(time.UnixMilli(r.Started)) {
 		_ = c.deleteKey(ctx, key)
 		return "", ErrLoggedOut
 	}
@@ -405,10 +406,11 @@ const LogoutSkew = time.Minute
 // keys. It returns how many sessions it deleted.
 //
 // It may run more than once for one logout token (an issuer's retry after a refused answer, or a replay, decision 0053):
-//   - By sid it reaches all of the sid's sessions, at the time it arrives. That rests on the issuer's contract: it sends a
-//     logout by sid only when that session at the issuer is over, so no later sign-in carries the sid.
+//   - By sid it reaches all of the sid's sessions, at the time it arrives. That rests on the issuer's contract: a sign-in
+//     completed after a logout never carries the sid that logout names.
 //   - By subject it reaches only the sessions whose sign-in began up to its cut, the earlier of now and issued plus LogoutSkew
-//     (issued zero: now). A run that comes again never ends a session whose sign-in began after issued plus LogoutSkew.
+//     (issued zero: now). A run of the same token that comes again never ends a session whose sign-in began after issued
+//     plus LogoutSkew. An issuer that mints a new token for each attempt moves that bound with each one.
 //
 // A tombstone never moves back: a run that comes after a later logout leaves the later tombstone in place.
 func (c *Core) LogoutUntil(ctx context.Context, iss, sid, sub string, issued time.Time) (int, error) {
@@ -446,11 +448,13 @@ func (c *Core) LogoutUntil(ctx context.Context, iss, sid, sub string, issued tim
 			return 0, err
 		}
 		for _, it := range res.Msg.GetItems() {
-			if sid == "" && c.startedAfter(ctx, it, cut) {
-				if cut.Before(now) {
-					c.metrics.logoutSkippedLate.Add(1)
+			if sid == "" {
+				if st, ok := c.startedOf(ctx, it); ok && st.After(cut) {
+					if cut.Before(now) && !st.After(now) {
+						c.metrics.logoutSkippedLate.Add(1)
+					}
+					continue
 				}
-				continue
 			}
 			keys = append(keys, it.GetKey())
 		}
@@ -474,16 +478,16 @@ func (c *Core) LogoutUntil(ctx context.Context, iss, sid, sub string, issued tim
 	return len(keys), nil
 }
 
-// startedAfter says whether the sign-in that made a session began after a logout's cut, so that the logout leaves it alone
-// (decision 0053). It is the same boundary as the sign-in's tombstone check in Create, which refuses a session whose sign-in
-// began at or before a tombstone: a session is either refused there or ended here, whichever of the two writes comes first. A
-// session that does not open, or that has no start (an earlier release), is ended.
-func (c *Core) startedAfter(ctx context.Context, it *storev1.DriverItem, cut time.Time) bool {
+// startedOf gives the time the sign-in that made a session began, so that a logout by subject leaves alone a session begun
+// after its cut (decision 0053). That is the same boundary as the sign-in's tombstone check in Create, which refuses a session
+// whose sign-in began at or before a tombstone: a session is either refused there or ended here, whichever of the two writes
+// comes first. It is false for a session that does not open, or that has no start (an earlier release): the logout ends it.
+func (c *Core) startedOf(ctx context.Context, it *storev1.DriverItem) (time.Time, bool) {
 	s, err := c.unpackSession(ctx, it)
 	if err != nil || s.Started == 0 {
-		return false
+		return time.Time{}, false
 	}
-	return time.UnixMilli(s.Started).After(cut)
+	return time.UnixMilli(s.Started), true
 }
 
 // raiseTombstone writes a tombstone at the given time unless one at that time or later is there, so it never moves back
@@ -508,11 +512,16 @@ func (c *Core) raiseTombstone(ctx context.Context, key []byte, at, now time.Time
 		_, err = c.items.Transact(ctx, connect.NewRequest(&storev1.TransactRequest{
 			Conditions: []*storev1.Condition{cond},
 			Puts:       []*storev1.Put{{Key: key, Value: b, ExpiresAt: timestamppb.New(now.Add(c.rules.Max))}}}))
-		if err == nil || !aborted(err) || try >= saveTries {
+		if err == nil || !aborted(err) || try >= raiseTries {
 			return err
 		}
 	}
 }
+
+// raiseTries bounds the tombstone writes of one logout. A write loses its race only when another logout of the same sid or
+// subject wrote first, so the tries needed grow with the logouts that run at once, not with time: past the bound the logout
+// fails, answers 503, and the issuer's retry runs it again.
+const raiseTries = 16
 
 // ClaimOnce records a name once until the given time and says whether this call was the first (the jti of a logout token).
 func (c *Core) ClaimOnce(ctx context.Context, name string, until time.Time) (bool, error) {
