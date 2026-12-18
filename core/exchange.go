@@ -263,13 +263,16 @@ func (c *Core) freshen(ctx context.Context, s *Session) error {
 const saveTries = 3
 
 // saveTokens writes a session whose tokens changed, at the version that was read. A lost race (an idle refresh of another
-// check) reads the session again and applies the tokens to it, so a rotated refresh token is never lost. A session that is
-// gone (a logout in the meantime) is errSessionEnded.
+// check) reads the session again and applies the tokens to it, so a rotated refresh token is never lost. A write whose
+// outcome is unknown (unavailable: atoom's store from 0.21.0 reports a write that may have been applied that way) does the
+// same: the read shows whether it landed, and applying the tokens again to what it shows is harmless either way. A session
+// that is gone (a logout in the meantime) is errSessionEnded.
 func (c *Core) saveTokens(ctx context.Context, s *Session, apply func(*Record)) error {
 	for try := 1; ; try++ {
 		bctx, cancel := c.bound(ctx)
 		now := c.now()
 		put, err := c.sessionPut(bctx, s.key, s.Created, now, s.Expires, &s.Record)
+		again := false
 		if err == nil {
 			var res *connect.Response[storev1.TransactResponse]
 			res, err = c.items.Transact(bctx, connect.NewRequest(&storev1.TransactRequest{
@@ -282,9 +285,10 @@ func (c *Core) saveTokens(ctx context.Context, s *Session, apply func(*Record)) 
 				}
 				s.LastSeen = time.Unix(now.Unix(), 0)
 			}
+			again = aborted(err) || storeUnavailable(err)
 		}
 		cancel()
-		if err == nil || !aborted(err) || try >= saveTries {
+		if err == nil || !again || try >= saveTries {
 			return err
 		}
 		fresh, err := c.loadKey(ctx, s.key)

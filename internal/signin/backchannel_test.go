@@ -211,3 +211,33 @@ func TestABackChannelLogoutWithNoExpIsRefused(t *testing.T) {
 		t.Fatal("a refused token ended a session")
 	}
 }
+
+// A claim of the jti whose outcome is unknown (unavailable) is a 503, after the sessions have ended. The issuer's retry then
+// finds the claim if it landed, and is refused as a replay with nothing more to end, or claims it and answers 200.
+func TestABackChannelLogoutWhoseClaimHasAnUnknownOutcome(t *testing.T) {
+	for name, applied := range map[string]bool{"not applied": false, "applied": true} {
+		t.Run(name, func(t *testing.T) {
+			s := newIssuersSite(t, 0, newFakeIssuer(t, true, http.StatusOK))
+			f := s.fakes[0]
+			id, err := s.core.Create(context.Background(), &core.Record{Subject: "alice", Issuer: f.srv.URL, SID: "sid-1"}, s.core.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.mem.FailTransactOnce(func(k []byte) bool { return strings.Contains(string(k), "/o/") }, applied)
+			tok := f.logoutToken(t, "session-corp", "alice", "sid-1", "j-unknown", s.core.Now())
+			if code := s.postLogout(t, tok); code != http.StatusServiceUnavailable {
+				t.Fatalf("the first try: %d", code)
+			}
+			if s.alive(id) {
+				t.Fatal("the session is alive after the first try")
+			}
+			want := http.StatusOK
+			if applied {
+				want = http.StatusBadRequest
+			}
+			if code := s.postLogout(t, tok); code != want {
+				t.Fatalf("the retry: %d, want %d", code, want)
+			}
+		})
+	}
+}

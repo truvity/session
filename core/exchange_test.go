@@ -1,6 +1,7 @@
 package core_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -321,6 +322,37 @@ func TestAnOldSignInTokenIsRefreshedFirst(t *testing.T) {
 			}
 			if _, err := e.core.Load(ctx, id); !errors.Is(err, core.ErrNotFound) {
 				t.Fatalf("the session survived: %v", err)
+			}
+		})
+	}
+}
+
+// The write of refreshed tokens whose outcome is unknown (unavailable: atoom's store from 0.21.0 reports a write that may
+// have been applied that way) reads the session again and applies the tokens to it, so the rotated refresh token is kept
+// whether the write landed or not.
+func TestARefreshedTokenWriteWithAnUnknownOutcomeKeepsTheRotatedRefreshToken(t *testing.T) {
+	for name, applied := range map[string]bool{"not applied": false, "applied": true} {
+		t.Run(name, func(t *testing.T) {
+			iss := &fakeIssuer{expiresIn: 5 * time.Minute}
+			e := newEnv(t, "storetest", withExchange(iss, &fakeSigner{}))
+			id := e.signInWith(t, e.clock.Now().Add(10*time.Second), "refresh-1")
+			keys := e.mem.Keys()
+			if len(keys) != 1 {
+				t.Fatalf("keys after the sign-in: %d", len(keys))
+			}
+			session := []byte(keys[0])
+			e.mem.FailTransactOnce(func(k []byte) bool { return bytes.Equal(k, session) }, applied)
+			ctx := context.Background()
+			tok := bearer(t, e.core.Check(ctx, req("GET", "/api/billing/x", "Cookie", e.cookie(id))))
+			if iss.refreshes.Load() != 1 || !strings.HasPrefix(tok, "tok-billing-fresh-access-") {
+				t.Fatalf("token %q after %d refreshes", tok, iss.refreshes.Load())
+			}
+			s, err := e.core.Load(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s.AccessToken != "fresh-access" || s.RefreshToken != "refresh-1-rotated" {
+				t.Fatalf("record %+v", s.Record)
 			}
 		})
 	}
