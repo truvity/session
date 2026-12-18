@@ -707,17 +707,21 @@ func (h *Handler) BackChannel(w http.ResponseWriter, r *http.Request) {
 	if until.IsZero() || until.Before(h.core.Now()) {
 		until = h.core.Now().Add(10 * time.Minute)
 	}
+	// The sessions end first and the jti is claimed after (decision 0053): an issuer that retries after a refused answer, or
+	// after a claim whose write had an unknown outcome, still ends the sessions. Ending them again is harmless: a logout by sid
+	// reaches only that sid's sessions, and one by subject only the sessions created up to its iat (core.LogoutUntil).
+	if _, err := h.core.LogoutUntil(ctx, tok.Issuer, cl.SID, tok.Subject, time.Unix(cl.IAT, 0)); err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "temporarily_unavailable"})
+		return
+	}
 	fresh, err := h.core.ClaimOnce(ctx, tok.Issuer+"\x00"+cl.JTI, until.Add(time.Minute))
 	if err != nil {
+		// The sessions have ended; a retry of the issuer ends nothing more and is then claimed or refused as a replay.
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "temporarily_unavailable"})
 		return
 	}
 	if !fresh {
 		refuse("replay")
-		return
-	}
-	if _, err := h.core.LogoutBy(ctx, tok.Issuer, cl.SID, tok.Subject); err != nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "temporarily_unavailable"})
 		return
 	}
 	h.core.Emit(ctx, core.Event{Kind: core.EventBackChannelLogout, Subject: tok.Subject, Issuer: tok.Issuer})

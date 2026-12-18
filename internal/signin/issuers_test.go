@@ -24,6 +24,7 @@ type issuersSite struct {
 	handler *signin.Handler
 	fakes   []*fakeIssuer
 	audit   *events
+	mem     *storetest.Store
 }
 
 var issuerIDs = []string{"corp", "partner"}
@@ -58,7 +59,7 @@ func newIssuersSite(t *testing.T, remember time.Duration, fakes ...*fakeIssuer) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &issuersSite{core: c, handler: h, fakes: fakes, audit: ev}
+	return &issuersSite{core: c, handler: h, fakes: fakes, audit: ev, mem: mem}
 }
 
 func twoFakes(t *testing.T) []*fakeIssuer {

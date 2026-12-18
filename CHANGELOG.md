@@ -3,6 +3,16 @@
 What changed in session, newest first. Each entry names the pull request's step of the
 [plan](docs/design.md#16-status-and-next-steps).
 
+## Unreleased
+
+### Decision 0053: a back-channel logout is safe to retry (proposed, built)
+
+- **Fixed:** a back-channel logout whose first try failed after its `jti` was claimed was refused as a replay on the issuer's retry, and the sessions stayed signed in. The sessions now end first, and the `jti` is claimed after. A refused claim still answers `400` (`replay`), after the sessions have ended.
+- A logout by subject (a token with no `sid`) now reaches only the sessions created up to the token's `iat` plus one minute, so a replay cannot end a session the person opened after the logout. A logout by `sid` reaches all of the `sid`'s sessions, as before.
+- A logout's tombstone is never moved back by an earlier logout run again.
+- `core.LogoutUntil` (new) takes the logout's issue time; `core.LogoutBy` keeps its meaning.
+- Not breaking: no flag, key, path or format changes.
+
 ## v0.5.0 - 2026-12-17
 
 **Breaking for a deployment: the signing keys are daily wrapped pairs under one root key, a new command `session mint` makes them, and `session serve`, `mint` and `authorizer` harden their process and do not start when they cannot.** Record [0052](docs/decisions/0052-session-moves-to-wrapped-signing-rings-under-one-root-key-per-installation.md) (proposed) decides it; this release builds it. The deployment must make a root key and two roles, run `session mint` once and then roll `session serve` ("Upgrade" below).

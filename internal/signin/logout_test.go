@@ -2,6 +2,9 @@ package signin_test
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/go-jose/go-jose/v4"
 
 	"github.com/truvity/session/core"
 	"github.com/truvity/session/internal/sealer/sealertest"
@@ -25,14 +30,22 @@ type fakeIssuer struct {
 	status     int  // the revocation endpoint's answer
 	mu         sync.Mutex
 	revoked    []url.Values
-	pars       []url.Values // the pushed authorization requests, for the tests of several issuers
-	noPAR      bool         // the discovery document names no PAR endpoint, as sluis v1's (decision 0033)
+	pars       []url.Values      // the pushed authorization requests, for the tests of several issuers
+	noPAR      bool              // the discovery document names no PAR endpoint, as sluis v1's (decision 0033)
+	key        *ecdsa.PrivateKey // signs the logout tokens of the back-channel tests; its public key is at /jwks
 }
 
 func newFakeIssuer(t *testing.T, revocation bool, status int) *fakeIssuer {
 	t.Helper()
-	f := &fakeIssuer{revocation: revocation, status: status}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeIssuer{revocation: revocation, status: status, key: key}
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /jwks", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &f.key.PublicKey, KeyID: "k1", Algorithm: "ES256", Use: "sig"}}})
+	})
 	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
 		d := map[string]any{
 			"issuer": f.srv.URL, "authorization_endpoint": f.srv.URL + "/auth", "token_endpoint": f.srv.URL + "/token",
@@ -66,6 +79,34 @@ func newFakeIssuer(t *testing.T, revocation bool, status int) *fakeIssuer {
 	f.srv = httptest.NewServer(mux)
 	t.Cleanup(f.srv.Close)
 	return f
+}
+
+// logoutToken signs a logout token of this issuer for the audience, with the sid (none when empty), the subject, the jti and iat.
+func (f *fakeIssuer) logoutToken(t *testing.T, aud, sub, sid, jti string, iat time.Time) string {
+	t.Helper()
+	sig, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: f.key},
+		(&jose.SignerOptions{}).WithType("logout+jwt").WithHeader(jose.HeaderKey("kid"), "k1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl := map[string]any{"iss": f.srv.URL, "aud": aud, "sub": sub, "jti": jti, "iat": iat.Unix(), "exp": iat.Add(5 * time.Minute).Unix(),
+		"events": map[string]any{"http://schemas.openid.net/event/backchannel-logout": map[string]any{}}}
+	if sid != "" {
+		cl["sid"] = sid
+	}
+	payload, err := json.Marshal(cl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jws, err := sig.Sign(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := jws.CompactSerialize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
 }
 
 func (f *fakeIssuer) revocations() []url.Values {
