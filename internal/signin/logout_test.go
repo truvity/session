@@ -84,12 +84,18 @@ func newFakeIssuer(t *testing.T, revocation bool, status int) *fakeIssuer {
 // logoutToken signs a logout token of this issuer for the audience, with the sid (none when empty), the subject, the jti and iat.
 func (f *fakeIssuer) logoutToken(t *testing.T, aud, sub, sid, jti string, iat time.Time) string {
 	t.Helper()
+	return f.logoutTokenAt(t, aud, sub, sid, jti, iat.Unix())
+}
+
+// logoutTokenAt is logoutToken with iat as given, in unix seconds, and an exp five minutes from now.
+func (f *fakeIssuer) logoutTokenAt(t *testing.T, aud, sub, sid, jti string, iat int64) string {
+	t.Helper()
 	sig, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: f.key},
 		(&jose.SignerOptions{}).WithType("logout+jwt").WithHeader(jose.HeaderKey("kid"), "k1"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cl := map[string]any{"iss": f.srv.URL, "aud": aud, "sub": sub, "jti": jti, "iat": iat.Unix(), "exp": iat.Add(5 * time.Minute).Unix(),
+	cl := map[string]any{"iss": f.srv.URL, "aud": aud, "sub": sub, "jti": jti, "iat": iat, "exp": time.Now().Add(5 * time.Minute).Unix(),
 		"events": map[string]any{"http://schemas.openid.net/event/backchannel-logout": map[string]any{}}}
 	if sid != "" {
 		cl["sid"] = sid

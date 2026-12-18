@@ -8,9 +8,10 @@ What changed in session, newest first. Each entry names the pull request's step 
 ### Decision 0053: a back-channel logout is safe to retry (proposed, built)
 
 - **Fixed:** a back-channel logout whose first try failed after its `jti` was claimed was refused as a replay on the issuer's retry, and the sessions stayed signed in. The sessions now end first, and the `jti` is claimed after. A refused claim still answers `400` (`replay`), after the sessions have ended.
-- A logout by subject (a token with no `sid`) now reaches only the sessions created up to the token's `iat` plus one minute, so a replay cannot end a session the person opened after the logout. A logout by `sid` reaches all of the `sid`'s sessions, as before.
+- A logout by subject (a token with no `sid`) now reaches only the sessions whose sign-in began up to the token's `iat` plus one minute, so a replay cannot end a session begun after that. Each session keeps the time its sign-in began, in its sealed record; a session from an earlier release, without it, is ended by every logout of its subject. A logout by `sid` reaches all of the `sid`'s sessions, as before.
+- A back-channel logout that ends sessions is recorded in the audit before its `jti` is claimed. A token whose `iat` is before 1970 or more than one minute ahead is refused.
 - A logout's tombstone is never moved back by an earlier logout run again.
-- A new counter, `session_logout_skipped_late_total`: the sessions a logout by subject left alone because they were created after its cut, when the token arrived more than one minute after its `iat`. It makes an issuer clock that runs behind visible.
+- A new counter, `session_logout_skipped_late_total`: the sessions a logout by subject left alone because their sign-in began after its cut, when the token arrived more than one minute after its `iat`. It makes an issuer clock that runs behind visible.
 - `core.LogoutUntil` (new) takes the logout's issue time; `core.LogoutBy` keeps its meaning.
 - Not breaking: no flag, key, path or format changes.
 

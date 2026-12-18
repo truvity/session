@@ -41,6 +41,10 @@ type Record struct {
 	AccessToken  string `json:"access_token,omitempty"`
 	RefreshToken string `json:"refresh_token,omitempty"`
 	AccessExpiry int64  `json:"access_exp,omitempty"` // unix seconds
+	// Started is when the sign-in that made the session began, in unix milliseconds: a logout by subject compares it with its
+	// cut, as the sign-in's own tombstone check compares the tombstone with it (decision 0053). A session without it, made by an
+	// earlier release, is ended by every logout of its subject.
+	Started int64 `json:"started,omitempty"`
 }
 
 // Session is a session as the store holds it.
@@ -250,6 +254,7 @@ func (c *Core) Create(ctx context.Context, r *Record, started time.Time) (string
 		return "", err
 	}
 	now := c.now()
+	r.Started = started.UnixMilli()
 	put, err := c.sessionPut(ctx, key, now, now, now.Add(c.rules.Max), r)
 	if err != nil {
 		return "", err
@@ -391,20 +396,21 @@ func (c *Core) LogoutBy(ctx context.Context, iss, sid, sub string) (int, error) 
 	return c.LogoutUntil(ctx, iss, sid, sub, time.Time{})
 }
 
-// LogoutSkew is how far an issuer's clock may run behind session's: a logout by subject issued at iat reaches the sessions
-// created up to iat plus LogoutSkew (decision 0053).
+// LogoutSkew is how far an issuer's clock may run behind session's: a logout by subject issued at iat reaches the sessions whose
+// sign-in began up to iat plus LogoutSkew (decision 0053).
 const LogoutSkew = time.Minute
 
 // LogoutUntil ends the sessions of a sid, or of a subject when sid is empty (decisions 0010, 0031 and 0053). It writes the
 // tombstone, finds the sessions by their index entry with a linearizable Query, and deletes them with the items under their
 // keys. It returns how many sessions it deleted.
 //
-// It may run more than once for one logout token (an issuer's retry after a refused answer, decision 0053), so a second run
-// ends nothing the first one would not have. A sid names one session at the issuer, which a later sign-in never reuses: a logout
-// by sid reaches all of the sid's sessions, at the time it arrives. A logout by subject reaches only the sessions created up to
-// its cut, the earlier of now and issued plus LogoutSkew (issued zero: now), so a run that comes again cannot end a session the
-// person opened after the logout. A tombstone never moves back: a second run that comes after a later logout leaves the later
-// tombstone in place.
+// It may run more than once for one logout token (an issuer's retry after a refused answer, or a replay, decision 0053):
+//   - By sid it reaches all of the sid's sessions, at the time it arrives. That rests on the issuer's contract: it sends a
+//     logout by sid only when that session at the issuer is over, so no later sign-in carries the sid.
+//   - By subject it reaches only the sessions whose sign-in began up to its cut, the earlier of now and issued plus LogoutSkew
+//     (issued zero: now). A run that comes again never ends a session whose sign-in began after issued plus LogoutSkew.
+//
+// A tombstone never moves back: a run that comes after a later logout leaves the later tombstone in place.
 func (c *Core) LogoutUntil(ctx context.Context, iss, sid, sub string, issued time.Time) (int, error) {
 	if iss == "" || (sid == "" && sub == "") {
 		return 0, errors.New("session: a logout needs the issuer and a sid or a subject")
@@ -440,8 +446,7 @@ func (c *Core) LogoutUntil(ctx context.Context, iss, sid, sub string, issued tim
 			return 0, err
 		}
 		for _, it := range res.Msg.GetItems() {
-			// A session created after the cut is not this logout's; one whose header does not read is ended all the same.
-			if created, ok := createdOf(it.GetValue()); ok && created.After(cut) {
+			if sid == "" && c.startedAfter(ctx, it, cut) {
 				if cut.Before(now) {
 					c.metrics.logoutSkippedLate.Add(1)
 				}
@@ -469,12 +474,16 @@ func (c *Core) LogoutUntil(ctx context.Context, iss, sid, sub string, issued tim
 	return len(keys), nil
 }
 
-// createdOf reads the creation time from a session item's readable header.
-func createdOf(v []byte) (time.Time, bool) {
-	if len(v) < headerLen || v[0] != headerFormat {
-		return time.Time{}, false
+// startedAfter says whether the sign-in that made a session began after a logout's cut, so that the logout leaves it alone
+// (decision 0053). It is the same boundary as the sign-in's tombstone check in Create, which refuses a session whose sign-in
+// began at or before a tombstone: a session is either refused there or ended here, whichever of the two writes comes first. A
+// session that does not open, or that has no start (an earlier release), is ended.
+func (c *Core) startedAfter(ctx context.Context, it *storev1.DriverItem, cut time.Time) bool {
+	s, err := c.unpackSession(ctx, it)
+	if err != nil || s.Started == 0 {
+		return false
 	}
-	return time.UnixMilli(int64(binary.BigEndian.Uint64(v[1:]))), true //nolint:gosec // G115: written from a positive int64
+	return time.UnixMilli(s.Started).After(cut)
 }
 
 // raiseTombstone writes a tombstone at the given time unless one at that time or later is there, so it never moves back

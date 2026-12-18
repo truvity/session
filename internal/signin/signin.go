@@ -703,16 +703,35 @@ func (h *Handler) BackChannel(w http.ResponseWriter, r *http.Request) {
 		refuse("claims")
 		return
 	}
+	now := h.core.Now()
+	// The iat bounds a logout by subject (decision 0053): one in the future beyond the skew, or before 1970, would make the
+	// logout end nothing and still answer 200, so it is refused.
+	if cl.IAT < 0 || cl.IAT > now.Add(core.LogoutSkew).Unix() {
+		refuse("claims")
+		return
+	}
+	issued := time.Unix(cl.IAT, 0)
+	if age := now.Sub(issued); age > 10*time.Minute {
+		h.log.Warn("back-channel logout: the token's iat is old; a logout by subject reaches only the sessions begun up to it",
+			"issuer", tok.Issuer, "age", age.Round(time.Second).String())
+	}
 	until := tok.Expiry
-	if until.IsZero() || until.Before(h.core.Now()) {
-		until = h.core.Now().Add(10 * time.Minute)
+	if until.IsZero() || until.Before(now) {
+		until = now.Add(10 * time.Minute)
 	}
 	// The sessions end first and the jti is claimed after (decision 0053): an issuer that retries after a refused answer, or
 	// after a claim whose write had an unknown outcome, still ends the sessions. Ending them again is harmless: a logout by sid
-	// reaches only that sid's sessions, and one by subject only the sessions created up to its iat (core.LogoutUntil).
-	if _, err := h.core.LogoutUntil(ctx, tok.Issuer, cl.SID, tok.Subject, time.Unix(cl.IAT, 0)); err != nil {
+	// reaches only that sid's sessions, and one by subject only the sessions whose sign-in began up to its iat plus
+	// core.LogoutSkew (core.LogoutUntil).
+	n, err := h.core.LogoutUntil(ctx, tok.Issuer, cl.SID, tok.Subject, issued)
+	if err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "temporarily_unavailable"})
 		return
+	}
+	// A run that ended sessions is recorded at once, so a claim that then fails still leaves the logout in the audit trail.
+	recorded := n > 0
+	if recorded {
+		h.core.Emit(ctx, core.Event{Kind: core.EventBackChannelLogout, Subject: tok.Subject, Issuer: tok.Issuer})
 	}
 	fresh, err := h.core.ClaimOnce(ctx, tok.Issuer+"\x00"+cl.JTI, until.Add(time.Minute))
 	if err != nil {
@@ -724,7 +743,9 @@ func (h *Handler) BackChannel(w http.ResponseWriter, r *http.Request) {
 		refuse("replay")
 		return
 	}
-	h.core.Emit(ctx, core.Event{Kind: core.EventBackChannelLogout, Subject: tok.Subject, Issuer: tok.Issuer})
+	if !recorded {
+		h.core.Emit(ctx, core.Event{Kind: core.EventBackChannelLogout, Subject: tok.Subject, Issuer: tok.Issuer})
+	}
 	noStore(w)
 	w.WriteHeader(http.StatusOK)
 }

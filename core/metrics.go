@@ -19,7 +19,7 @@ type Metrics struct {
 	cacheWriteFailed atomic.Int64
 	// revocationFailed counts refresh tokens a logout could not revoke at the issuer (decision 0031): the logout went on.
 	revocationFailed atomic.Int64
-	// logoutSkippedLate counts sessions a logout by subject left alone because they were created after its cut, when the token
+	// logoutSkippedLate counts sessions a logout by subject left alone because their sign-in began after its cut, when the token
 	// arrived more than LogoutSkew after its iat (decision 0053): an issuer's clock that runs behind would show here, not pass
 	// silently.
 	logoutSkippedLate atomic.Int64
