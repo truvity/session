@@ -21,22 +21,22 @@ require (
 	github.com/envoyproxy/go-control-plane/envoy v1.40.0
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/nats-io/nats.go v1.55.0
-	github.com/truvity/atoom/blocks/seal v0.20.0
-	github.com/truvity/atoom/blocks/token v0.20.0
-	github.com/truvity/atoom/common v0.20.0
-	github.com/truvity/atoom/key v0.20.0
-	github.com/truvity/atoom/key/awskms v0.20.0
-	github.com/truvity/atoom/key/software v0.20.0
-	github.com/truvity/atoom/policy v0.20.0
-	github.com/truvity/atoom/socket v0.20.0
-	github.com/truvity/atoom/source v0.20.0
-	github.com/truvity/atoom/source/appconfig v0.20.0
-	github.com/truvity/atoom/source/file v0.20.0
-	github.com/truvity/atoom/store v0.20.0
-	github.com/truvity/atoom/store/dynamodb v0.20.0
-	github.com/truvity/atoom/transport v0.20.0
-	github.com/truvity/atoom/transport/nats v0.20.0
-	github.com/truvity/atoom/transport/sqs v0.20.0
+	github.com/truvity/atoom/blocks/seal v0.21.0
+	github.com/truvity/atoom/blocks/token v0.21.0
+	github.com/truvity/atoom/common v0.21.0
+	github.com/truvity/atoom/key v0.21.0
+	github.com/truvity/atoom/key/awskms v0.21.0
+	github.com/truvity/atoom/key/software v0.21.0
+	github.com/truvity/atoom/policy v0.21.0
+	github.com/truvity/atoom/socket v0.21.0
+	github.com/truvity/atoom/source v0.21.0
+	github.com/truvity/atoom/source/appconfig v0.21.0
+	github.com/truvity/atoom/source/file v0.21.0
+	github.com/truvity/atoom/store v0.21.0
+	github.com/truvity/atoom/store/dynamodb v0.21.0
+	github.com/truvity/atoom/transport v0.21.0
+	github.com/truvity/atoom/transport/nats v0.21.0
+	github.com/truvity/atoom/transport/sqs v0.21.0
 	github.com/truvity/audit/emitter v0.21.0
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/oauth2 v0.38.0
@@ -67,8 +67,8 @@ require (
 	github.com/nats-io/nuid v1.0.1 // indirect
 	github.com/planetscale/vtprotobuf v0.6.1-0.20240319094008-0393e58bdf10 // indirect
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3 // indirect
-	github.com/truvity/atoom/driver v0.20.0 // indirect
-	github.com/truvity/atoom/signed v0.20.0 // indirect
+	github.com/truvity/atoom/driver v0.21.0 // indirect
+	github.com/truvity/atoom/strictjson v0.21.0 // indirect
 	golang.org/x/crypto v0.60.0 // indirect
 	golang.org/x/exp v0.0.0-20220921023135-46d9e7742f1e // indirect
 	golang.org/x/net v0.64.0 // indirect

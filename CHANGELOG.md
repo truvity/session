@@ -16,6 +16,21 @@ What changed in session, newest first. Each entry names the pull request's step 
 - `core.LogoutUntil` (new) takes the logout's issue time; `core.LogoutBy` keeps its meaning.
 - Not breaking: no flag, key, path or format changes.
 
+### Upgrade: atoom 0.21.0
+
+Not breaking for a deployment: the flags, the keys, the store layout, the wire and the audit catalogue do not change.
+
+- Every `github.com/truvity/atoom` module that session uses moves from v0.20.0 to v0.21.0. `signed` is no longer a dependency, because 0.21.0 removed it. `strictjson` is new, as an indirect module.
+- **Fixed:** a write of refreshed tokens whose outcome is unknown. atoom's DynamoDB store from 0.21.0 answers `unavailable` (reason `engine`) for a write that may have been applied, where it used to answer `aborted`. That write now reads the session again and applies the tokens to it, as after a lost race, at most three times. The issuer's rotated refresh token is kept whether the write landed or not; before, the check answered 503 and a rotation that had not landed was lost.
+- Every other store write that can have an unknown outcome fails closed, and what it leaves behind is harmless:
+  - the exchange lock: 503; a lock that landed ends after the exchange timeout;
+  - the take of a sign-in transaction: an error; one whose delete landed is gone, and the person signs in again;
+  - the idle refresh: counted in `session_idle_refresh_failed_total`, and the check is answered;
+  - the first write of a session: an error, so the sign-in fails; a session that landed is never handed out;
+  - the claim of a logout token's `jti`: 503 after the sessions have ended; the issuer's retry is refused as a replay if the claim landed, or claims it.
+- atoom's network TLS listener now closes a connection after two minutes with no request. session serves its ext_authz gRPC and HTTP checks on its own listeners, and reaches atoom's drivers over UNIX sockets, so neither is affected.
+- Tests: the write of refreshed tokens, applied and not applied (it fails without the fix), and one test for each site above, through a new one-shot failure of the test store (`FailTransactOnce`).
+
 ## v0.5.0 - 2026-12-17
 
 **Breaking for a deployment: the signing keys are daily wrapped pairs under one root key, a new command `session mint` makes them, and `session serve`, `mint` and `authorizer` harden their process and do not start when they cannot.** Record [0052](docs/decisions/0052-session-moves-to-wrapped-signing-rings-under-one-root-key-per-installation.md) (proposed) decides it; this release builds it. The deployment must make a root key and two roles, run `session mint` once and then roll `session serve` ("Upgrade" below).

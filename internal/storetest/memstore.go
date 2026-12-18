@@ -40,6 +40,47 @@ type Store struct {
 	Down atomic.Bool
 	// Delay, when set, holds every call this long, or until the caller's deadline.
 	Delay atomic.Int64
+
+	fail *failure // FailTransactOnce's pending failure, under mu
+}
+
+// failure is a Transact to fail once with unavailable, reason engine: the first that puts or deletes a key match accepts.
+type failure struct {
+	match   func(key []byte) bool
+	applied bool
+}
+
+// FailTransactOnce makes the next Transact that puts or deletes a key match accepts fail with unavailable, reason engine, as atoom's
+// DynamoDB store reports a write whose outcome is unknown. applied says whether the transaction takes effect first (the
+// write landed) or not at all. Later calls are not affected.
+func (s *Store) FailTransactOnce(match func(key []byte) bool, applied bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.fail = &failure{match: match, applied: applied}
+}
+
+// takeFailure returns and clears the pending failure if req puts or deletes a key it matches.
+func (s *Store) takeFailure(req *storev1.TransactRequest) *failure {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.fail == nil {
+		return nil
+	}
+	var keys [][]byte
+	for _, p := range req.GetPuts() {
+		keys = append(keys, p.GetKey())
+	}
+	for _, d := range req.GetDeletes() {
+		keys = append(keys, d.GetKey())
+	}
+	for _, k := range keys {
+		if s.fail.match(k) {
+			f := s.fail
+			s.fail = nil
+			return f
+		}
+	}
+	return nil
 }
 
 // New returns an empty store. now may be nil.
@@ -215,7 +256,19 @@ func (s *Store) Transact(ctx context.Context, req *connect.Request[storev1.Trans
 	if err := s.gate(ctx); err != nil {
 		return nil, err
 	}
-	m := req.Msg
+	f := s.takeFailure(req.Msg)
+	if f == nil {
+		return s.transact(req.Msg)
+	}
+	if f.applied {
+		if _, err := s.transact(req.Msg); err != nil {
+			return nil, err
+		}
+	}
+	return nil, refusal.New(connect.CodeUnavailable, "engine", "")
+}
+
+func (s *Store) transact(m *storev1.TransactRequest) (*connect.Response[storev1.TransactResponse], error) {
 	if len(m.GetConditions())+len(m.GetPuts())+len(m.GetDeletes()) > 256 {
 		return nil, refusal.New(connect.CodeInvalidArgument, "batch", "")
 	}
