@@ -187,3 +187,27 @@ func TestABackChannelLogoutWithAnIatInTheFutureEndsTheSessions(t *testing.T) {
 		})
 	}
 }
+
+// A logout token with no exp is refused, and nothing is claimed or ended. Its claim would expire while a future iat is still
+// ahead, and a replay after that would take a new cut (decision 0053).
+func TestABackChannelLogoutWithNoExpIsRefused(t *testing.T) {
+	s := newIssuersSite(t, 0, newFakeIssuer(t, true, http.StatusOK))
+	f := s.fakes[0]
+	ctx := context.Background()
+	id, err := s.core.Create(ctx, &core.Record{Subject: "alice", Issuer: f.srv.URL}, s.core.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok := f.signClaims(t, map[string]any{"iss": f.srv.URL, "aud": "session-corp", "sub": "alice", "jti": "j-no-exp",
+		"iat":    s.core.Now().Add(time.Hour).Unix(),
+		"events": map[string]any{"http://schemas.openid.net/event/backchannel-logout": map[string]any{}}})
+	if code := s.postLogout(t, tok); code != http.StatusBadRequest {
+		t.Fatalf("the logout: %d", code)
+	}
+	if fresh, err := s.core.ClaimOnce(ctx, f.srv.URL+"\x00j-no-exp", s.core.Now().Add(time.Minute)); err != nil || !fresh {
+		t.Errorf("the jti was claimed: %v, %v", fresh, err)
+	}
+	if !s.alive(id) {
+		t.Fatal("a refused token ended a session")
+	}
+}

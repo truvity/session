@@ -90,15 +90,21 @@ func (f *fakeIssuer) logoutToken(t *testing.T, aud, sub, sid, jti string, iat ti
 // logoutTokenAt is logoutToken with iat as given, in unix seconds, and an exp five minutes from now.
 func (f *fakeIssuer) logoutTokenAt(t *testing.T, aud, sub, sid, jti string, iat int64) string {
 	t.Helper()
-	sig, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: f.key},
-		(&jose.SignerOptions{}).WithType("logout+jwt").WithHeader(jose.HeaderKey("kid"), "k1"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	cl := map[string]any{"iss": f.srv.URL, "aud": aud, "sub": sub, "jti": jti, "iat": iat, "exp": time.Now().Add(5 * time.Minute).Unix(),
 		"events": map[string]any{"http://schemas.openid.net/event/backchannel-logout": map[string]any{}}}
 	if sid != "" {
 		cl["sid"] = sid
+	}
+	return f.signClaims(t, cl)
+}
+
+// signClaims signs a logout token's claims as they are, with the issuer's key.
+func (f *fakeIssuer) signClaims(t *testing.T, cl map[string]any) string {
+	t.Helper()
+	sig, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: f.key},
+		(&jose.SignerOptions{}).WithType("logout+jwt").WithHeader(jose.HeaderKey("kid"), "k1"))
+	if err != nil {
+		t.Fatal(err)
 	}
 	payload, err := json.Marshal(cl)
 	if err != nil {

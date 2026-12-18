@@ -704,10 +704,12 @@ func (h *Handler) BackChannel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := h.core.Now()
-	// The iat bounds a logout by subject (decision 0053). One before 1970, or after the token's own exp, is refused. One in the future is an issuer's clock
-	// that runs ahead: the logout is taken as issued now, so that issuer's logouts still end the sessions, and it is logged
-	// and counted. The seconds are compared before time.Unix, so a huge iat cannot overflow.
-	if cl.IAT < 0 || (!tok.Expiry.IsZero() && cl.IAT > tok.Expiry.Unix()) {
+	// The iat bounds a logout by subject (decision 0053). One before 1970, or after the token's own exp, is refused, and so is
+	// a token with no exp (the verifier refuses it too): the jti's claim outlives exp, so a replay is refused at the claim
+	// until the verifier refuses it as expired. One in the future is an issuer's clock that runs ahead: the logout is taken as
+	// issued now, so that issuer's logouts still end the sessions, and it is logged and counted. The seconds are compared
+	// before time.Unix, so a huge iat cannot overflow.
+	if tok.Expiry.IsZero() || cl.IAT < 0 || cl.IAT > tok.Expiry.Unix() {
 		refuse("claims")
 		return
 	}
@@ -724,7 +726,7 @@ func (h *Handler) BackChannel(w http.ResponseWriter, r *http.Request) {
 			"issuer", tok.Issuer, "age", age.Round(time.Second).String())
 	}
 	until := tok.Expiry
-	if until.IsZero() || until.Before(now) {
+	if until.Before(now) {
 		until = now.Add(10 * time.Minute)
 	}
 	// The jti is read first (decision 0053). The claim is written only after the sessions have ended, so a claim that is there
