@@ -385,28 +385,46 @@ func (c *Core) tombstoneAt(ctx context.Context, r *Record) (time.Time, error) {
 	return newest, nil
 }
 
-// LogoutBy ends the sessions of a sid, or of a subject when sid is empty (a back-channel logout, decisions 0010 and 0031). It
-// writes the tombstone, finds the sessions by their index entry with a linearizable Query, and deletes them with the items
-// under their keys. It returns how many sessions it deleted.
+// LogoutBy ends the sessions of a sid, or of a subject when sid is empty (a back-channel logout, decisions 0010 and 0031), as
+// a logout issued at the time it arrives. It is LogoutUntil with no issue time.
 func (c *Core) LogoutBy(ctx context.Context, iss, sid, sub string) (int, error) {
+	return c.LogoutUntil(ctx, iss, sid, sub, time.Time{})
+}
+
+// LogoutSkew is how far an issuer's clock may run behind session's: a logout by subject issued at iat reaches the sessions
+// created up to iat plus LogoutSkew (decision 0053).
+const LogoutSkew = time.Minute
+
+// LogoutUntil ends the sessions of a sid, or of a subject when sid is empty (decisions 0010, 0031 and 0053). It writes the
+// tombstone, finds the sessions by their index entry with a linearizable Query, and deletes them with the items under their
+// keys. It returns how many sessions it deleted.
+//
+// It may run more than once for one logout token (an issuer's retry after a refused answer, decision 0053), so a second run
+// ends nothing the first one would not have. A sid names one session at the issuer, which a later sign-in never reuses: a logout
+// by sid reaches all of the sid's sessions, at the time it arrives. A logout by subject reaches only the sessions created up to
+// its cut, the earlier of now and issued plus LogoutSkew (issued zero: now), so a run that comes again cannot end a session the
+// person opened after the logout. A tombstone never moves back: a second run that comes after a later logout leaves the later
+// tombstone in place.
+func (c *Core) LogoutUntil(ctx context.Context, iss, sid, sub string, issued time.Time) (int, error) {
 	if iss == "" || (sid == "" && sub == "") {
 		return 0, errors.New("session: a logout needs the issuer and a sid or a subject")
 	}
 	ctx, cancel := c.bound(ctx)
 	defer cancel()
 	now := c.now()
+	cut := now
 	kind, index, val := "sid", indexSID, sid
 	if sid == "" {
 		kind, index, val = "sub", indexSub, sub
+		if !issued.IsZero() && issued.Add(LogoutSkew).Before(now) {
+			cut = issued.Add(LogoutSkew)
+		}
 	}
 	tk, err := c.lookupKey(ctx, "t/"+kind+"/", iss, val)
 	if err != nil {
 		return 0, err
 	}
-	b := make([]byte, 8)
-	binary.BigEndian.PutUint64(b, uint64(now.UnixMilli()))
-	if _, err := c.items.Transact(ctx, connect.NewRequest(&storev1.TransactRequest{
-		Puts: []*storev1.Put{{Key: tk, Value: b, ExpiresAt: timestamppb.New(now.Add(c.rules.Max))}}})); err != nil {
+	if err := c.raiseTombstone(ctx, tk, cut, now); err != nil {
 		return 0, err
 	}
 	v, err := c.mac(ctx, PurposeLookupKey, iss, val)
@@ -422,6 +440,10 @@ func (c *Core) LogoutBy(ctx context.Context, iss, sid, sub string) (int, error) 
 			return 0, err
 		}
 		for _, it := range res.Msg.GetItems() {
+			// A session created after the cut is not this logout's; one whose header does not read is ended all the same.
+			if created, ok := createdOf(it.GetValue()); ok && created.After(cut) {
+				continue
+			}
 			keys = append(keys, it.GetKey())
 		}
 		token = res.Msg.GetNextPageToken()
@@ -442,6 +464,42 @@ func (c *Core) LogoutBy(ctx context.Context, iss, sid, sub string) (int, error) 
 		return 0, err
 	}
 	return len(keys), nil
+}
+
+// createdOf reads the creation time from a session item's readable header.
+func createdOf(v []byte) (time.Time, bool) {
+	if len(v) < headerLen || v[0] != headerFormat {
+		return time.Time{}, false
+	}
+	return time.UnixMilli(int64(binary.BigEndian.Uint64(v[1:]))), true //nolint:gosec // G115: written from a positive int64
+}
+
+// raiseTombstone writes a tombstone at the given time unless one at that time or later is there, so it never moves back
+// (decision 0053). It lives the maximum session lifetime from now, which outlives every session created before it.
+func (c *Core) raiseTombstone(ctx context.Context, key []byte, at, now time.Time) error {
+	b := make([]byte, 8)
+	binary.BigEndian.PutUint64(b, uint64(at.UnixMilli()))
+	for try := 1; ; try++ {
+		cond := &storev1.Condition{Key: key, Expect: &storev1.Condition_Absent{Absent: true}}
+		res, err := c.items.Get(ctx, connect.NewRequest(&storev1.ItemGetRequest{Key: key, Linearizable: true}))
+		switch {
+		case notFound(err):
+		case err != nil:
+			return err
+		default:
+			it := res.Msg.GetItem()
+			if v := it.GetValue(); len(v) == 8 && !time.UnixMilli(int64(binary.BigEndian.Uint64(v))).Before(at) { //nolint:gosec // G115: as above
+				return nil
+			}
+			cond = &storev1.Condition{Key: key, Expect: &storev1.Condition_Version{Version: it.GetVersion()}}
+		}
+		_, err = c.items.Transact(ctx, connect.NewRequest(&storev1.TransactRequest{
+			Conditions: []*storev1.Condition{cond},
+			Puts:       []*storev1.Put{{Key: key, Value: b, ExpiresAt: timestamppb.New(now.Add(c.rules.Max))}}}))
+		if err == nil || !aborted(err) || try >= saveTries {
+			return err
+		}
+	}
 }
 
 // ClaimOnce records a name once until the given time and says whether this call was the first (the jti of a logout token).

@@ -1,0 +1,81 @@
+package signin_test
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/truvity/session/core"
+)
+
+// postLogout posts a logout token to the site's back-channel path and returns the answer's status.
+func (s *issuersSite) postLogout(t *testing.T, tok string) int {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodPost, "https://docs.example.test"+core.PathBackChannel,
+		strings.NewReader(url.Values{"logout_token": {tok}}.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w := httptest.NewRecorder()
+	s.handler.BackChannel(w, r)
+	return w.Code
+}
+
+func (s *issuersSite) alive(id string) bool {
+	_, err := s.core.Load(context.Background(), id)
+	return err == nil
+}
+
+// A back-channel logout whose first try fails is retried by the issuer, and the retry ends the sessions (decision 0053).
+func TestABackChannelLogoutThatFailedOnceEndsTheSessionsOnTheRetry(t *testing.T) {
+	s := newIssuersSite(t, 0, newFakeIssuer(t, true, http.StatusOK))
+	f := s.fakes[0]
+	ctx := context.Background()
+	id, err := s.core.Create(ctx, &core.Record{Subject: "alice", Issuer: f.srv.URL, SID: "sid-1"}, s.core.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok := f.logoutToken(t, "session-corp", "alice", "sid-1", "j1", s.core.Now())
+	s.mem.Down.Store(true)
+	if code := s.postLogout(t, tok); code != http.StatusServiceUnavailable {
+		t.Fatalf("the first try, with the store down: %d", code)
+	}
+	s.mem.Down.Store(false)
+	if !s.alive(id) {
+		t.Fatal("the session ended on a try that failed")
+	}
+	if code := s.postLogout(t, tok); code != http.StatusOK {
+		t.Fatalf("the retry: %d", code)
+	}
+	if s.alive(id) {
+		t.Fatal("the session is alive after the retry")
+	}
+	if code := s.postLogout(t, tok); code != http.StatusBadRequest {
+		t.Fatalf("a replay after the logout: %d", code)
+	}
+}
+
+// The jti was claimed by an earlier try that still answered an error (a claim whose write had an unknown outcome): the
+// issuer's retry ends the sessions, and is then refused as a replay. Before decision 0053 the claim came first, the retry was
+// refused, and the sessions lived on.
+func TestABackChannelLogoutWhoseClaimWasAppliedStillEndsTheSessions(t *testing.T) {
+	s := newIssuersSite(t, 0, newFakeIssuer(t, true, http.StatusOK))
+	f := s.fakes[0]
+	ctx := context.Background()
+	id, err := s.core.Create(ctx, &core.Record{Subject: "alice", Issuer: f.srv.URL, SID: "sid-1"}, s.core.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh, err := s.core.ClaimOnce(ctx, f.srv.URL+"\x00j1", s.core.Now().Add(10*time.Minute)); err != nil || !fresh {
+		t.Fatalf("the earlier claim: %v, %v", fresh, err)
+	}
+	tok := f.logoutToken(t, "session-corp", "alice", "sid-1", "j1", s.core.Now())
+	if code := s.postLogout(t, tok); code != http.StatusBadRequest {
+		t.Fatalf("the retry: %d", code)
+	}
+	if s.alive(id) {
+		t.Fatal("the session is alive after a retry whose jti was already claimed")
+	}
+}

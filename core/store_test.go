@@ -102,6 +102,51 @@ func TestLogoutBySidAndBySubject(t *testing.T) {
 	}
 }
 
+// A logout by subject may run more than once for one token (an issuer's retry, decision 0053): it reaches only the sessions
+// created up to its iat plus LogoutSkew, so running it again ends no session the person opened later, and its tombstone never
+// moves back over a later logout's.
+func TestALogoutBySubjectRunAgainEndsNoLaterSession(t *testing.T) {
+	for _, backend := range stores() {
+		t.Run(backend, func(t *testing.T) {
+			e := newEnv(t, backend)
+			ctx := context.Background()
+			alive := func(id string) bool { _, err := e.core.Load(ctx, id); return err == nil }
+			issued := e.clock.Now()
+			a1 := e.signIn(t, "alice", "")
+			if n, err := e.core.LogoutUntil(ctx, iss, "", "alice", issued); err != nil || n != 1 || alive(a1) {
+				t.Fatalf("the logout: %d, %v", n, err)
+			}
+			// A session opened after the logout, beyond the skew, survives the same logout run again.
+			e.clock.Add(2 * core.LogoutSkew)
+			a2 := e.signIn(t, "alice", "")
+			if n, err := e.core.LogoutUntil(ctx, iss, "", "alice", issued); err != nil || n != 0 || !alive(a2) {
+				t.Fatalf("the logout run again: %d, %v, alive %v", n, err, alive(a2))
+			}
+			// A session within the skew after iat is the logout's: the issuer's clock may run behind.
+			issued = e.clock.Now()
+			e.clock.Add(core.LogoutSkew / 2)
+			a3 := e.signIn(t, "alice", "")
+			if n, err := e.core.LogoutUntil(ctx, iss, "", "alice", issued); err != nil || n != 2 || alive(a2) || alive(a3) {
+				t.Fatalf("within the skew: %d, %v", n, err)
+			}
+			// A later logout's tombstone stays when the earlier one runs again: a sign-in that started before the later logout is
+			// still refused.
+			e.clock.Add(2 * core.LogoutSkew)
+			started := e.clock.Now()
+			e.clock.Add(time.Millisecond)
+			if _, err := e.core.LogoutUntil(ctx, iss, "", "alice", e.clock.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.core.LogoutUntil(ctx, iss, "", "alice", issued); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.core.Create(ctx, &core.Record{Subject: "alice", Issuer: iss}, started); !errors.Is(err, core.ErrLoggedOut) {
+				t.Fatalf("a sign-in that started before the later logout: %v", err)
+			}
+		})
+	}
+}
+
 // The race of decision 0010: a logout that arrives while a sign-in is under way ends the session that sign-in makes.
 func TestALogoutDuringTheSignInEndsTheNewSession(t *testing.T) {
 	for _, backend := range stores() {

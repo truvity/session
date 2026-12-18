@@ -54,6 +54,7 @@ Each record stands alone: status and date, context, decision, consequences and r
 | [0050](0050-an-interim-with-no-spare-signing-slot.md) | An interim: a signing purpose with no spare slot (`--key SLOT=none`), until the root key scheme; suspends 0038's two-slot rule for login sites (proposed; superseded by 0052, whose code retires `--key SLOT=none`) |
 | [0051](0051-no-configuration-is-signed.md) | No configuration is signed: a plain policy document (`policy.document`), a plain site file, a plain audit catalogue; supersedes the signed parts of 0007, 0021, 0036 and 0039 (T3 B) |
 | [0052](0052-session-moves-to-wrapped-signing-rings-under-one-root-key-per-installation.md) | session moves to wrapped signing rings under one root key per installation: `session mint` and `session serve` as two workloads, the seal rules, hardening, and the retirement of the slots; supersedes 0050 and the slots of 0038; built in the unreleased changes (proposed) |
+| [0053](0053-a-back-channel-logout-is-safe-to-retry.md) | A back-channel logout is safe to retry: the sessions end first and the `jti` is claimed after; a logout by subject reaches only the sessions created up to its `iat` plus one minute; a tombstone never moves back (proposed) |
 
 ## How the records are kept
 

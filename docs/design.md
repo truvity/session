@@ -295,10 +295,10 @@ sequenceDiagram
     I->>LB: POST /_session/backchannel-logout, logout_token
     LB->>R2: forward
     R2->>R2: validate JWT: signature, iss, aud, events claim, no nonce
-    R2->>V: set jti if absent, reject replay
-    R2->>V: write tombstone for sid or sub
+    R2->>V: write tombstone for sid or sub (never moved back)
     R2->>V: query the sessions by their index entry for sid (or sub), strongly consistent
-    R2->>V: delete them and their exchanged tokens
+    R2->>V: delete them and their exchanged tokens (by sub: only those created up to iat plus one minute)
+    R2->>V: set jti if absent, reject replay
     R2-->>I: 200
     B->>R1: next request through host proxy
     R1->>V: load session
@@ -312,7 +312,7 @@ Design consequences ([0010](decisions/0010-logout-pointer-items.md), [0031](deci
 - There is no secondary index. Each session item carries two index entries of atoom's store, `sid` and `sub`, keyed hashes of the issuer and the value, written in the session's own put; every put of the session resends them, the idle refresh included. The logout finds the sessions with a linearizable `Query` by entry, so it cannot miss a session committed before it (to confirm on the real DynamoDB service).
 - One race is left: a logout that arrives before the sign-in has finished. The callback closes it with one tombstone read at session creation, never on each check. If a tombstone newer than the start of the sign-in exists, the callback ends the session it just made.
 - Tombstones are written by every back-channel logout, by `sid`, or by subject when the token has no `sid`. They live as long as the maximum session lifetime.
-- The `jti` of a logout token is stored until the token expires, so a replay is refused.
+- The `jti` of a logout token is stored until the token expires, so a replay is refused. It is claimed after the sessions have ended, so an issuer's retry after a failed try still ends them; running the logout again ends no newer session, because a logout by subject reaches only the sessions created up to its `iat` plus one minute ([0053](decisions/0053-a-back-channel-logout-is-safe-to-retry.md)).
 - On a site of several issuers there is still one back-channel path. A token is verified by the issuer its `iss` names, among the site's only, and its `sid` or subject ends only that issuer's sessions: the index entries, tombstones and `jti` are keyed by issuer ([0034](decisions/0034-several-issuers-per-site.md)).
 
 ## 9. Built on atoom: ports, blocks, policy, audit
