@@ -704,13 +704,21 @@ func (h *Handler) BackChannel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := h.core.Now()
-	// The iat bounds a logout by subject (decision 0053): one in the future beyond the skew, or before 1970, would make the
-	// logout end nothing and still answer 200, so it is refused.
-	if cl.IAT < 0 || cl.IAT > now.Add(core.LogoutSkew).Unix() {
+	// The iat bounds a logout by subject (decision 0053). One before 1970 is refused. One in the future is an issuer's clock
+	// that runs ahead: the logout is taken as issued now, so that issuer's logouts still end the sessions, and it is logged
+	// and counted. The seconds are compared before time.Unix, so a huge iat cannot overflow.
+	if cl.IAT < 0 {
 		refuse("claims")
 		return
 	}
-	issued := time.Unix(cl.IAT, 0)
+	issued := now
+	if cl.IAT <= now.Unix() {
+		issued = time.Unix(cl.IAT, 0)
+	} else {
+		h.core.Metrics().CountLogoutIatAhead()
+		h.log.Warn("back-channel logout: the token's iat is in the future; taken as now",
+			"issuer", tok.Issuer, "ahead", (time.Duration(min(cl.IAT-now.Unix(), 1<<32)) * time.Second).String())
+	}
 	if age := now.Sub(issued); age > 10*time.Minute {
 		h.log.Warn("back-channel logout: the token's iat is old; a logout by subject reaches only the sessions begun up to it",
 			"issuer", tok.Issuer, "age", age.Round(time.Second).String())

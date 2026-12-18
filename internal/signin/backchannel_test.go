@@ -109,9 +109,8 @@ func TestABackChannelLogoutBySubjectEndsTheSubjectsSessions(t *testing.T) {
 	}
 }
 
-// An iat before 1970, or more than LogoutSkew ahead, would make a logout by subject end nothing and answer 200: it is refused,
-// and nothing is claimed.
-func TestABackChannelLogoutWithAnImplausibleIatIsRefused(t *testing.T) {
+// An iat before 1970 is refused, and nothing is claimed.
+func TestABackChannelLogoutWithAnIatBefore1970IsRefused(t *testing.T) {
 	s := newIssuersSite(t, 0, newFakeIssuer(t, true, http.StatusOK))
 	f := s.fakes[0]
 	ctx := context.Background()
@@ -119,19 +118,40 @@ func TestABackChannelLogoutWithAnImplausibleIatIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, iat := range map[string]int64{
-		"negative": -1,
-		"ahead":    s.core.Now().Add(2 * core.LogoutSkew).Unix(),
-		"huge":     1 << 62,
-	} {
-		if code := s.postLogout(t, f.logoutTokenAt(t, "session-corp", "alice", "", "j-"+name, iat)); code != http.StatusBadRequest {
-			t.Errorf("%s: %d", name, code)
-		}
-		if fresh, err := s.core.ClaimOnce(ctx, f.srv.URL+"\x00j-"+name, s.core.Now().Add(time.Minute)); err != nil || !fresh {
-			t.Errorf("%s: the jti was claimed: %v, %v", name, fresh, err)
-		}
+	if code := s.postLogout(t, f.logoutTokenAt(t, "session-corp", "alice", "", "j-negative", -1)); code != http.StatusBadRequest {
+		t.Fatalf("the logout: %d", code)
+	}
+	if fresh, err := s.core.ClaimOnce(ctx, f.srv.URL+"\x00j-negative", s.core.Now().Add(time.Minute)); err != nil || !fresh {
+		t.Errorf("the jti was claimed: %v, %v", fresh, err)
 	}
 	if !s.alive(id) {
 		t.Fatal("a refused token ended a session")
+	}
+}
+
+// An iat in the future is an issuer's clock that runs ahead: the logout is taken as issued at its arrival, ends the subject's
+// sessions and is counted, however far ahead the iat is.
+func TestABackChannelLogoutWithAnIatInTheFutureEndsTheSessions(t *testing.T) {
+	for name, ahead := range map[string]func(now time.Time) int64{
+		"ahead": func(now time.Time) int64 { return now.Add(2 * core.LogoutSkew).Unix() },
+		"huge":  func(time.Time) int64 { return 1 << 62 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newIssuersSite(t, 0, newFakeIssuer(t, true, http.StatusOK))
+			f := s.fakes[0]
+			id, err := s.core.Create(context.Background(), &core.Record{Subject: "alice", Issuer: f.srv.URL}, s.core.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if code := s.postLogout(t, f.logoutTokenAt(t, "session-corp", "alice", "", "j-"+name, ahead(s.core.Now()))); code != http.StatusOK {
+				t.Fatalf("the logout: %d", code)
+			}
+			if s.alive(id) {
+				t.Fatal("the session is alive")
+			}
+			if got := s.core.Metrics().LogoutsIatAhead(); got != 1 {
+				t.Fatalf("counted %d", got)
+			}
+		})
 	}
 }
