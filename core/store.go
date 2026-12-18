@@ -442,6 +442,9 @@ func (c *Core) LogoutUntil(ctx context.Context, iss, sid, sub string, issued tim
 		for _, it := range res.Msg.GetItems() {
 			// A session created after the cut is not this logout's; one whose header does not read is ended all the same.
 			if created, ok := createdOf(it.GetValue()); ok && created.After(cut) {
+				if cut.Before(now) {
+					c.metrics.logoutSkippedLate.Add(1)
+				}
 				continue
 			}
 			keys = append(keys, it.GetKey())
