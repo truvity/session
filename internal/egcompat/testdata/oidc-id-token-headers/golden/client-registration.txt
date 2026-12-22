@@ -1,0 +1,18 @@
+Client registration for the site console (console.example.com), at each issuer below.
+Made by `session from-securitypolicy` (record 0041). Register the client again; do not change the policy before the issuer has the new key set.
+
+Issuer https://issuer.example.com (login)
+  client id                  console-session
+  application type           web, confidential (a client that holds a key, not a secret)
+  redirect URI               https://console.example.com/_session/callback
+  post-logout redirect URI   https://console.example.com/
+  back-channel logout URI    https://console.example.com/_session/backchannel-logout
+                             (the logout token carries sid; session ends the sessions of it, or of the subject)
+  token endpoint auth        private_key_jwt (no client secret; the old client and its secret stay until the move is over: a rollback needs them)
+  JWKS                       https://console.example.com/_session/jwks
+                             (the client assertion's key, ES256; an issuer that cannot read a JWKS URL gets the key set pasted)
+  grant types                authorization_code, refresh_token
+  PAR                        not used: the issuer has none (--no-par)
+  PKCE                       S256
+  scopes                     openid profile email
+  to remove afterwards       the redirect URI https://console.example.com/oauth2/callback of the Envoy Gateway filter

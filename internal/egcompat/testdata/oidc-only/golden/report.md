@@ -2,11 +2,11 @@
 
 Every field of the policy has a line. Records are cited by number: they are in docs/decisions of the session repository, and 0041 sets what "drop-in" promises.
 
-11 carried, 3 mapped with a difference, 3 not carried, 1 refused (level 2), 0 open (a setting not built yet), 3 notes.
+11 carried, 3 mapped with a difference, 3 not carried, 1 refused (level 2), 0 open (a setting not built yet), 4 notes.
 
 ## Refused: level 2, which breaks 0001 and 0005
 
-- `oidc.clientSecret`: session never holds a client secret: the client signs in with private_key_jwt, a key of session's own (the key port's client-assertion purpose, published at /_session/jwks). Register the client again with that key set and retire the secret (record 0005, record 0033)
+- `oidc.clientSecret`: session never holds a client secret: the client signs in with private_key_jwt, a key of session's own (the key port's client-assertion purpose, published at /_session/jwks). Register the client with that key set, and retire the secret when the move is over (a rollback needs it) (record 0005, record 0033)
 
 ## Not carried
 
@@ -37,7 +37,8 @@ Every field of the policy has a line. Records are cited by number: they are in d
 ## Notes and things to do
 
 - `issuers[].bearer.typ`: Envoy Gateway does not say what an issuer's access tokens look like; session wants the typ of the JWS header, at+jwt (RFC 9068) by default. An issuer whose tokens say JWT (sluis v1) needs issuers[].bearer.typ: JWT (record 0040)
-- `issuers[].client.par`: session asks the issuer for a pushed authorization request (PAR) and refuses to start at an issuer that has none; for an issuer with no PAR endpoint (sluis v1) set client.par: unavailable. The generator reads no issuer, so it cannot tell (record 0005, record 0033)
+- `routes[].csrf`: a state-changing request (any method but GET, HEAD and OPTIONS) without X-Requested-With: XMLHttpRequest gets a 403, reads that a front-end sends as a POST (gRPC-web, Connect) among them. Look at what the upstream's own pages send: when they send no such header, the page needs it, or the route needs csrf: same-origin (docs/migrating-from-envoy-gateway-oidc.md, "State-changing requests") (record 0015, record 0049)
+- `issuers[].client.par`: session asks the issuer for a pushed authorization request (PAR) and refuses to start at an issuer that has none; for an issuer with no PAR endpoint (sluis v1) pass --no-par, which writes client.par: unavailable. The generator reads no issuer, so it cannot tell (record 0005, record 0033)
 - `session`: session.idle and session.max are left to their defaults (30m and 8h): Envoy Gateway's token lifetimes are not session lifetimes (record 0016)
 
 ## What stays different after the move

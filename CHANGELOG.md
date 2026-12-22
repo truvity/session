@@ -3,6 +3,18 @@
 What changed in session, newest first. Each entry names the pull request's step of the
 [plan](docs/design.md#16-status-and-next-steps).
 
+## Unreleased
+
+### `session from-securitypolicy`: policies as they run
+
+- **Fixed:** `--client-id` was ignored when the policy has a `clientID`. It now wins, and the report says that the old client and its secret stay until the move is over.
+- **Fixed:** a policy on one rule of an `HTTPRoute` (`sectionName`) got the paths of every rule, and an `HTTPRoute` of the same name in another namespace could be read in place of the policy's.
+- **Fixed:** the report did not say that an upstream loses the headers of `claimToHeaders`. It now names each header, and whether `X-Session-Identity` has its claim.
+- A path that is a regular expression becomes the prefix that every path of it has. One with no fixed start is not carried, as before.
+- A new flag, `--no-par`, writes `client.par: unavailable`.
+- The migration guide says how to prove a move, how to go back, and which common upstreams need `csrf: same-origin`.
+- Not breaking: no flag, key, path or format of the service changes. The generator's output changes; a site file made before stays valid.
+
 ## v0.5.1 - 2026-12-18
 
 ### Decision 0053: a back-channel logout is safe to retry (proposed, built)

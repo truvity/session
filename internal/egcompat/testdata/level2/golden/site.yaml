@@ -27,3 +27,9 @@ routes:
     callers: both
     bearer:
       audience: shop-client
+  - match: { prefix: /orders/ }
+    mode: identity-header
+    unauthenticated: redirect
+    callers: both
+    bearer:
+      audience: shop-client

@@ -1,0 +1,24 @@
+# Made by `session from-securitypolicy` from the SecurityPolicy "console" (record 0041, the level-1 drop-in). Read report.md with it: it
+# names every field of the policy that was not carried over, and why.
+# Install it as the site document (examples/site.yaml says how) and check it with `session check --site site.yaml`.
+site: console
+host: console.example.com
+issuers:
+  - id: login
+    label: issuer.example.com
+    issuer: https://issuer.example.com
+    client:
+      id: console-session
+      auth: private_key_jwt
+      par: unavailable            # the issuer has no pushed authorization request endpoint (record 0033)
+    scopes: [openid, profile, email]
+routes:
+  - match: { prefix: /v1/items/ }
+    mode: identity-header
+    unauthenticated: redirect
+  - match: { prefix: /ui/ }
+    mode: identity-header
+    unauthenticated: redirect
+  - match: { exact: /ui }
+    mode: identity-header
+    unauthenticated: redirect

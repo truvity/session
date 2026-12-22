@@ -22,7 +22,8 @@ func fromSecurityPolicy(args []string, stdin io.Reader, stdout io.Writer) error 
 	fs.StringVar(&o.PolicyName, "name", "", "the SecurityPolicy to convert, when the input has several")
 	fs.StringVar(&o.Site, "site", "", "the site's name (the cookie is __Host-<site>); default: the policy's name")
 	fs.StringVar(&o.Host, "host", "", "the site's host; default: the HTTPRoute's first hostname")
-	fs.StringVar(&o.ClientID, "client-id", "", "the site's client id at the issuer; default: oidc.clientID")
+	fs.StringVar(&o.ClientID, "client-id", "", "the site's client id at the issuer, in place of the policy's; default: oidc.clientID")
+	fs.BoolVar(&o.NoPAR, "no-par", false, "the sign-in issuer has no pushed authorization request endpoint (sluis v1): write client.par: unavailable")
 	fs.StringVar(&o.SessionService, "session-service", "session", "the name of session's Service in the cluster")
 	out := fs.String("out-dir", "", "write the files here; without it every file is printed, one after the other")
 	fs.Usage = func() {
