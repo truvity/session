@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"regexp/syntax"
 	"slices"
 	"strings"
 
@@ -18,9 +19,13 @@ type Options struct {
 	Site string
 	// Host is the site's host; default: the first hostname of the HTTPRoute, else the host of oidc.redirectURL.
 	Host string
-	// ClientID is the site's client id at the issuer; default: oidc.clientID. A policy that names its client by clientIDRef needs it,
-	// or gets session-<site>. A policy with no oidc has no client: every issuer is verify-only, and the option is not used.
+	// ClientID is the site's client id at the issuer; default: oidc.clientID. It wins over the policy's: a move that keeps the old
+	// client until it is over names a new one here. A policy that names its client by clientIDRef needs it, or gets session-<site>.
+	// A policy with no oidc has no client: every issuer is verify-only, and the option is not used.
 	ClientID string
+	// NoPAR writes client.par: unavailable, for a sign-in issuer with no pushed authorization request endpoint (decision 0033).
+	// Without it the site file asks for PAR, and session does not start at an issuer that has none.
+	NoPAR bool
 	// PolicyName picks one SecurityPolicy when the input has several.
 	PolicyName string
 	// SessionService is the name of session's Service in the cluster; default session.
@@ -80,6 +85,7 @@ type plan struct {
 	oidcRedirect       string // the redirectURL as written, when it is a plain URL
 	gateway            string // the Gateway the policy targets, when it targets one
 	publicMetadata     bool   // the check sees the metadata path, and a public route lets it through
+	noPAR              bool   // Options.NoPAR
 }
 
 var reTemplate = regexp.MustCompile(`^%REQ\(x-forwarded-proto\)%://%REQ\(:authority\)%(/.*)?$`)
@@ -99,7 +105,7 @@ func Generate(in *Input, o Options) (*Result, error) {
 	if oidc == nil && jwt == nil {
 		return nil, fmt.Errorf("SecurityPolicy %s: neither spec.oidc nor spec.jwt: there is nothing to replace", pol.Name)
 	}
-	p := &plan{policy: pol.Name}
+	p := &plan{policy: pol.Name, noPAR: o.NoPAR && oidc != nil}
 
 	// What the policy protects.
 	targets := targetFields(spec)
@@ -108,7 +114,7 @@ func Generate(in *Input, o Options) (*Result, error) {
 			rep.add(Carried, k, "kept as written in the new policy: it is attached to what the old one was", "")
 		}
 	}
-	route, routeNote := findRoute(in, targets)
+	route, routeNote := findRoute(in, targets, pol.Namespace)
 	if routeNote != "" {
 		rep.add(Note, "targetRefs", routeNote, "")
 	}
@@ -155,8 +161,8 @@ func Generate(in *Input, o Options) (*Result, error) {
 				return nil, err
 			}
 		} else {
-			jwt.skip("providers")
-			rep.add(NotCarried, "jwt", "no route takes a bearer in the generated site (see oidc.passThroughAuthHeader), so the jwt providers have nothing to do", rec0040)
+			rep.add(NotCarried, "jwt", "no route takes a bearer in the generated site (see oidc.passThroughAuthHeader), so the jwt providers verify nothing", rec0040)
+			claimHeadersLost(jwt, rep)
 		}
 	}
 	if oidc == nil && o.ClientID != "" {
@@ -175,7 +181,7 @@ func Generate(in *Input, o Options) (*Result, error) {
 	}
 	rep.rest(spec, "")
 
-	p.routes = routesOf(route, rep)
+	p.routes = routesOf(route, targets.sections(route), rep)
 	p.finish(rep)
 	rep.NoLogin = !p.hasLogin()
 
@@ -249,6 +255,52 @@ func targetFields(spec *obj) targets {
 	return t
 }
 
+// sections are the rules of the route that the policy targets by sectionName. None means the whole route: a target without a
+// sectionName covers every rule.
+func (t targets) sections(route *Doc) []string {
+	if route == nil {
+		return nil
+	}
+	var out []string
+	for _, r := range t.refs {
+		if k, _ := r["kind"].(string); k != "HTTPRoute" || r["name"] != route.Name {
+			continue
+		}
+		s, _ := r["sectionName"].(string)
+		if s == "" {
+			return nil
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// claimHeadersLost names the headers a jwt provider made from the claims of the token, when the jwt filter goes: an upstream that
+// reads one of them gets none, and one that refuses a request without it refuses every request.
+func claimHeadersLost(jwt *obj, rep *Report) {
+	for i, pr := range jwt.objs("providers") {
+		var inHeader, lost []string
+		for _, ch := range pr.objs("claimToHeaders") {
+			claim, _ := ch.str("claim")
+			header, _ := ch.str("header")
+			line := fmt.Sprintf("%s (%s)", header, claim)
+			if claim == "sub" || claim == "groups" {
+				inHeader = append(inHeader, line)
+			} else {
+				lost = append(lost, line)
+			}
+		}
+		at := fmt.Sprintf("jwt.providers[%d].claimToHeaders", i)
+		const strip = ". Keep the proxy's removal of a client's own header of that name: session sets none and removes none"
+		if len(inHeader) > 0 {
+			rep.add(Mapped, at, "the upstream no longer gets "+strings.Join(inHeader, ", ")+": the claim is in X-Session-Identity, which the upstream has to verify and read"+strip, "0016, 0035")
+		}
+		if len(lost) > 0 {
+			rep.add(NotCarried, at, "the upstream no longer gets "+strings.Join(lost, ", ")+", and X-Session-Identity (sub, idp, groups) does not have the claim: an upstream that needs the header does not work behind session until it does without"+strip, "0016, 0035")
+		}
+	}
+}
+
 func gatewayTarget(t targets) string {
 	for _, r := range t.refs {
 		if k, _ := r["kind"].(string); k == "Gateway" {
@@ -260,15 +312,15 @@ func gatewayTarget(t targets) string {
 }
 
 // findRoute is the HTTPRoute the policy protects: the one it targets by name, or the ones of the Gateway it targets, or the only
-// one in the input.
-func findRoute(in *Input, t targets) (*Doc, string) {
+// one in the input. A policy targets a route of its own namespace, so a route of the same name in another one is not it.
+func findRoute(in *Input, t targets, namespace string) (*Doc, string) {
 	for _, r := range t.refs {
 		if k, _ := r["kind"].(string); k != "HTTPRoute" {
 			continue
 		}
 		n, _ := r["name"].(string)
 		for _, d := range in.Routes {
-			if d.Name == n {
+			if d.Name == n && (d.Namespace == namespace || d.Namespace == "" || namespace == "") {
 				return d, ""
 			}
 		}
@@ -393,6 +445,9 @@ func (p *plan) oidc(oidc, jwt *obj, rep *Report, o Options) (forwardID bool) {
 	rep.rest(prov, " under oidc.provider")
 
 	switch id, ok := oidc.str("clientID"); {
+	case ok && id != "" && o.ClientID != "" && o.ClientID != id:
+		is.client = o.ClientID
+		rep.add(Mapped, "oidc.clientID", fmt.Sprintf("--client-id %s is issuers[].client.id: a new client, registered with private_key_jwt (see client-registration.txt). The old client %s and its secret stay at the issuer until the move is over, because a rollback needs them", o.ClientID, id), rec0005)
 	case ok && id != "":
 		is.client = id
 		rep.add(Carried, "oidc.clientID", "issuers[].client.id; the client is registered again with private_key_jwt (see client-registration.txt)", rec0005)
@@ -407,7 +462,7 @@ func (p *plan) oidc(oidc, jwt *obj, rep *Report, o Options) (forwardID bool) {
 		rep.add(Note, "issuers[0].client.id", "the policy names no client id: session-"+p.site+" is made up; pass --client-id to name the client you registered", rec0005)
 	}
 	if oidc.has("clientSecret") {
-		rep.add(Refused, "oidc.clientSecret", "session never holds a client secret: the client signs in with private_key_jwt, a key of session's own (the key port's client-assertion purpose, published at /_session/jwks). Register the client again with that key set and retire the secret", "0005, 0033")
+		rep.add(Refused, "oidc.clientSecret", "session never holds a client secret: the client signs in with private_key_jwt, a key of session's own (the key port's client-assertion purpose, published at /_session/jwks). Register the client with that key set, and retire the secret when the move is over (a rollback needs it)", "0005, 0033")
 	}
 
 	is.scopes = []string{"openid"}
@@ -441,7 +496,7 @@ func (p *plan) oidc(oidc, jwt *obj, rep *Report, o Options) (forwardID bool) {
 		p.denyRedirect(dr, rep)
 	}
 	if v, set := oidc.flag("forwardAccessToken"); set && v {
-		rep.add(Refused, "oidc.forwardAccessToken", "one sign-in token valid on every API is what session's per-audience tokens replace. An app that needs a token gets an exchange route (mode exchange, a token for its own audience), or reads the signed identity header X-Session-Identity. The route is written without it", "0005, 0016, 0041")
+		rep.add(Refused, "oidc.forwardAccessToken", "one sign-in token valid on every API is what session's per-audience tokens replace. An app that needs a token gets an exchange route (mode exchange, a token for its own audience), or reads the signed identity header X-Session-Identity. An issuer with no token exchange (sluis v1) leaves the identity header alone. The route is written without the token: an app that reads it does not work until it is changed", "0005, 0016, 0033, 0041")
 	} else if set {
 		rep.add(Carried, "oidc.forwardAccessToken", "false is what session does: the sign-in token is never forwarded", rec0041)
 	}
@@ -704,7 +759,7 @@ func (p *plan) otherFields(spec *obj, rep *Report) (map[string]any, error) {
 		rep.add(NotCarried, "authorization", "its rules read the jwt filter's claims and the client's address, and the jwt filter is gone: say the same in session's route table and policy bundle (docs/policy.md), and keep a client-address rule in the proxy", "0007, 0011")
 	}
 	if spec.has("csrf") {
-		rep.add(NotCarried, "csrf", "session has its own CSRF rule: X-Requested-With on a state-changing request, an Origin or Sec-Fetch-Site of the site's own; two schemes on one route would refuse each other", rec0015)
+		rep.add(NotCarried, "csrf", "session has its own CSRF rule: X-Requested-With on a state-changing request, an Origin or Sec-Fetch-Site of the site's own; two schemes on one route would refuse each other. Envoy's filter compares the origin and asks for no header: the route key csrf: same-origin is the rule nearest to it, and the site's owner sets it", "0015, 0049")
 	}
 	for _, k := range []string{"basicAuth", "apiKeyAuth"} {
 		if spec.has(k) {
@@ -720,8 +775,15 @@ func (p *plan) finish(rep *Report) {
 		p.audiences = p.checkAudiences(rep)
 	}
 	rep.add(Note, "issuers[].bearer.typ", "Envoy Gateway does not say what an issuer's access tokens look like; session wants the typ of the JWS header, at+jwt (RFC 9068) by default. An issuer whose tokens say JWT (sluis v1) needs issuers[].bearer.typ: JWT", rec0040)
+	if p.callers != string(core.CallersBearer) {
+		rep.add(Note, "routes[].csrf", "a state-changing request (any method but GET, HEAD and OPTIONS) without X-Requested-With: XMLHttpRequest gets a 403, reads that a front-end sends as a POST (gRPC-web, Connect) among them. Look at what the upstream's own pages send: when they send no such header, the page needs it, or the route needs csrf: same-origin (docs/migrating-from-envoy-gateway-oidc.md, \"State-changing requests\")", "0015, 0049")
+	}
 	if p.hasLogin() {
-		rep.add(Note, "issuers[].client.par", "session asks the issuer for a pushed authorization request (PAR) and refuses to start at an issuer that has none; for an issuer with no PAR endpoint (sluis v1) set client.par: unavailable. The generator reads no issuer, so it cannot tell", "0005, 0033")
+		if p.noPAR {
+			rep.add(Note, "issuers[].client.par", "unavailable, by --no-par: the authorization request goes on the browser's URL. session does not start when the issuer's discovery document does offer PAR", rec0033)
+		} else {
+			rep.add(Note, "issuers[].client.par", "session asks the issuer for a pushed authorization request (PAR) and refuses to start at an issuer that has none; for an issuer with no PAR endpoint (sluis v1) pass --no-par, which writes client.par: unavailable. The generator reads no issuer, so it cannot tell", "0005, 0033")
+		}
 		rep.add(Note, "session", "session.idle and session.max are left to their defaults (30m and 8h): Envoy Gateway's token lifetimes are not session lifetimes", rec0016)
 	} else {
 		rep.add(Note, "issuers", "every issuer is verify-only (the policy has no oidc): nobody signs in at this site, so the site file has no client, no label and no scopes, and there is no client to register, no client-assertion key set and no session lifetime to set. The routes take a bearer only", "0040, 0041")
@@ -768,19 +830,62 @@ func (p *plan) checkAudiences(rep *Report) []string {
 	return out
 }
 
-// routesOf turns the HTTPRoute's path matches into the site file's routes.
-func routesOf(route *Doc, rep *Report) []routeMatch {
+// ruleName is the name of a rule of an HTTPRoute, which a policy targets as its sectionName.
+func ruleName(rule any) string {
+	m, _ := rule.(map[string]any)
+	n, _ := m["name"].(string)
+	return n
+}
+
+// literalPrefix is the path prefix that every match of the regular expression has, cut after its last '/': the literal text the
+// expression starts with. It is "" when there is none.
+func literalPrefix(expr string) string {
+	re, err := syntax.Parse(expr, syntax.Perl)
+	if err != nil {
+		return ""
+	}
+	parts := []*syntax.Regexp{re}
+	if re.Op == syntax.OpConcat {
+		parts = re.Sub
+	}
+	for len(parts) > 0 && (parts[0].Op == syntax.OpBeginText || parts[0].Op == syntax.OpBeginLine) {
+		parts = parts[1:]
+	}
+	if len(parts) == 0 || parts[0].Op != syntax.OpLiteral || parts[0].Flags&syntax.FoldCase != 0 {
+		return ""
+	}
+	lit := string(parts[0].Rune)
+	if !strings.HasPrefix(lit, "/") {
+		return ""
+	}
+	return lit[:strings.LastIndex(lit, "/")+1]
+}
+
+// routesOf turns the HTTPRoute's path matches into the site file's routes. sections names the rules the policy covers; empty is all.
+func routesOf(route *Doc, sections []string, rep *Report) []routeMatch {
 	if route == nil {
 		return nil
 	}
 	spec, _ := route.Body["spec"].(map[string]any)
 	rules, _ := spec["rules"].([]any)
+	if len(sections) > 0 {
+		// The check sees the requests of the rules the policy is on and of no other: a path of another rule is not this site's.
+		covered := slices.DeleteFunc(slices.Clone(rules), func(r any) bool { return !slices.Contains(sections, ruleName(r)) })
+		switch {
+		case len(covered) == 0:
+			rep.add(Note, "targetRefs", fmt.Sprintf("the policy targets the rule %s of the HTTPRoute %q, which has no rule of that name: every rule of it is a route of the site file", strings.Join(sections, ", "), route.Name), "")
+		case len(covered) < len(rules):
+			rep.add(Note, "targetRefs", fmt.Sprintf("the policy targets the rule %s of the HTTPRoute %q: the paths of its other rules are not routes of the site file, because the check never sees them", strings.Join(sections, ", "), route.Name), "")
+			rules = covered
+		}
+	}
 	var out []routeMatch
 	add := func(m routeMatch) {
 		if !slices.Contains(out, m) {
 			out = append(out, m)
 		}
 	}
+	said := map[string]bool{} // a path that two matches have (GET and HEAD) has one line
 	var otherMatch bool
 	for _, r := range rules {
 		rule, _ := r.(map[string]any)
@@ -819,8 +924,20 @@ func routesOf(route *Doc, rep *Report) []routeMatch {
 					add(routeMatch{exact: v})
 					add(routeMatch{prefix: v + "/"})
 				}
+			case said[val]:
 			default:
-				rep.add(NotCarried, "HTTPRoute path "+val, fmt.Sprintf("a %s match is implementation-specific and session's routes are exact paths and prefixes: write the paths the expression covers as prefixes in the site file", typ), rec0011)
+				said[val] = true
+				lit := ""
+				if typ == "RegularExpression" {
+					lit = literalPrefix(val)
+				}
+				if lit == "" || strings.HasPrefix(lit, core.Prefix) {
+					rep.add(NotCarried, "HTTPRoute path "+val, fmt.Sprintf("a %s match is implementation-specific and session's routes are exact paths and prefixes: write the paths the expression covers as prefixes in the site file, or the check refuses them", typ), rec0011)
+					continue
+				}
+				// Wider than the expression, and never open: every route has the same mode, and the proxy still routes by the expression.
+				add(routeMatch{prefix: lit})
+				rep.add(Mapped, "HTTPRoute path "+val, fmt.Sprintf("session's routes are exact paths and prefixes: the prefix %s, which every path of the expression has, is a route of the site file. It covers more than the expression, and the proxy still sends the check only what the expression matches", lit), rec0011)
 			}
 		}
 	}

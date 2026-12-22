@@ -2,12 +2,12 @@
 
 Every field of the policy has a line. Records are cited by number: they are in docs/decisions of the session repository, and 0041 sets what "drop-in" promises.
 
-6 carried, 4 mapped with a difference, 18 not carried, 6 refused (level 2), 3 open (a setting not built yet), 3 notes.
+6 carried, 5 mapped with a difference, 17 not carried, 6 refused (level 2), 3 open (a setting not built yet), 4 notes.
 
 ## Refused: level 2, which breaks 0001 and 0005
 
-- `oidc.clientSecret`: session never holds a client secret: the client signs in with private_key_jwt, a key of session's own (the key port's client-assertion purpose, published at /_session/jwks). Register the client again with that key set and retire the secret (record 0005, record 0033)
-- `oidc.forwardAccessToken`: one sign-in token valid on every API is what session's per-audience tokens replace. An app that needs a token gets an exchange route (mode exchange, a token for its own audience), or reads the signed identity header X-Session-Identity. The route is written without it (record 0005, record 0016, record 0041)
+- `oidc.clientSecret`: session never holds a client secret: the client signs in with private_key_jwt, a key of session's own (the key port's client-assertion purpose, published at /_session/jwks). Register the client with that key set, and retire the secret when the move is over (a rollback needs it) (record 0005, record 0033)
+- `oidc.forwardAccessToken`: one sign-in token valid on every API is what session's per-audience tokens replace. An app that needs a token gets an exchange route (mode exchange, a token for its own audience), or reads the signed identity header X-Session-Identity. An issuer with no token exchange (sluis v1) leaves the identity header alone. The route is written without the token: an app that reads it does not work until it is changed (record 0005, record 0016, record 0033, record 0041)
 - `oidc.cookieNames`: the token cookies are not session's: Envoy Gateway keeps the tokens in eight cookies, session keeps one sealed session cookie (__Host-<site>, plus two short-lived ones for the sign-in) with no token in any of them (record 0004, record 0006, record 0041)
 - `oidc.cookieDomain`: the cookie is __Host-<site>, which a browser binds to one host and which cannot carry a Domain ("example.com"): a site on several hosts is several sites, record 0039 (record 0004, record 0041)
 - `oidc.cookieConfig.sameSite`: None would drop the CSRF protection of the cookie; session's cookie is Lax and not a setting (record 0004, record 0041)
@@ -30,8 +30,7 @@ Every field of the policy has a line. Records are cited by number: they are in d
 - `oidc.newFieldOfALaterVersion`: not a field this generator knows; nothing of it is carried over, and nothing is guessed (record 0041)
 - `extAuth`: the policy already had an extAuth; the new policy has session's, and a route has one (record 0011)
 - `authorization`: its rules read the jwt filter's claims and the client's address, and the jwt filter is gone: say the same in session's route table and policy bundle (docs/policy.md), and keep a client-address rule in the proxy (record 0007, record 0011)
-- `csrf`: session has its own CSRF rule: X-Requested-With on a state-changing request, an Origin or Sec-Fetch-Site of the site's own; two schemes on one route would refuse each other (record 0015)
-- `HTTPRoute path /orders/[0-9]+`: a RegularExpression match is implementation-specific and session's routes are exact paths and prefixes: write the paths the expression covers as prefixes in the site file (record 0011)
+- `csrf`: session has its own CSRF rule: X-Requested-With on a state-changing request, an Origin or Sec-Fetch-Site of the site's own; two schemes on one route would refuse each other. Envoy's filter compares the origin and asks for no header: the route key csrf: same-origin is the rule nearest to it, and the site's owner sets it (record 0015, record 0049)
 - `HTTPRoute path /_session/x`: the prefix /_session/ is session's own and runs without a check: the HTTPRoute of /_session/ in session-routes.yaml serves it, and a route of the site file may not match it (record 0004)
 
 ## Open: settings 0041 lists that are not built yet
@@ -46,6 +45,7 @@ Every field of the policy has a line. Records are cited by number: they are in d
 - `oidc.forwardIDToken`: route mode identity-header: the upstream gets X-Session-Identity, a JWS signed by session with sub, idp and groups, in place of the ID token in "x-id-token". The app verifies it against /_session/jwks (record 0016, record 0035)
 - `oidc (unauthenticated requests)`: Envoy Gateway redirects every unauthenticated request, so the routes are written with unauthenticated: redirect; a request a denyRedirect matcher matches gets the 401 and the login address instead (record 0041)
 - `jwt.providers[0].claimToHeaders`: route mode identity-header: the upstream gets the claims it needs in X-Session-Identity, a JWS signed by session, in place of one header for each claim (record 0016, record 0035)
+- `HTTPRoute path /orders/[0-9]+`: session's routes are exact paths and prefixes: the prefix /orders/, which every path of the expression has, is a route of the site file. It covers more than the expression, and the proxy still sends the check only what the expression matches (record 0011)
 
 ## Carried
 
@@ -59,7 +59,8 @@ Every field of the policy has a line. Records are cited by number: they are in d
 ## Notes and things to do
 
 - `issuers[].bearer.typ`: Envoy Gateway does not say what an issuer's access tokens look like; session wants the typ of the JWS header, at+jwt (RFC 9068) by default. An issuer whose tokens say JWT (sluis v1) needs issuers[].bearer.typ: JWT (record 0040)
-- `issuers[].client.par`: session asks the issuer for a pushed authorization request (PAR) and refuses to start at an issuer that has none; for an issuer with no PAR endpoint (sluis v1) set client.par: unavailable. The generator reads no issuer, so it cannot tell (record 0005, record 0033)
+- `routes[].csrf`: a state-changing request (any method but GET, HEAD and OPTIONS) without X-Requested-With: XMLHttpRequest gets a 403, reads that a front-end sends as a POST (gRPC-web, Connect) among them. Look at what the upstream's own pages send: when they send no such header, the page needs it, or the route needs csrf: same-origin (docs/migrating-from-envoy-gateway-oidc.md, "State-changing requests") (record 0015, record 0049)
+- `issuers[].client.par`: session asks the issuer for a pushed authorization request (PAR) and refuses to start at an issuer that has none; for an issuer with no PAR endpoint (sluis v1) pass --no-par, which writes client.par: unavailable. The generator reads no issuer, so it cannot tell (record 0005, record 0033)
 - `session`: session.idle and session.max are left to their defaults (30m and 8h): Envoy Gateway's token lifetimes are not session lifetimes (record 0016)
 
 ## What stays different after the move

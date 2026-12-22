@@ -42,6 +42,110 @@ var cases = []struct {
 	{"oidc-foreign-jwt", egcompat.Options{}},
 	{"jwt-only", egcompat.Options{}},
 	{"level2", egcompat.Options{ClientID: "shop-session"}},
+	{"oidc-id-token-headers", egcompat.Options{ClientID: "console-session", NoPAR: true}},
+}
+
+// The site of a policy on one rule of a route, at an issuer with no PAR, with a client of session's own beside the policy's.
+func TestOnePolicyOnOneRule(t *testing.T) {
+	in := read(t, filepath.Join("testdata", "oidc-id-token-headers", "input.yaml"))
+	res, err := egcompat.Generate(in, egcompat.Options{ClientID: "console-session", NoPAR: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{}
+	for _, f := range res.Files {
+		files[f.Name] = string(f.Data)
+	}
+	f, err := site.Parse([]byte(files[egcompat.FileSite]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Host != "console.example.com" {
+		t.Errorf("host %q: the HTTPRoute of another namespace was read", f.Host)
+	}
+	if c := f.Issuers[0].Client; c.ID != "console-session" || c.PAR != "unavailable" {
+		t.Errorf("client %+v", c)
+	}
+	var got []string
+	for _, r := range f.Routes {
+		got = append(got, r.Match.Exact+r.Match.Prefix)
+		if r.CSRF != "" {
+			t.Errorf("the generator wrote csrf: %s", r.CSRF)
+		}
+	}
+	slices.Sort(got)
+	if want := []string{"/ui", "/ui/", "/v1/items/"}; !slices.Equal(got, want) {
+		t.Errorf("routes %v, want %v", got, want)
+	}
+	report := files[egcompat.FileReport]
+	for want, n := range map[string]int{"x-email": 1, "[a-z]+/status": 1, "^/v1/items/[^/]+/view$": 1} {
+		if c := strings.Count(report, want); c != n {
+			t.Errorf("%q is in the report %d times, want %d:\n%s", want, c, n, report)
+		}
+	}
+}
+
+// A regular expression becomes the prefix that every path of it has, never a narrower one, or no route at all.
+func TestRegularExpressionPaths(t *testing.T) {
+	for expr, want := range map[string]string{
+		"/orders/[0-9]+":  "/orders/",
+		"^/v1/a/.*$":      "/v1/a/",
+		"/v1/ab?":         "/v1/",
+		"/v1/ab|/v1/ac/d": "/v1/",
+		"/ui/?":           "/",
+		"/a/b|c/d":        "",
+		"(?i)/Admin/.*":   "",
+		".*":              "",
+		"(":               "",
+		"/_session/.*":    "",
+	} {
+		t.Run(expr, func(t *testing.T) {
+			manifest := fmt.Sprintf(`apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: a }
+spec:
+  hostnames: [a.example.com]
+  rules:
+  - matches:
+    - path: { type: Exact, value: /known }
+    - path: { type: RegularExpression, value: %q }
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata: { name: a }
+spec:
+  targetRefs: [{ group: gateway.networking.k8s.io, kind: HTTPRoute, name: a }]
+  oidc:
+    provider: { issuer: "https://issuer.example.com" }
+    clientID: a
+    clientSecret: { name: a }
+`, expr)
+			var in egcompat.Input
+			if err := egcompat.Read(&in, strings.NewReader(manifest)); err != nil {
+				t.Fatal(err)
+			}
+			res, err := egcompat.Generate(&in, egcompat.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := ""
+			for _, f := range res.Files {
+				if f.Name != egcompat.FileSite {
+					continue
+				}
+				s, err := site.Parse(f.Data)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, r := range s.Routes {
+					got += r.Match.Prefix
+				}
+			}
+			if got != want {
+				t.Errorf("prefix %q, want %q", got, want)
+			}
+		})
+	}
 }
 
 func TestGolden(t *testing.T) {

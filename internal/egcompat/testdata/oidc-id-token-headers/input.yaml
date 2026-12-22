@@ -1,0 +1,85 @@
+# A sign-in in front of a console that reads the person from headers: oidc hands the id_token on, a jwt provider of the same issuer reads it
+# and writes claims into headers. The policy is on one rule of the HTTPRoute, another HTTPRoute has the same name in another namespace, two
+# paths are regular expressions, and the client of the policy is not the client of session.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: console
+  namespace: other
+spec:
+  hostnames:
+  - wrong.example.com
+  rules:
+  - matches:
+    - path: { type: PathPrefix, value: /wrong }
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: console
+  namespace: tools
+spec:
+  parentRefs:
+  - name: site-gateway
+  hostnames:
+  - console.example.com
+  rules:
+  - name: open
+    matches:
+    - path: { type: PathPrefix, value: /open }
+    backendRefs:
+    - name: console
+      port: 8080
+  - name: app
+    matches:
+    - path: { type: PathPrefix, value: /ui }
+    - path: { type: RegularExpression, value: "^/v1/items/[^/]+/view$" }
+      method: GET
+    - path: { type: RegularExpression, value: "^/v1/items/[^/]+/view$" }
+      method: HEAD
+    - path: { type: RegularExpression, value: "[a-z]+/status" }
+    backendRefs:
+    - name: console
+      port: 8080
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: console
+  namespace: tools
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: console
+    sectionName: app
+  csrf: {}
+  oidc:
+    provider:
+      issuer: https://issuer.example.com
+    clientID: console
+    clientSecret:
+      name: console-client
+    scopes: [openid, profile, email]
+    redirectURL: https://console.example.com/oauth2/callback
+    logoutPath: /logout
+    cookieConfig:
+      sameSite: Lax
+    refreshToken: true
+    forwardIDToken:
+      header: x-id-token
+  jwt:
+    providers:
+    - name: issuer
+      issuer: https://issuer.example.com
+      audiences: [console]
+      remoteJWKS:
+        uri: https://issuer.example.com/keys
+      extractFrom:
+        headers:
+        - name: x-id-token
+      claimToHeaders:
+      - claim: sub
+        header: x-user
+      - claim: email
+        header: x-email

@@ -55,7 +55,11 @@ func (p *plan) siteYAML(policy string) []byte {
 		} else {
 			fmt.Fprintf(&b, "  - id: %s\n    label: %s\n    issuer: %s\n", q(is.id), q(is.label), q(is.url))
 			fmt.Fprintf(&b, "    client:\n      id: %s\n      auth: private_key_jwt\n", q(is.client))
-			fmt.Fprintf(&b, "      # par: unavailable          # for an issuer with no pushed authorization request endpoint (record 0033)\n")
+			if p.noPAR {
+				fmt.Fprintf(&b, "      par: unavailable            # the issuer has no pushed authorization request endpoint (record 0033)\n")
+			} else {
+				fmt.Fprintf(&b, "      # par: unavailable          # for an issuer with no pushed authorization request endpoint (record 0033)\n")
+			}
 			fmt.Fprintf(&b, "    scopes: %s\n", qlist(is.scopes))
 			if len(is.resources) > 0 {
 				fmt.Fprintf(&b, "    resources: %s\n", qlist(is.resources))
@@ -239,11 +243,15 @@ func (p *plan) registration() []byte {
 		}
 		fmt.Fprintf(&b, "  back-channel logout URI    %s%s\n", p.origin(), core.PathBackChannel)
 		b.WriteString("                             (the logout token carries sid; session ends the sessions of it, or of the subject)\n")
-		b.WriteString("  token endpoint auth        private_key_jwt (no client secret: delete the old one when the move is done)\n")
+		b.WriteString("  token endpoint auth        private_key_jwt (no client secret; the old client and its secret stay until the move is over: a rollback needs them)\n")
 		fmt.Fprintf(&b, "  JWKS                       %s%s\n", p.origin(), core.PathJWKS)
 		b.WriteString("                             (the client assertion's key, ES256; an issuer that cannot read a JWKS URL gets the key set pasted)\n")
 		b.WriteString("  grant types                authorization_code, refresh_token\n")
-		b.WriteString("  PAR                        required (a pushed authorization request); an issuer without it needs client.par: unavailable in the site file\n")
+		if p.noPAR {
+			b.WriteString("  PAR                        not used: the issuer has none (--no-par)\n")
+		} else {
+			b.WriteString("  PAR                        required (a pushed authorization request); an issuer without it needs client.par: unavailable in the site file (--no-par)\n")
+		}
 		b.WriteString("  PKCE                       S256\n")
 		fmt.Fprintf(&b, "  scopes                     %s\n", strings.Join(is.scopes, " "))
 		for _, r := range is.resources {
