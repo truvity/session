@@ -615,7 +615,7 @@ Not yet in the suite: the API Gateway authorizer (step 5, in a real account), a 
 
 ### Where it stands, 2026-12-24
 
-Read on `master`. The latest release is v0.5.2 (2026-12-23); the [changelog](../CHANGELOG.md) lists what is "Unreleased".
+Read on `master`. The latest release is v0.5.3 (2026-12-24); the [changelog](../CHANGELOG.md) lists what is "Unreleased".
 
 | Part | State | Where |
 | --- | --- | --- |
