@@ -500,7 +500,7 @@ Paths are planned ([0003](decisions/0003-repository-contents.md)).
 | The audit catalogue: the payload of session's `AuditCatalogue` for the release 0.0.0, made by `session catalogue` ([0036](decisions/0036-atoom-0.9.0-and-the-audit-catalogue.md)) | `deploy/audit/audit-catalogue.json` |
 | Docs: site file reference, "put a site behind it" guide, threat model | `docs/` |
 
-The atoom pin is the release in `go.mod`: 0.15.0 ([0042](decisions/0042-atoom-0.15.0.md)), one version for every atoom module. An upgrade is a deliberate bump. While atoom's contracts are `v1alpha1`, a breaking change raises atoom's minor version, and `session` follows it on purpose.
+The atoom pin is the release in `go.mod`: 0.22.2, one version for every atoom module. An upgrade is a deliberate bump. While atoom's contracts are `v1alpha1`, a breaking change raises atoom's minor version, and `session` follows it on purpose.
 
 Not in the repository:
 
@@ -613,20 +613,23 @@ Not yet in the suite: the API Gateway authorizer (step 5, in a real account), a 
 
 ## 16. Status and next steps
 
-### Where it stands, 2026-12-08
+### Where it stands, 2026-12-24
 
-Read on `master`. The latest release is v0.2.0 (2026-11-30); the [changelog](../CHANGELOG.md) lists what is "Unreleased".
+Read on `master`. The latest release is v0.5.2 (2026-12-23); the [changelog](../CHANGELOG.md) lists what is "Unreleased".
 
 | Part | State | Where |
 | --- | --- | --- |
-| Browser sessions, the exchange client and the identity header, the Envoy (gRPC and HTTP), nginx and Lambda authorizer adapters, several issuers per site, `idp`, signing keys on AWS KMS with a rotation ring, the audit emitter and catalogue, the conformance suite | Built | `master` |
+| Browser sessions, the exchange client and the identity header, the Envoy (gRPC and HTTP), nginx and Lambda authorizer adapters, several issuers per site, `idp`, daily signing pairs wrapped under one root key on AWS KMS ([0052](decisions/0052-session-moves-to-wrapped-signing-rings-under-one-root-key-per-installation.md), since v0.5.0, in place of the slot ring of [0038](decisions/0038-signing-key-rotation-on-the-token-blocks-ring.md)), the audit emitter and catalogue, the conformance suite | Built | `master` |
 | Record 0039, several sites as tenants of one installation (T1 to T10, adopted by 0041 with T3 B after phase 2): host routing, a core, keys, rings and a seal block per site, the store prefix, the in-flight cap per site, the signed site file (removed by [0051](decisions/0051-no-configuration-is-signed.md)), `session site erase` | Built; the Lambda authorizer stays one site | `master`, [sites.md](sites.md) |
 | Record 0040, bearer callers beside browsers: the caller mode, the verifier, the answers, the audit action `session.bearer`, the adapters' `WWW-Authenticate`, the protected resource metadata | Built. Decided on 2026-12-08: an accepted bearer is audited where it is minted, and is a metric here; the per-issuer opt-in `bearer.audit: accepted` is built, off by default. Open in 0040: a bearer on a route of mode `exchange`, a path-suffixed metadata document, the caller kind in the policy input | `master` |
 | Verify-only issuers (`login: false`), the amendment of 0040 by 0041 | Built | `master` |
-| atoom 0.15.0 | Built ([0042](decisions/0042-atoom-0.15.0.md)) | `master` |
+| atoom 0.22.2, one version for every atoom module | Built | `master`, [changelog](../CHANGELOG.md) |
+| No configuration is signed ([0051](decisions/0051-no-configuration-is-signed.md)); a back-channel logout that is safe to retry ([0053](decisions/0053-a-back-channel-logout-is-safe-to-retry.md)); a sign-out page ([0054](decisions/0054-a-sign-out-page.md)) | Built, released by v0.5.2 | `master` |
+| The checks of the ID token of a sign-in and of a refresh ([0055](decisions/0055-the-id-token-of-a-refresh.md)) | Built, not yet released | `master` |
 | Record 0043, the level-1 generator `session from-securitypolicy` and the five small settings | Built; the generator writes a verify-only entry (`login: false`) for a `jwt` provider that is no login issuer. Open: an address override for the issuer, a default token lifetime, a key-set URI override and a local key set; a conformance scenario through Envoy Gateway | `master`, [migrating](migrating-from-envoy-gateway-oidc.md) |
 | Record 0044, the store and the keys over a socket, `session purposes`, the wrapping purpose `wrapping-<installation>`, the off-node proof of the core-node shape | Built | `master` |
-| 0040 M3, a release that carries the above; M4, the deployment's change (the proxy header, the metadata route, the site and the exchange client); M5, the first run on the development environment | Planned | 0040, 0041 |
+| 0040 M3, a release that carries the above | Done: v0.3.0 (2026-12-15) and later | [changelog](../CHANGELOG.md) |
+| 0040 M4, the deployment's change (the proxy header, the metadata route, the site and the exchange client); M5, the first run on the development environment | The deployment's work; this repository does not record its state | 0040, 0041 |
 | The deployment's row kind for an installation of several sites (its permission boundary is per project today) | Planned, before several sites reach a deployment | 0041 |
 | The demo's entry pages (after several sites) | Planned | 0041 |
 | A browser login for an ephemeral test host (P2.8: a host-pattern site, a cookie per host, development only) | Planned | 0041 |
@@ -634,7 +637,7 @@ Read on `master`. The latest release is v0.2.0 (2026-11-30); the [changelog](../
 | A run of the Lambda handlers in a real account | Planned | 0041 |
 | Production on the core nodes | Not planned: a separate decision of the owner | 0041 |
 
-What `session` asks of atoom (record 0041, A1 to A11), in the order the work needs it. State read on 2026-12-08:
+What `session` asks of atoom (record 0041, A1 to A11), in the order the work needs it. State of the issues read on 2026-12-24:
 
 | Ask | What | Priority | atoom |
 | --- | --- | --- | --- |
@@ -646,10 +649,10 @@ What `session` asks of atoom (record 0041, A1 to A11), in the order the work nee
 | A5 | A Go in-process `store/memory`, and test fakes of `key/awskms` and `source/appconfig` | Medium | [#163](https://github.com/truvity/atoom/issues/163), open |
 | A9 | Declare a key purpose after the driver has started (optional) | Low | [#165](https://github.com/truvity/atoom/issues/165), open |
 | A10 | A generic signed-config loader, not tied to Cedar (optional) | Medium; T3 B is built without it | [#166](https://github.com/truvity/atoom/issues/166), open |
-| A11 | The README and `docs/plan.md` of atoom are stale | Low | [#167](https://github.com/truvity/atoom/issues/167), open; [#168](https://github.com/truvity/atoom/pull/168) merged |
-| A7, A8 | The token ring's rules on every call (for Lambda); the ceiling of the seal block's data-key cache | Medium, Low | no open issue yet (checked 2026-12-08) |
+| A11 | The README and `docs/plan.md` of atoom are stale | Low | [#167](https://github.com/truvity/atoom/issues/167), closed on 2026-12-20 |
+| A7, A8 | The token ring's rules on every call (for Lambda); the ceiling of the seal block's data-key cache | Medium, Low | no open issue found (checked 2026-12-24) |
 
-Built: nothing in production, so nothing sealed under an earlier format has to be read again. The first spike ran the check core, Envoy, nginx and the Lambda handlers on sample events against Keycloak and DynamoDB Local ([findings](archive/spike-2026-11-18.md), [code](../spike/)). session runs on atoom 0.15.0: the `store`, `key` and `source` ports and their drivers, `key/route`, the `seal` and `token` blocks and the Cedar loader `policy` ([0021](decisions/0021-atoom-policy-loader-and-seal-block.md), [0022](decisions/0022-atoom-token-block.md), [0027](decisions/0027-atoom-0.7.0-and-the-audit-scope-flag.md), [0032](decisions/0032-atoom-0.8.0-transports-and-the-appconfig-source.md), [0036](decisions/0036-atoom-0.9.0-and-the-audit-catalogue.md), [0037](decisions/0037-atoom-0.12.0.md), [0042](decisions/0042-atoom-0.15.0.md)), and its security-audit records go through the emitter of `truvity/audit` 0.21.0 over the `transport` port ([0023](decisions/0023-audit-emitter.md)). Its catalogue, the action table with its schemas, is committed as `deploy/audit/audit-catalogue.json` for a deployment to sign and publish ([0036](decisions/0036-atoom-0.9.0-and-the-audit-catalogue.md)).
+Built: nothing in production, so nothing sealed under an earlier format has to be read again. The first spike ran the check core, Envoy, nginx and the Lambda handlers on sample events against Keycloak and DynamoDB Local ([findings](archive/spike-2026-11-18.md), [code](../spike/)). session runs on atoom 0.22.2: the `store`, `key` and `source` ports and their drivers, `key/route`, the `seal` and `token` blocks and the Cedar loader `policy` ([0021](decisions/0021-atoom-policy-loader-and-seal-block.md), [0022](decisions/0022-atoom-token-block.md), [0027](decisions/0027-atoom-0.7.0-and-the-audit-scope-flag.md), [0032](decisions/0032-atoom-0.8.0-transports-and-the-appconfig-source.md), [0036](decisions/0036-atoom-0.9.0-and-the-audit-catalogue.md), [0037](decisions/0037-atoom-0.12.0.md), [0042](decisions/0042-atoom-0.15.0.md)), and its security-audit records go through the emitter of `truvity/audit` 0.21.0 over the `transport` port ([0023](decisions/0023-audit-emitter.md)). Its catalogue, the action table with its schemas, is committed as `deploy/audit/audit-catalogue.json` for a deployment to sign and publish ([0036](decisions/0036-atoom-0.9.0-and-the-audit-catalogue.md)).
 
 The fit spike ran the check core on atoom's `store/dynamodb`, `key/software` and `source/file` in-process, and the authorizer events through the Lambda Web Adapter ([findings](spike-2026-11-22.md), [code](../spike/)). The real-AWS checks are a script for the maintainer, not yet run.
 
