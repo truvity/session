@@ -472,6 +472,21 @@ var scenarios = []scenario{
 		}
 	}},
 
+	{name: "sign-out page: opening it ends nothing; its button signs out here and at Keycloak (0054)", where: anywhere, run: func(t *testing.T, x *target, b *tab) {
+		if s := b.open(t, x.origin+core.PathSignOut); s != http.StatusOK {
+			t.Fatalf("the sign-out page: %d", s)
+		}
+		if r := b.fetch(t, "GET", "/app/x", nil); r.Status != http.StatusOK {
+			t.Fatalf("opening the page ended the session: %+v", r)
+		}
+		run(t, b, chromedp.Click(chromedp.ID("sign-out")))
+		b.waitFor(t, "Keycloak's sign-in after the button", func() bool { return x.leftToSignIn(t, b) })
+		if c := b.cookie(t, x.cookieName); c != nil {
+			t.Fatalf("the cookie was not cleared: %+v", c)
+		}
+		x.signIn(t, b)
+	}},
+
 	{name: "back-channel logout: Keycloak's logout ends the session at once, through the host's sign-in prefix", where: localOnly,
 		why: "local only: ending the person's Keycloak session from outside the browser takes the realm's admin API", run: func(t *testing.T, x *target, b *tab) {
 			if r := b.fetch(t, "GET", "/app/x", nil); r.Status != http.StatusOK {

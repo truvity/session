@@ -213,6 +213,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+core.PathLogin, h.Login)
 	mux.HandleFunc("GET "+core.PathSignIn, h.SignInPage)
 	mux.HandleFunc("GET "+core.PathCallback, h.Callback)
+	mux.HandleFunc("GET "+core.PathSignOut, h.SignOutPage)
 	mux.HandleFunc("POST "+core.PathLogout, h.Logout)
 	mux.HandleFunc("POST "+core.PathBackChannel, h.BackChannel)
 	mux.HandleFunc("GET "+core.PathWhoami, h.Whoami)
@@ -430,6 +431,21 @@ func (h *Handler) SignInPage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", pageCSP)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, _ = io.WriteString(w, b.String())
+}
+
+// SignOutPage is the sign-out page (decision 0054): one button that makes the logout of S6, for an app with no sign-out of its
+// own to link to. Opening it changes nothing: it reads no session, no cookie and no parameter, and its answer is the same for
+// everybody. A site with no sign-in has no page, as it has no sign-in page.
+func (h *Handler) SignOutPage(w http.ResponseWriter, _ *http.Request) {
+	if len(h.issuers) == 0 {
+		h.fail(w, http.StatusNotFound, "signout", "no_login_issuer")
+		return
+	}
+	noStore(w)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Security-Policy", signOutCSP)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = io.WriteString(w, signOutPage)
 }
 
 type tokenAnswer struct {

@@ -5,6 +5,12 @@ What changed in session, newest first. Each entry names the pull request's step 
 
 ## Unreleased
 
+### Decision 0054: a sign-out page (proposed, built)
+
+- A new page, `GET /_session/signout`: one button that makes the logout (`POST /_session/logout`), for an app with no sign-out of its own to link to. Opening it ends nothing and is the same for everybody. It cannot be framed, and its one script is allowed by hash. A site with no sign-in answers 404.
+- The `session from-securitypolicy` report names the page beside the `POST` for `logoutPath`.
+- Not breaking: no flag, key, setting or format changes, and the logout and its CSRF rule are as before. A host that routes the whole `/_session/` prefix needs no change.
+
 ### `session from-securitypolicy`: policies as they run
 
 - **Fixed:** `--client-id` was ignored when the policy has a `clientID`. It now wins, and the report says that the old client and its secret stay until the move is over.
