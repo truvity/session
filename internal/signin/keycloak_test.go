@@ -693,8 +693,10 @@ func TestExchangeAndRefreshAgainstKeycloak(t *testing.T) {
 		t.Fatal("a refused exchange ended the session")
 	}
 
-	// Keycloak's access tokens live five minutes: six minutes on, the sign-in token is old and the cached token has ended.
-	st.ahead.Store(int64(6 * time.Minute))
+	// Keycloak's access tokens live five minutes: 4m40s on, the sign-in token ends within the skew and the cached token has
+	// ended. Not later: Keycloak's clock is the wall clock, and a refreshed ID token's iat must be within five minutes of
+	// session's (decision 0055).
+	st.ahead.Store(int64(4*time.Minute + 40*time.Second))
 	d = st.check(t, id, "/api/billing/z")
 	if d.Outcome != core.Allow || d.Set["authorization"] == "" {
 		t.Fatalf("after the refresh: %+v %s", d, d.Body)
@@ -705,6 +707,10 @@ func TestExchangeAndRefreshAgainstKeycloak(t *testing.T) {
 	}
 	if fresh.AccessToken == s.AccessToken || fresh.AccessExpiry <= s.AccessExpiry {
 		t.Fatal("the sign-in token was not refreshed")
+	}
+	// Keycloak's refreshed ID token passes every check of decision 0055 and replaces the sign-in's.
+	if fresh.IDToken == s.IDToken || slices.Contains(st.audit.kinds(), "refresh-failed:id_token") {
+		t.Fatalf("the refreshed ID token was not taken: %v", st.audit.kinds())
 	}
 	kinds := st.audit.kinds()
 	if !slices.Contains(kinds, "token-exchange:") || !slices.Contains(kinds, "token-exchange:invalid_client") && !slices.Contains(kinds, "token-exchange:invalid_request") && !slices.Contains(kinds, "token-exchange:invalid_target") {
@@ -862,8 +868,10 @@ func TestARotationOfTheClientAssertionAgainstKeycloak(t *testing.T) {
 	if d := st.check(t, id, "/api/billing/w"); d.Outcome != core.Allow {
 		t.Fatalf("after Retain: %+v %s", d, d.Body)
 	}
+	// The last refresh's ID token is refused for its age: session's clock is by then twelve minutes ahead of Keycloak's, which
+	// the check of iat allows five of (decision 0055). The token requests themselves did not fail.
 	for _, k := range st.audit.kinds() {
-		if !strings.HasSuffix(k, ":") {
+		if !strings.HasSuffix(k, ":") && k != "refresh-failed:id_token" {
 			t.Fatalf("a failed token request across the rotation: %v", st.audit.kinds())
 		}
 	}
