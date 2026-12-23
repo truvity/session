@@ -11,7 +11,7 @@ Every field of the policy has a line. Records are cited by number: they are in d
 ## Not carried
 
 - `oidc.redirectURL`: the callback is https://console.example.com/_session/callback and no alias is offered ("https://console.example.com/oauth2/callback" is the old one): register the new redirect URI at the issuer and remove the old one after the move (record 0004, record 0041)
-- `oidc.logoutPath`: session's logout is POST /_session/logout with the CSRF header, which answers JSON or a 303; there is no GET and no /logout alias: change the app's sign-out link to a POST (record 0015, record 0031, record 0041)
+- `oidc.logoutPath`: session's logout is POST /_session/logout with the CSRF header, which answers JSON or a 303; no GET signs out and there is no /logout alias: change the app's sign-out link to that POST, or to the sign-out page /_session/signout (record 0015, record 0031, record 0041, record 0054)
 - `jwt`: no route takes a bearer in the generated site (see oidc.passThroughAuthHeader), so the jwt providers verify nothing (record 0040)
 - `jwt.providers[0].claimToHeaders`: the upstream no longer gets x-email (email), and X-Session-Identity (sub, idp, groups) does not have the claim: an upstream that needs the header does not work behind session until it does without. Keep the proxy's removal of a client's own header of that name: session sets none and removes none (record 0016, record 0035)
 - `csrf`: session has its own CSRF rule: X-Requested-With on a state-changing request, an Origin or Sec-Fetch-Site of the site's own; two schemes on one route would refuse each other. Envoy's filter compares the origin and asks for no header: the route key csrf: same-origin is the rule nearest to it, and the site's owner sets it (record 0015, record 0049)

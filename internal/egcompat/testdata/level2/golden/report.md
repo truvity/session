@@ -17,7 +17,7 @@ Every field of the policy has a line. Records are cited by number: they are in d
 
 - `oidc.clientIDRef`: the client id lives in a Secret, which this generator does not read: it is --client-id, or session-<site>; a client id is no secret, and the site file holds it (record 0005)
 - `oidc.redirectURL`: the callback is https://shop.example.com/_session/callback and no alias is offered ("%REQ(x-forwarded-proto)%://%REQ(:authority)%/auth/callback" is the old one): register the new redirect URI at the issuer and remove the old one after the move (record 0004, record 0041)
-- `oidc.logoutPath`: session's logout is POST /_session/logout with the CSRF header, which answers JSON or a 303; there is no GET and no /sign-out alias: change the app's sign-out link to a POST (record 0015, record 0031, record 0041)
+- `oidc.logoutPath`: session's logout is POST /_session/logout with the CSRF header, which answers JSON or a 303; no GET signs out and there is no /sign-out alias: change the app's sign-out link to that POST, or to the sign-out page /_session/signout (record 0015, record 0031, record 0041, record 0054)
 - `oidc.postLogoutRedirect.uri`: "%REQ(x-forwarded-proto)%://shop-admin.example.com/bye" uses an Envoy command operator other than the origin of the request, which a site file cannot say; the site's root is used: write the address as a path or an https URL (record 0041)
 - `oidc.refreshToken`: false cannot be said: session refreshes the sign-in token when a route of mode exchange needs a token, and ends the session on invalid_grant (record 0016)
 - `oidc.csrfTokenTTL`: the sign-in transaction (state, nonce, PKCE verifier) lives 10 minutes, sealed and used once, and is not a setting (record 0004)

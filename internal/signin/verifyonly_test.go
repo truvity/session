@@ -190,7 +190,7 @@ func TestASiteOfVerifyOnlyIssuersAloneHasNoSignInAndNoClientAssertion(t *testing
 	if d := s.call(s.token(t, k)); d.Outcome != core.Allow || idp(t, d) != "robots" {
 		t.Fatalf("got %+v", d)
 	}
-	for _, p := range []string{core.PathSignIn, core.PathLogin, core.PathSignIn + "?issuer=robots", core.PathLogin + "?issuer=robots"} {
+	for _, p := range []string{core.PathSignIn, core.PathLogin, core.PathSignIn + "?issuer=robots", core.PathLogin + "?issuer=robots", core.PathSignOut} {
 		if w := s.get(p); w.Code != http.StatusNotFound {
 			t.Errorf("%s: %d", p, w.Code)
 		}

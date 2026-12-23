@@ -11,7 +11,7 @@ Every field of the policy has a line. Records are cited by number: they are in d
 ## Not carried
 
 - `oidc.redirectURL`: the callback is https://docs.example.com/_session/callback and no alias is offered ("https://docs.example.com/oauth2/callback" is the old one): register the new redirect URI at the issuer and remove the old one after the move (record 0004, record 0041)
-- `oidc.logoutPath`: session's logout is POST /_session/logout with the CSRF header, which answers JSON or a 303; there is no GET and no /logout alias: change the app's sign-out link to a POST (record 0015, record 0031, record 0041)
+- `oidc.logoutPath`: session's logout is POST /_session/logout with the CSRF header, which answers JSON or a 303; no GET signs out and there is no /logout alias: change the app's sign-out link to that POST, or to the sign-out page /_session/signout (record 0015, record 0031, record 0041, record 0054)
 - `oidc.defaultRefreshTokenTTL`: how long a session lives is session.idle and session.max, not the refresh token's lifetime (record 0016)
 
 ## Carried with a difference

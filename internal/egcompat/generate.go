@@ -487,7 +487,7 @@ func (p *plan) oidc(oidc, jwt *obj, rep *Report, o Options) (forwardID bool) {
 		rep.add(NotCarried, "oidc.redirectURL", fmt.Sprintf("the callback is https://%s/_session/callback and no alias is offered (%q is the old one): register the new redirect URI at the issuer and remove the old one after the move", p.host, red), "0004, 0041")
 	}
 	if v, ok := oidc.str("logoutPath"); ok {
-		rep.add(NotCarried, "oidc.logoutPath", fmt.Sprintf("session's logout is POST /_session/logout with the CSRF header, which answers JSON or a 303; there is no GET and no %s alias: change the app's sign-out link to a POST", v), "0015, 0031, 0041")
+		rep.add(NotCarried, "oidc.logoutPath", fmt.Sprintf("session's logout is POST /_session/logout with the CSRF header, which answers JSON or a 303; no GET signs out and there is no %s alias: change the app's sign-out link to that POST, or to the sign-out page /_session/signout", v), "0015, 0031, 0041, 0054")
 	}
 	if pl := oidc.child("postLogoutRedirect"); pl != nil {
 		p.postLogoutRedirect(pl, rep)

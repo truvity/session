@@ -15,6 +15,7 @@ const (
 	PathLogin       = Prefix + "login"
 	PathSignIn      = Prefix + "signin"
 	PathCallback    = Prefix + "callback"
+	PathSignOut     = Prefix + "signout"
 	PathLogout      = Prefix + "logout"
 	PathBackChannel = Prefix + "backchannel-logout"
 	PathWhoami      = Prefix + "whoami"

@@ -173,6 +173,7 @@ Idle time is refreshed at most once a minute, to keep writes down. The default l
 | `/_session/login` | GET | Start sign-in. `return_to` must be a relative path of the same site. `issuer=<id>` names the issuer; a site of several issuers without it (and without a remembered choice) sends the browser to `/_session/signin` ([0034](decisions/0034-several-issuers-per-site.md)) |
 | `/_session/signin` | GET | The sign-in page of a site of several issuers: one link for each, "Sign in with \<label\>", no script. `issuer=<id>` skips it. A site of one issuer has no page: it goes to the login at once |
 | `/_session/callback` | GET | Receive the code from the issuer |
+| `/_session/signout` | GET | The sign-out page: one button, which makes the `POST` to `/_session/logout`. Opening it ends nothing ([0054](decisions/0054-a-sign-out-page.md)) |
 | `/_session/logout` | POST | End the session. Needs CSRF headers. Answers `200 {"logout_url"}` to a request that accepts JSON, else `303` to the issuer's end-session ([0015](decisions/0015-envoy-http-mode-csrf-header-and-step-2-choices.md)) |
 | `/_session/backchannel-logout` | POST | Called by the issuer |
 | `/_session/whoami` | GET | JSON: the issuer's id (`idp`, [0035](decisions/0035-the-idp-claim.md)), subject, name, email, groups, session expiry |
@@ -279,6 +280,8 @@ The records are [0005](decisions/0005-tokens-per-api-and-issuers.md), for the ch
 ## 8. Logout
 
 The person's own logout is simple: a POST with CSRF headers deletes the session, revokes its refresh token at the issuer when the issuer has a revocation endpoint (best effort, a failure counted), clears session's two cookies and sends the browser to the issuer's end-session, also when there was no live session (with `id_token_hint` only when there was): as JSON `{"logout_url"}` for the browser helper's `fetch`, as a `303` otherwise ([0015](decisions/0015-envoy-http-mode-csrf-header-and-step-2-choices.md), [0031](decisions/0031-logout-across-hosts.md)). What each host does at a logout is in 0031. On a site of several issuers the end-session and the revocation are the session's own issuer's; without a live session it is the remembered choice's issuer, or, when the site remembers none, the browser goes back to the site ([0034](decisions/0034-several-issuers-per-site.md)).
+
+For an app with no sign-out of its own, `/_session/signout` is a page to link to ([0054](decisions/0054-a-sign-out-page.md)). It reads no session, cookie or parameter, so it is the same for everybody and a `GET` ends nothing. Its button runs the page's one script, which the CSP allows by its hash, and that script makes the `POST` above with the CSRF header and follows `logout_url`. The page cannot be framed, is not stored, and has the look of the sign-in page. A site with no sign-in has none.
 
 Logout started at the issuer arrives by back-channel logout. The issuer posts to any replica. All replicas share the store, so deleting there is enough.
 
@@ -591,6 +594,7 @@ Not yet in the suite: the API Gateway authorizer (step 5, in a real account), a 
 | The Lambda handlers, the choices of step 5 before atoom's B9 | [0030](decisions/0030-lambda-handlers-step-5-choices.md) |
 | Logout across hosts: end-session, back-channel logout, the lookup, cookies and audit | [0031](decisions/0031-logout-across-hosts.md) |
 | atoom 0.8.0: the audit transports NATS and SQS, and the AppConfig source | [0032](decisions/0032-atoom-0.8.0-transports-and-the-appconfig-source.md) |
+| A sign-out page: a button that makes the logout, for an app with no sign-out of its own | [0054](decisions/0054-a-sign-out-page.md) |
 | atoom 0.9.0, audit 0.21.0, and session's AuditCatalogue | [0036](decisions/0036-atoom-0.9.0-and-the-audit-catalogue.md) |
 | atoom 0.12.0, and sluis 1.88.3 for the sluis v1 test | [0037](decisions/0037-atoom-0.12.0.md) |
 | Several sites as tenants of one installation | [0039](decisions/0039-several-sites-as-tenants-of-one-installation.md) |
