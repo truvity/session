@@ -3,6 +3,16 @@
 What changed in session, newest first. Each entry names the pull request's step of the
 [plan](docs/design.md#16-status-and-next-steps).
 
+## Unreleased
+
+### Decision 0055: the ID token checks (proposed, built)
+
+- **Fixed:** an ID token that came with a refresh was stored unchecked. It now needs the issuer's signature, `iss`, `aud` and `exp`, the same `sub`, `aud` and `azp` as before, a current `iat` and an unchanged `auth_time`. One that fails is dropped: the session keeps the old one and takes the other new tokens, and the audit records `session.refresh` with the reason `id_token`. One that names another person ends the session, with the reason `id_token_subject`.
+- **Fixed:** a sign-in whose ID token had no `iat` was accepted. The callback now answers `400`, audit reason `id_token`.
+- **Fixed:** a sign-in whose ID token had no `sub` answered `503` with the reason `store`. It now answers `400`, audit reason `id_token`.
+- `core.Refreshed` has a new field, `IDTokenVerified`. An `Issuer` of your own must set it, or no new ID token is taken.
+- Not breaking for a deployment: no flag, key, setting, path or format changes, and the audit catalogue is as before. The authorizer and the server now read the issuer's key set at its `jwks_uri` when a refresh brings an ID token.
+
 ## v0.5.2 - 2026-12-23
 
 ### Decision 0054: a sign-out page (proposed, built)

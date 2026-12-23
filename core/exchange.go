@@ -209,7 +209,9 @@ func (c *Core) issuerOf(s *Session) (Issuer, error) {
 // freshen refreshes the sign-in access token when it ends within the skew (decision 0005: under the same lock). A refresh the
 // issuer refuses with invalid_grant (the refresh token is no longer good), or a session without a refresh token, ends the
 // session (errSessionEnded). Any other refusal (such as invalid_client, a fault of the installation, not of the person) and
-// an issuer that does not answer are outages: the session stays and the check answers 503 (decision 0016).
+// an issuer that does not answer are outages: the session stays and the check answers 503 (decision 0016). A new ID token
+// that names another person ends the session too; one that fails another check is dropped and the old one kept (decision
+// 0055).
 func (c *Core) freshen(ctx context.Context, s *Session) error {
 	if s.AccessExpiry == 0 || c.now().Add(c.rules.ExchangeSkew).Before(time.Unix(s.AccessExpiry, 0)) {
 		return nil
@@ -241,6 +243,18 @@ func (c *Core) freshen(ctx context.Context, s *Session) error {
 	}
 	if r.AccessToken == "" {
 		return errors.New("session: the issuer answered a refresh without a token")
+	}
+	// A new ID token replaces the session's only when it passes the checks of decision 0055.
+	if r.IDToken != "" {
+		switch reason := c.checkRefreshedIDToken(s, r.IDToken, r.IDTokenVerified); reason {
+		case "":
+		case reasonIDTokenSubject:
+			return end(reason)
+		default:
+			// The other tokens are taken all the same: with rotation, to drop the new refresh token would end the session.
+			c.Emit(ctx, Event{Kind: EventRefreshFailed, Subject: s.Subject, Issuer: s.Issuer, Reason: reason})
+			r.IDToken = ""
+		}
 	}
 	apply := func(rec *Record) {
 		rec.AccessToken = r.AccessToken

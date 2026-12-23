@@ -50,12 +50,19 @@ type Options struct {
 	// HTTP is the client for the token endpoint; nil is a client with a 10 s timeout. The check bounds every call with its
 	// own exchange timeout as well.
 	HTTP *http.Client
+	// Verifier checks the ID token of a refresh (decision 0055). Nil makes the issuer's own from the discovery document; with
+	// TokenURL given the discovery is not read, there is no verifier, and no refreshed ID token is taken.
+	Verifier *oidc.IDTokenVerifier
 }
 
 // Client is the exchange client of one site.
 type Client struct {
 	o Options
 }
+
+// verifyTimeout bounds the check of a refreshed ID token, which may have to fetch the issuer's keys: the check that runs the
+// refresh still has to write the new tokens. A fetch that takes longer goes on and serves the next refresh.
+const verifyTimeout = time.Second
 
 // New returns the client, reading the issuer's discovery document when no token endpoint is given.
 func New(ctx context.Context, o Options) (*Client, error) {
@@ -71,6 +78,10 @@ func New(ctx context.Context, o Options) (*Client, error) {
 			return nil, fmt.Errorf("exchange: discovery of the issuer: %w", err)
 		}
 		o.TokenURL = p.Endpoint().TokenURL
+		if o.Verifier == nil {
+			// The key set is fetched with a context of its own, not of this start.
+			o.Verifier = p.VerifierContext(oidc.ClientContext(context.Background(), o.HTTP), &oidc.Config{ClientID: o.ClientID})
+		}
 	}
 	if o.TokenURL == "" {
 		return nil, errors.New("exchange: the issuer has no token endpoint")
@@ -170,7 +181,19 @@ func (c *Client) Refresh(ctx context.Context, refreshToken string) (core.Refresh
 		return core.Refreshed{}, err
 	}
 	return core.Refreshed{Token: core.Token{AccessToken: out.AccessToken, ExpiresIn: seconds(out.ExpiresIn)},
-		RefreshToken: out.RefreshToken, IDToken: out.IDToken}, nil
+		RefreshToken: out.RefreshToken, IDToken: out.IDToken, IDTokenVerified: c.verified(ctx, out.IDToken)}, nil
+}
+
+// verified says whether the ID token passes the issuer's verifier: signature, iss, aud for the client and exp. A failure is
+// not an error of the refresh: the core keeps the old ID token (decision 0055).
+func (c *Client) verified(ctx context.Context, idToken string) bool {
+	if idToken == "" || c.o.Verifier == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, verifyTimeout)
+	defer cancel()
+	_, err := c.o.Verifier.Verify(ctx, idToken)
+	return err == nil
 }
 
 func seconds(n int64) time.Duration {

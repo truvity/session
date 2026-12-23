@@ -33,6 +33,7 @@ type fakeIssuer struct {
 	pars       []url.Values      // the pushed authorization requests, for the tests of several issuers
 	noPAR      bool              // the discovery document names no PAR endpoint, as sluis v1's (decision 0033)
 	key        *ecdsa.PrivateKey // signs the logout tokens of the back-channel tests; its public key is at /jwks
+	token      []byte            // the token endpoint's answer, for the tests of the callback
 }
 
 func newFakeIssuer(t *testing.T, revocation bool, status int) *fakeIssuer {
@@ -66,6 +67,12 @@ func newFakeIssuer(t *testing.T, revocation bool, status int) *fakeIssuer {
 		f.revoked = append(f.revoked, r.PostForm)
 		f.mu.Unlock()
 		w.WriteHeader(f.status)
+	})
+	mux.HandleFunc("POST /token", func(w http.ResponseWriter, _ *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(f.token)
 	})
 	mux.HandleFunc("POST /par", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()

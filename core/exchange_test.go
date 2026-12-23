@@ -33,6 +33,8 @@ type fakeIssuer struct {
 	refuseRef string // an OAuth error code for every refresh
 	down      bool
 	n         atomic.Int64
+	idToken   string // the ID token of every refresh
+	verified  bool   // what the client's verifier said of it
 }
 
 func (f *fakeIssuer) Exchange(ctx context.Context, subject, audience string) (core.Token, error) {
@@ -67,7 +69,8 @@ func (f *fakeIssuer) Refresh(_ context.Context, rt string) (core.Refreshed, erro
 	if f.down {
 		return core.Refreshed{}, errors.New("connection refused")
 	}
-	return core.Refreshed{Token: core.Token{AccessToken: "fresh-access", ExpiresIn: 5 * time.Minute}, RefreshToken: rt + "-rotated"}, nil
+	return core.Refreshed{Token: core.Token{AccessToken: "fresh-access", ExpiresIn: 5 * time.Minute}, RefreshToken: rt + "-rotated",
+		IDToken: f.idToken, IDTokenVerified: f.verified}, nil
 }
 
 func (f *fakeIssuer) subjectList() []string {

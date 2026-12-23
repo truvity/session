@@ -532,6 +532,12 @@ func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 		failed(http.StatusBadRequest, "id_token")
 		return
 	}
+	// The library requires neither sub nor iat, and OpenID Connect Core section 2 requires both. A missing iat is the zero
+	// time, which is before 1970.
+	if idt.Subject == "" || idt.IssuedAt.Unix() <= 0 {
+		failed(http.StatusBadRequest, "id_token")
+		return
+	}
 	var cl idClaims
 	if err := idt.Claims(&cl); err != nil {
 		failed(http.StatusBadRequest, "id_token")

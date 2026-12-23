@@ -45,6 +45,9 @@ type Refreshed struct {
 	Token
 	RefreshToken string
 	IDToken      string
+	// IDTokenVerified says that the client checked IDToken with the issuer's verifier: signature, iss, aud for the client and
+	// exp. An ID token that it does not vouch for is never stored (decision 0055).
+	IDTokenVerified bool
 }
 
 // RefusedError is an issuer's refusal: an OAuth error answer of its token endpoint (RFC 6749 section 5.2, RFC 8693 section
@@ -113,7 +116,7 @@ const (
 	EventBackChannelLogout EventKind = "back-channel-logout"
 	EventDenied            EventKind = "denied"
 	EventExchange          EventKind = "token-exchange" // Reason empty when a token was issued, else why not
-	EventRefreshFailed     EventKind = "refresh-failed" // the sign-in token could not be refreshed; the session ended
+	EventRefreshFailed     EventKind = "refresh-failed" // the refresh failed, wholly or for the ID token; Reason says which
 	EventBearer            EventKind = "bearer"         // a bearer token (decision 0040); Reason is why it was refused, empty when accepted
 )
 
