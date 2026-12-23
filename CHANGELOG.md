@@ -3,7 +3,7 @@
 What changed in session, newest first. Each entry names the pull request's step of the
 [plan](docs/design.md#16-status-and-next-steps).
 
-## Unreleased
+## v0.5.3 - 2026-12-24
 
 ### Decision 0055: the ID token checks (proposed, built)
 
