@@ -3,6 +3,23 @@
 What changed in session, newest first. Each entry names the pull request's step of the
 [plan](docs/design.md#16-status-and-next-steps).
 
+## Unreleased
+
+### Upgrade: atoom 0.22.2
+
+Not breaking for a deployment: the flags, the keys, the store layout, the formats of a ring's item, a sealed record and a wrapped pair, and the audit catalogue do not change. This release and v0.5.2 can serve side by side during a rolling restart, and going back to v0.5.2 is safe.
+
+- Every `github.com/truvity/atoom` module that session uses moves from v0.21.0 to v0.22.2. `github.com/truvity/audit/emitter` stays at 0.21.0.
+- A replica whose clock is behind keeps signing at the turn of the generation: it signs with the earlier pair until the next one starts on its own clock, and that pair stays `active` for 5 seconds after its generation ends.
+- A revoked key takes less room in its ring's item, so revocations can no longer fill it and stop later writes. Entries revoked before the upgrade keep what they had.
+  - `session ring show` prints `-` as the slot of a revoked key.
+  - A revoked wrapped pair leaves the ring 5 seconds after its generation ends, with a `session.signing-key` record of the change `forgotten`.
+  - `session ring revoke` of a kid that the ring does not hold is refused (`resource_exhausted`, reason `ring`) once the ring holds 256 such kids.
+- A revocation whose ring write fails still reaches the seal block of the running process. It still answers with an error: run it again.
+- A policy document with a number too large for a 64-bit float is refused.
+- A key driver that runs as its own process is upgraded separately. From 0.22.2 its `--purposes` file is read strictly (no member twice or in another case; what `session purposes` prints passes), and `atoom-key-software` locks its memory: it needs `RLIMIT_MEMLOCK` unlimited or `CAP_IPC_LOCK`, or a host with no swap.
+- Tests: `just test-socket-drivers` runs atoom's 0.22.2 store and key driver images (before: 0.15.0), the key driver with an unlimited memory lock.
+
 ## v0.5.2 - 2026-12-23
 
 ### Decision 0054: a sign-out page (proposed, built)
