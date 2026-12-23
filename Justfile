@@ -12,11 +12,11 @@ nats_image := "nats:2.15.2-alpine@sha256:afae2fdbe2e326c65e1246cb83b9d05d3191887
 sluis_v1_image := "ghcr.io/truvity/sluis/sluis:1.88.3@sha256:58eaee7d9dd58d13c700f7de3522d5d45aa90c747eec7ac3807abbbcb1295b2c"
 dynamodb_image := "amazon/dynamodb-local@sha256:6ada631ec7aa5fc83446855eb17233e3dad184fec47477e8140c6c569cfe0c86"
 # The drivers of the off-node proof (decision 0044): rqlite as atoom pins it for its own tests (v10.6.6), and atoom's own images of the rqlite
-# store and the software key driver, release 0.15.0 (the digests are atoom's release-images.txt). They are the thin mains that a tier-0 core
+# store and the software key driver, release 0.22.2 (the digests are atoom's release-images.txt). They are the thin mains that a tier-0 core
 # node runs as processes beside session.
 rqlite_image := "rqlite/rqlite:10.6.6@sha256:e98baaf915dcbb0abb43f6ef0c1ba7c1dc35efb3d0e63ecd42f313f7fecb7f0d"
-atoom_store_rqlite_image := "ghcr.io/truvity/atoom-store-rqlite:0.15.0@sha256:0a0016e078696dea64abc8b58203d904d7236d43cbac8ec27906e7d7a4f6cb98"
-atoom_key_software_image := "ghcr.io/truvity/atoom-key-software:0.15.0@sha256:66b64bd9032bbcba1c79a60f7a3378f3f844eee6967b014388ddbea1dd6dbac6"
+atoom_store_rqlite_image := "ghcr.io/truvity/atoom-store-rqlite:0.22.2@sha256:7e972e0863d4138d0d434454ed4c21c4e672cda9a2368e06b3096292ae6d6977"
+atoom_key_software_image := "ghcr.io/truvity/atoom-key-software:0.22.2@sha256:21ec858158a0679acac6d5dbdf2aa511eaacbde6f77875396ee972df9dda9d9e"
 
 default:
     @just --list
@@ -222,7 +222,8 @@ test-socket-drivers:
     echo "rqlite: three voters, the leader is $leader, the store driver is on $node"
     docker run -d --rm --label "session-test=$net" --name "$net-store" --network "$net" --user "$me" -v "$work/run:/run/atoom" \
       {{ atoom_store_rqlite_image }} serve --socket /run/atoom/store.sock --rqlite-url "http://$node:4001" --namespace durable >/dev/null
-    docker run -d --rm --label "session-test=$net" --name "$net-key" --network "$net" --user "$me" -v "$work/run:/run/atoom" \
+    # The key driver hardens its process and locks its memory (atoom's record 0049): without the limit it does not start on a host with swap.
+    docker run -d --rm --label "session-test=$net" --name "$net-key" --network "$net" --user "$me" --ulimit memlock=-1:-1 -v "$work/run:/run/atoom" \
       -v "$work/keys:/var/lib/atoom-keys" -v "$work/purposes.json:/etc/atoom/purposes.json:ro" \
       {{ atoom_key_software_image }} serve --socket /run/atoom/key.sock --state-dir /var/lib/atoom-keys --purposes /etc/atoom/purposes.json >/dev/null
     for _ in $(seq 1 120); do [ -S "$work/run/store.sock" ] && [ -S "$work/run/key.sock" ] && break; sleep 0.5; done

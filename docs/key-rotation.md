@@ -97,8 +97,8 @@ Readers' copies of the JWKS may hold the revoked key for up to `max-age` (300 se
 
 Run it where `session serve` runs, with the same image, role and flags: in the session container, or as a one-off job of the same image and service account. It needs no listener. The serve-only flags (`--listen`, `--check-grpc`, `--check-http`, `--check-nginx`, `--admin`) are accepted and ignored. It needs `--root-installation` and `--root-key`, because it builds the same token block as `serve`.
 
-- `session ring show [flags]` prints each ring: the purpose, the slot (`-` for a wrapped pair), the generation, the state, since when (UTC), whether this node signs with the key, and the kid. A ring whose node holds no active key says so: nothing of that purpose signs.
-- `session ring revoke --purpose PURPOSE --kid KID [flags]` revokes one key, at once and for good. It refuses a purpose without a ring and a kid that is not one. A kid the ring does not hold yet is recorded too, so that key never joins.
+- `session ring show [flags]` prints each ring: the purpose, the slot (`-` for a wrapped pair and for a revoked key), the generation, the state, since when (UTC), whether this node signs with the key, and the kid. A ring whose node holds no active key says so: nothing of that purpose signs.
+- `session ring revoke --purpose PURPOSE --kid KID [flags]` revokes one key, at once and for good. It refuses a purpose without a ring and a kid that is not one. A kid the ring does not hold yet is recorded too, so that key never joins; a ring keeps at most 256 of these and then refuses another (`resource_exhausted`, reason `ring`). A revoked wrapped pair leaves the ring, with the change `forgotten`, 5 seconds after its generation ends.
 
 Each change of a ring, whichever instance or command made it, is one security-audit record of the action `session.signing-key` (API Activity, activity "Key Ring"): the site, the purpose, the kid, the change (`joined`, `activated`, `retired`, `dropped`, `forgotten`, `revoked`), and the state after it. `session ring revoke` sends its record through the audit switch before it exits. A pair that `session mint` makes is not audited (above).
 
