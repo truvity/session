@@ -2,7 +2,7 @@
 
 The single login component of an installation: it signs people in at their browsers, and it accepts the access tokens of callers that have no browser, for every site of the installation, behind Envoy Gateway, nginx or AWS API Gateway.
 
-The latest release is v0.5.2 (2026-12-23). The [changelog](CHANGELOG.md) lists every release.
+The latest release is v0.5.3 (2026-12-24). The [changelog](CHANGELOG.md) lists every release.
 
 ## Why session exists
 
@@ -104,7 +104,7 @@ A shape is the consumer's wiring of atoom's drivers, not an atoom feature. Where
 
 | State | What |
 | --- | --- |
-| Built, released by v0.5.2 (2026-12-23) | Browser sessions, the exchange client and the identity header, Envoy (gRPC and HTTP), nginx and Lambda authorizer adapters, several issuers per site, daily signing pairs wrapped under one root key on AWS KMS, made by `session mint` and opened in memory by `session serve` (0052, since v0.5.0), the audit emitter, the conformance suite; bearer callers beside browsers (0040) and verify-only issuers; several sites per installation and `session site erase` (0039); no configuration is signed (0051); the store and the keys over a socket and `session purposes` (0044); the level-1 generator and its five small settings (0043); a back-channel logout that is safe to retry (0053); a sign-out page (0054). On `master` and not yet released: the checks of the ID token of a sign-in and of a refresh (0055), atoom 0.22.2. The [changelog](CHANGELOG.md) lists each release |
+| Built, released by v0.5.3 (2026-12-24) | Browser sessions, the exchange client and the identity header, Envoy (gRPC and HTTP), nginx and Lambda authorizer adapters, several issuers per site, daily signing pairs wrapped under one root key on AWS KMS, made by `session mint` and opened in memory by `session serve` (0052, since v0.5.0), the audit emitter, the conformance suite; bearer callers beside browsers (0040) and verify-only issuers; several sites per installation and `session site erase` (0039); no configuration is signed (0051); the store and the keys over a socket and `session purposes` (0044); the level-1 generator and its five small settings (0043); a back-channel logout that is safe to retry (0053); a sign-out page (0054). On `master` and not yet released: the checks of the ID token of a sign-in and of a refresh (0055), atoom 0.22.2. The [changelog](CHANGELOG.md) lists each release |
 | Planned | The generator writing verify-only entries for a `jwt` provider that is no login issuer; the deployment's row kind for an installation of several sites; the demo's entry pages; a browser login for an ephemeral test host (a host-pattern site, development only); the run on a core node; a real-account Lambda run; the asks of atoom ([design, section 16](docs/design.md#16-status-and-next-steps)) |
 
 `core/` is the session core, the block of [0009](docs/decisions/0009-session-core-block.md); it stays in `session` unless a second consumer of browser sessions appears. `spike/` holds throwaway prototype code from the first spike and the fit spike.
