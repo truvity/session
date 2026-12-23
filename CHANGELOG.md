@@ -3,7 +3,7 @@
 What changed in session, newest first. Each entry names the pull request's step of the
 [plan](docs/design.md#16-status-and-next-steps).
 
-## Unreleased
+## v0.5.2 - 2026-12-23
 
 ### Decision 0054: a sign-out page (proposed, built)
 
