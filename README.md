@@ -142,7 +142,7 @@ atoom is pinned to its release 0.22.2 in `go.mod`, one version for every atoom m
 ## Documents
 
 - [Design](docs/design.md): purpose, shapes, behaviour contract, flows, the use of atoom, site file, repository contents, threat model, status and open questions.
-- [Decision records](docs/decisions/README.md): one record for each subject (0017 is reserved; 0046 to 0048 have no record), with the table that maps the old numbers.
+- [Decision records](docs/decisions/README.md): one record for each subject (0017 is reserved; 0046 and 0048 have no record), with the table that maps the old numbers.
 - [Installing](docs/install.md): for operators, what an installation needs, Envoy, Envoy Gateway, nginx and other proxies, the first mint, and switching the policy of a live route.
 - [For an app behind session](docs/apps.md): `whoami`, the sign-out contract with front-end code, and verifying the identity header.
 - [Replacing oauth2-proxy](docs/replacing-oauth2-proxy.md): feature by feature, what differs, and the order of the move.
