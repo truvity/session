@@ -58,7 +58,9 @@ services:
     user: "0"
     entrypoint: [sh, -c]
     command:
+      # Made once: `compose run` starts this service again, and the gateway keeps the certificate it first read.
       - >
+        test -s /tls/cert.pem ||
         openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 7 -subj /CN=app.localhost
         -addext subjectAltName=DNS:app.localhost -keyout /tls/key.pem -out /tls/cert.pem && chmod 644 /tls/*.pem
     volumes:
@@ -175,6 +177,8 @@ services:
     init: true
     entrypoint: [/headless-shell/headless-shell, --no-sandbox, --use-gl=angle, --use-angle=swiftshader,
                  --remote-debugging-address=127.0.0.1, --remote-debugging-port=9222,
+                 # A throwaway profile: never the password store of the machine.
+                 --password-store=basic,
                  # The gateway's certificate is made for this run and signed by nobody.
                  --ignore-certificate-errors, "about:blank"]
     healthcheck:
