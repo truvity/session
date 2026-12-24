@@ -10,7 +10,7 @@ import (
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	storev1 "github.com/truvity/atoom/store/gen/atoom/store/v1alpha1"
+	storev1 "atoom.id/store/gen/atoom/store/v1alpha1"
 )
 
 // The route mode exchange (design section 7, decisions 0005 and 0016). For a route that names an API audience, the check puts

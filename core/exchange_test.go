@@ -16,7 +16,7 @@ import (
 
 	"connectrpc.com/connect"
 
-	storev1 "github.com/truvity/atoom/store/gen/atoom/store/v1alpha1"
+	storev1 "atoom.id/store/gen/atoom/store/v1alpha1"
 
 	"github.com/truvity/session/core"
 )

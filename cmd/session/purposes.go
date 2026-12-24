@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/truvity/atoom/key/purpose"
+	"atoom.id/key/purpose"
 
 	"github.com/truvity/session/core"
 	"github.com/truvity/session/internal/sealer"

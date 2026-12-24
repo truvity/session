@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/truvity/atoom/common/harden"
+	"atoom.id/common/harden"
 )
 
-// The process hardening of atoom's record 0049 (github.com/truvity/atoom/common/harden): a process that holds keys, or opens them,
+// The process hardening of atoom's record 0049 (atoom.id/common/harden): a process that holds keys, or opens them,
 // is closed to dumps and ptrace, writes no core file, serves no debug endpoint and keeps its memory out of swap. `session serve`
 // takes the steps after its flags are parsed and checked and before anything is read: the site file, the policy, a key, the store
 // (atoom's record 0049 asks for the first thing in main; the flags are the only thing that comes first, and they read nothing). A

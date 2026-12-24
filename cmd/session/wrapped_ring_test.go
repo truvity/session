@@ -11,7 +11,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/go-jose/go-jose/v4"
 
-	tokenv1 "github.com/truvity/atoom/blocks/token/gen/atoom/token/v1alpha1"
+	tokenv1 "atoom.id/blocks/token/gen/atoom/token/v1alpha1"
 
 	"github.com/truvity/session/core"
 	"github.com/truvity/session/internal/signin"

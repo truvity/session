@@ -9,10 +9,10 @@ import (
 	natsgo "github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
-	"github.com/truvity/atoom/common/call"
-	"github.com/truvity/atoom/transport/gen/atoom/transport/v1alpha1/transportv1alpha1connect"
-	natstransport "github.com/truvity/atoom/transport/nats"
-	sqstransport "github.com/truvity/atoom/transport/sqs"
+	"atoom.id/common/call"
+	"atoom.id/transport/gen/atoom/transport/v1alpha1/transportv1alpha1connect"
+	natstransport "atoom.id/transport/nats"
+	sqstransport "atoom.id/transport/sqs"
 
 	"github.com/truvity/session/internal/atoomx"
 )

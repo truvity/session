@@ -6,11 +6,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/truvity/atoom/common/call"
-	"github.com/truvity/atoom/key/awskms"
-	"github.com/truvity/atoom/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
-	"github.com/truvity/atoom/key/purpose"
-	"github.com/truvity/atoom/key/route"
+	"atoom.id/common/call"
+	"atoom.id/key/awskms"
+	"atoom.id/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
+	"atoom.id/key/purpose"
+	"atoom.id/key/route"
 )
 
 // The key drivers session can run for a purpose (design section 9, decision 0019). Which one holds each purpose is a start-up

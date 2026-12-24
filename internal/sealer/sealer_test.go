@@ -10,9 +10,9 @@ import (
 
 	"connectrpc.com/connect"
 
-	"github.com/truvity/atoom/blocks/seal"
-	"github.com/truvity/atoom/key/awskms"
-	keyv1 "github.com/truvity/atoom/key/gen/atoom/key/v1alpha1"
+	"atoom.id/blocks/seal"
+	"atoom.id/key/awskms"
+	keyv1 "atoom.id/key/gen/atoom/key/v1alpha1"
 
 	"github.com/truvity/session/core"
 	"github.com/truvity/session/internal/atoomx"

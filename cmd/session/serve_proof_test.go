@@ -19,11 +19,12 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/aws/aws-sdk-go-v2/service/kms/types"
+	"github.com/aws/smithy-go"
 	"github.com/go-jose/go-jose/v4"
 
-	"github.com/truvity/atoom/common/harden"
+	"atoom.id/common/harden"
 
-	tokenv1 "github.com/truvity/atoom/blocks/token/gen/atoom/token/v1alpha1"
+	tokenv1 "atoom.id/blocks/token/gen/atoom/token/v1alpha1"
 
 	"github.com/truvity/session/core"
 	"github.com/truvity/session/internal/kmstest"
@@ -448,24 +449,32 @@ func kids(set *jose.JSONWebKeySet) []string {
 }
 
 // When the root refuses to open a generation, the service says so at ERROR with the site, the purpose and the generation: whether
-// the blob does not open (an invalid ciphertext) or KMS refuses the call (an access denial, which the awskms driver reports as
-// the port's internal refusal). A signature fails in both, and what the log names is the generation of the encryption context.
+// the blob does not open (an invalid ciphertext), KMS refuses the driver's role (an access denial, which the awskms driver
+// reports as permission_denied) or the call fails for another cause. A signature fails in each, never as permission_denied, and
+// what the log names is the generation of the encryption context. A refused or failed call is unavailable to the signer's
+// caller; a blob that does not open is a ring item that does not hold together, internal.
 func TestServeLogsARefusedDecryptOfAGeneration(t *testing.T) {
 	for name, tc := range map[string]struct {
-		err  error
-		kind string
-		code string
+		err    error
+		kind   string
+		code   string
+		signed connect.Code
 	}{
-		"invalid ciphertext": {&types.InvalidCiphertextException{Message: new("the ciphertext is not valid")}, "invalid_ciphertext", "invalid_argument"},
-		"access denied":      {errors.New("AccessDeniedException: the role may not decrypt under the key"), "refused", "internal"},
+		"invalid ciphertext": {&types.InvalidCiphertextException{Message: new("the ciphertext is not valid")}, "invalid_ciphertext", "invalid_argument", connect.CodeInternal},
+		"access denied":      {accessDenied(), "access_denied", "permission_denied", connect.CodeUnavailable},
+		"another failure":    {errors.New("the call failed"), "refused", "internal", connect.CodeUnavailable},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a := startOneSite(t)
 			s := a.sites[0]
 			logs := captureLog(t)
 			activeKMS.Fail(kmstest.OpDecrypt, 100, tc.err)
-			if _, err := s.ident.Sign(t.Context(), map[string]any{"sub": "x"}); err == nil {
+			_, err := s.ident.Sign(t.Context(), map[string]any{"sub": "x"})
+			if err == nil {
 				t.Fatal("the identity header was signed although the root refused every Decrypt")
+			}
+			if got := connect.CodeOf(err); got != tc.signed {
+				t.Errorf("the refused signature is %s, want %s: %v", got, tc.signed, err)
 			}
 			var want string
 			for _, c := range activeKMS.RootCalls() {
@@ -493,5 +502,40 @@ func TestServeLogsARefusedDecryptOfAGeneration(t *testing.T) {
 				t.Errorf("the generation %q is not a number", r.attrs["generation"])
 			}
 		})
+	}
+}
+
+// accessDenied is what the AWS SDK fails with when KMS refuses the role.
+func accessDenied() error {
+	return &smithy.GenericAPIError{Code: "AccessDeniedException", Message: "the role may not use the key"}
+}
+
+// A KMS access denial is the deployment's fault and not the visitor's: a signed-in request that needs the key is answered 503,
+// never 401 or 403, nothing is allowed through, and the session is still there once the key policy is right again.
+func TestARefusedKMSCallIsNotTheVisitorsMissingPermission(t *testing.T) {
+	issuer := discovery(t)
+	file := strings.Replace(siteFile("docs", "docs.example.test", issuer, ""), "mode: session", "mode: identity-header", 1)
+	a, err := installation(t, map[string]string{"site-docs": file}, "--site", "docs", "--installation", "vendor")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := a.sites[0].core
+	id, err := c.Create(t.Context(), &core.Record{Subject: "person-1", Issuer: issuer, SID: "sid-1", Claims: core.Claims{Name: "Person"},
+		IDToken: "id-token", AccessToken: "access-token"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := core.Request{Method: http.MethodGet, Host: "docs.example.test", Path: "/app",
+		Header: http.Header{"Cookie": {c.CookieName() + "=" + id}}}
+
+	activeKMS.Fail(kmstest.OpDecrypt, 100, accessDenied())
+	d := a.table.Check(t.Context(), request)
+	if d.Outcome != core.Unavailable || d.Status != http.StatusServiceUnavailable || d.Set[core.IdentityHeader] != "" {
+		t.Fatalf("the check while KMS refuses the role: %+v, want unavailable, 503 and no identity header", d)
+	}
+
+	activeKMS.Fail(kmstest.OpDecrypt, 0, nil)
+	if d := a.table.Check(t.Context(), request); d.Outcome != core.Allow || d.Set[core.IdentityHeader] == "" {
+		t.Fatalf("the check once KMS answers again: %+v", d)
 	}
 }

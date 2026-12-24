@@ -6,7 +6,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/truvity/atoom/blocks/token"
+	"atoom.id/blocks/token"
 	"github.com/truvity/audit/emitter"
 )
 

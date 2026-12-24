@@ -19,10 +19,10 @@ import (
 	"connectrpc.com/connect"
 	"github.com/go-jose/go-jose/v4"
 
-	"github.com/truvity/atoom/blocks/token"
-	tokenv1 "github.com/truvity/atoom/blocks/token/gen/atoom/token/v1alpha1"
-	"github.com/truvity/atoom/common/refusal"
-	"github.com/truvity/atoom/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
+	"atoom.id/blocks/token"
+	tokenv1 "atoom.id/blocks/token/gen/atoom/token/v1alpha1"
+	"atoom.id/common/refusal"
+	"atoom.id/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
 
 	"github.com/truvity/session/core"
 	"github.com/truvity/session/internal/sealer"

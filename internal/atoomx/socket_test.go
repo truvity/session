@@ -10,10 +10,10 @@ import (
 
 	"connectrpc.com/connect"
 
-	keyv1 "github.com/truvity/atoom/key/gen/atoom/key/v1alpha1"
-	"github.com/truvity/atoom/key/purpose"
-	"github.com/truvity/atoom/key/software"
-	"github.com/truvity/atoom/socket"
+	keyv1 "atoom.id/key/gen/atoom/key/v1alpha1"
+	"atoom.id/key/purpose"
+	"atoom.id/key/software"
+	"atoom.id/socket"
 
 	"github.com/truvity/session/internal/atoomx"
 	"github.com/truvity/session/internal/sealer"
