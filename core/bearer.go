@@ -9,6 +9,7 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -66,14 +67,56 @@ type BearerRoute struct {
 	// Scopes are advertised in the route's metadata (scopes_supported) and in its challenge (scope), for a client that has none of
 	// its own to ask the issuer for (decision 0058). The check never reads a token's scope. At most MaxBearerScopes.
 	Scopes []string
+	// Clients, when set, are the only clients whose tokens the route takes (decision 0058): each is compared exactly with the
+	// token's client_id, or its azp when it has no client_id. A token that names no client, or two different ones, is refused.
+	// Nil takes any client; an empty list is refused. At most MaxBearerClients.
+	Clients []string
 }
+
+// The bounds of a route's bearer.clients and of the client a token names: a Client ID Metadata Document's client_id is a URL.
+const (
+	MaxBearerClients = 64
+	MaxClientID      = 512
+)
+
+// ClientIDClaim is the claim of the identity header that names the calling client of a bearer (decision 0058). A browser's header
+// never has it.
+const ClientIDClaim = "client_id"
 
 // MaxBearerAudiences bounds the list form of a route's bearer audience: the most Envoy Gateway's jwt provider takes.
 const MaxBearerAudiences = 8
 
 // IsZero says that no bearer setting is made.
 func (b BearerRoute) IsZero() bool {
-	return b.Audience == "" && len(b.Audiences) == 0 && b.MaxTTL == 0 && len(b.Scopes) == 0
+	return b.Audience == "" && len(b.Audiences) == 0 && b.MaxTTL == 0 && len(b.Scopes) == 0 && b.Clients == nil
+}
+
+// allowsClient says whether the route takes a token of this client. two is that the token names two different clients.
+func (b BearerRoute) allowsClient(client string, two bool) bool {
+	return b.Clients == nil || (client != "" && !two && slices.Contains(b.Clients, client))
+}
+
+// callingClient is the client a verified token names (decision 0058): its client_id (RFC 9068), or azp when it has no client_id.
+// A claim that is there but is not a string of 1 to MaxClientID bytes names no client: it never gives way to the other one. two is
+// that the token has both and they differ.
+func callingClient(m map[string]json.RawMessage) (client string, two bool) {
+	read := func(name string) (string, bool) {
+		raw, there := m[name]
+		if !there {
+			return "", false
+		}
+		var s string
+		if json.Unmarshal(raw, &s) != nil || len(s) > MaxClientID {
+			return "", true
+		}
+		return s, true
+	}
+	id, hasID := read("client_id")
+	azp, hasAZP := read("azp")
+	if !hasID {
+		return azp, false
+	}
+	return id, hasAZP && azp != id
 }
 
 // accepted is every audience the route takes: Audience, or the list.
@@ -157,7 +200,8 @@ const (
 	bearerTTL       = "ttl"      // exp - iat over the route's cap
 	bearerNotYet    = "not_yet"  // iat or nbf in the future
 	bearerClaims    = "claims"   // sub, exp or iat missing or not what they must be
-	bearerMaxClaim  = 128        // the longest client or jti the audit record carries
+	bearerClient    = "client"   // a good token of a client the route does not list (bearer.clients)
+	bearerMaxClaim  = 128        // the longest jti the audit record carries
 )
 
 // bearerToken is a token as far as the check has judged it. The subject, client and jti are set only after the signature verified:
@@ -168,6 +212,7 @@ type bearerToken struct {
 	subject  string
 	claims   Claims
 	client   string
+	twoNames bool // the token's client_id and azp differ
 	jti      string
 	issuedAt time.Time
 	expires  time.Time
@@ -269,7 +314,7 @@ func (c *Core) verifyBearer(ctx context.Context, route Route, raw string) (t *be
 		return t, bearerClaims, nil
 	}
 	t.subject = sub
-	t.client = firstString(m, bearerMaxClaim, "client_id", "azp")
+	t.client, t.twoNames = callingClient(m)
 	t.jti = firstString(m, bearerMaxClaim, "jti")
 	if !audienceHasAny(m["aud"], route.Bearer.accepted()) {
 		return t, bearerAudience, nil
@@ -400,6 +445,12 @@ func (c *Core) bearerCheck(ctx context.Context, r Request, route Route, path, ra
 		return c.bearerRefused(route)
 	}
 	s := &Session{Record: Record{Subject: t.subject, Issuer: t.issuer, Claims: t.claims}}
+	// The list of clients (decision 0058): the token is good, so this is a 403 and not a 401, and the answer says no more than
+	// that the client is not one the route takes.
+	if !route.Bearer.allowsClient(t.client, t.twoNames) {
+		c.Emit(ctx, Event{Kind: EventBearer, Subject: t.subject, Issuer: t.issuer, Route: route.Name, Client: t.client, JTI: t.jti, Reason: bearerClient})
+		return c.deny(http.StatusForbidden, "client_not_allowed", map[string]string{"error": "client_not_allowed"})
+	}
 	if c.policy != nil {
 		res, err := c.policy.Decide(ctx, PolicyInput{Site: c.rules.Site, Route: route, Method: r.Method, Path: path,
 			Subject: s.Subject, Issuer: s.Issuer, Claims: s.Claims})
@@ -437,7 +488,7 @@ func (c *Core) bearerCheck(ctx context.Context, r Request, route Route, path, ra
 }
 
 // identityForBearer is the signed identity header for a verified bearer: the claims come from the token, not from a session, and
-// the header is the same as a browser's. The header is reused for half its life, keyed by the token's hash and the audience, in
+// the header is a browser's with one claim more, the calling client (client_id), when the token names one. The header is reused for half its life, keyed by the token's hash and the audience, in
 // this process only; the token itself is checked on every request.
 func (c *Core) identityForBearer(ctx context.Context, t *bearerToken, s *Session, route Route) (string, error) {
 	now := c.now()
@@ -447,7 +498,11 @@ func (c *Core) identityForBearer(ctx context.Context, t *bearerToken, s *Session
 	}
 	ctx, cancel := c.bound(ctx)
 	defer cancel()
-	h, err := c.identity.signer.Sign(ctx, c.IdentityClaims(s, route, now))
+	claims := c.IdentityClaims(s, route, now)
+	if t.client != "" {
+		claims[ClientIDClaim] = t.client
+	}
+	h, err := c.identity.signer.Sign(ctx, claims)
 	if err != nil {
 		return "", err
 	}

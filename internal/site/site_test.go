@@ -1,6 +1,7 @@
 package site_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -221,6 +222,40 @@ func TestBadBearerSettingsAreRefused(t *testing.T) {
 	}
 	for name, text := range cases {
 		if _, err := site.Parse([]byte(text)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// bearer.scopes and bearer.clients (decision 0058). A clients key that is there is a list that restricts: empty or with no value
+// it is refused, never read as "any client".
+func TestBearerScopesAndClients(t *testing.T) {
+	with := func(extra string) string {
+		return bearerFile(strings.Replace(bothRoute, "max_ttl: 5m", "max_ttl: 5m"+extra, 1))
+	}
+	f, err := site.Parse([]byte(with("\n      scopes: [openid, tools]\n      clients:\n        - https://clients.example.test/agent.json\n        - robot-cli")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, _ := f.Rules()
+	var found bool
+	for _, rt := range r.Routes {
+		if rt.Callers != "" {
+			found = true
+			if !slices.Equal(rt.Bearer.Scopes, []string{"openid", "tools"}) ||
+				!slices.Equal(rt.Bearer.Clients, []string{"https://clients.example.test/agent.json", "robot-cli"}) {
+				t.Fatalf("%+v", rt.Bearer)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("no bearer route")
+	}
+	for name, extra := range map[string]string{
+		"an empty list": "\n      clients: []", "no value": "\n      clients:", "null": "\n      clients: null",
+		"a string": "\n      clients: robot-cli", "a map": "\n      clients: { a: b }", "a bad scope": "\n      scopes: [\"a b\"]",
+	} {
+		if _, err := site.Parse([]byte(with(extra))); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
