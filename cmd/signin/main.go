@@ -8,7 +8,7 @@
 //	signin version
 //
 // Every command takes --ca FILE and --resolve ADDRESS. The exit status of check and smoke is 0 when every check passed or was
-// declared blocked by the product file, 1 when one failed, 2 when one was blocked otherwise.
+// declared blocked by the product file, 1 when one failed, 2 when one was blocked otherwise or none passed.
 package main
 
 import (
@@ -19,6 +19,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"github.com/truvity/session/internal/signintool"
@@ -39,6 +40,29 @@ func main() {
 		}
 	}
 	os.Exit(code)
+}
+
+// writeSecret puts b in a new file of mode 0600 and renames it to path: an existing file's mode is not kept, and a
+// symbolic link at path is replaced, not followed.
+func writeSecret(path string, b []byte) (err error) {
+	// CreateTemp makes the file with O_EXCL and mode 0600.
+	f, err := os.CreateTemp(filepath.Dir(path), ".signin-*")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = f.Close()
+			_ = os.Remove(f.Name())
+		}
+	}()
+	if _, err = f.Write(b); err != nil {
+		return err
+	}
+	if err = f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
 }
 
 func run(ctx context.Context, args []string, w io.Writer) (int, error) {
@@ -99,7 +123,7 @@ func run(ctx context.Context, args []string, w io.Writer) (int, error) {
 		if err != nil {
 			return 1, err
 		}
-		return 0, os.WriteFile(out, b, 0o600)
+		return 0, writeSecret(out, b)
 	default:
 		t, err := signintool.Token(ctx, c, role, o)
 		if err != nil {

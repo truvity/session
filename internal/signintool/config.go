@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -20,6 +21,11 @@ import (
 type Config struct {
 	// Site is the origin of the site, https://host[:port].
 	Site string `yaml:"site"`
+	// Issuer is the identity provider that the site signs people in at. A test identity's password is sent to its origin and
+	// nowhere else.
+	Issuer string `yaml:"issuer"`
+	// Cookie is the name of the site's session cookie, __Host-<site name>.
+	Cookie string `yaml:"cookie"`
 	// API is a path that a signed-out caller gets 401 on and the identity "user" gets 200 on.
 	API string `yaml:"api"`
 	// Change is a path that takes a POST from a signed-in person: the CSRF check.
@@ -50,11 +56,14 @@ type Identity struct {
 type Button struct {
 	Page     string `yaml:"page"`
 	Selector string `yaml:"selector"`
+	// Request is the path of the call that the click makes.
+	Request string `yaml:"request"`
 }
 
 // TokenClient is a public client of the realm with the authorization code flow and PKCE.
 type TokenClient struct {
-	Issuer   string `yaml:"issuer"`
+	// Issuer is the realm of the client; the product file's issuer when empty.
+	Issuer   string `yaml:"issuer,omitempty"`
 	Client   string `yaml:"client"`
 	Redirect string `yaml:"redirect"`
 	// Route is a path of the site that takes the token as a bearer, for the check of it. Optional.
@@ -85,13 +94,16 @@ func Load(path string) (*Config, error) {
 	return Parse(raw)
 }
 
+// quoted is what a YAML error copies out of the file, which may be a password.
+var quoted = regexp.MustCompile("(?s)`.*`|'.*'")
+
 // Parse checks a product's file.
 func Parse(raw []byte) (*Config, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	dec.KnownFields(true)
 	var c Config
 	if err := dec.Decode(&c); err != nil {
-		return nil, fmt.Errorf("the product file: %w", err)
+		return nil, errors.New("the product file: " + quoted.ReplaceAllString(err.Error(), "[value]"))
 	}
 	var extra yaml.Node
 	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
@@ -102,13 +114,8 @@ func Parse(raw []byte) (*Config, error) {
 		return nil, fmt.Errorf("the product file: site: %w", err)
 	}
 	c.Site = origin
-	for name, p := range map[string]string{"api": c.API, "change": c.Change, "restricted": c.Restricted} {
-		if p == "" && name != "api" {
-			continue
-		}
-		if !strings.HasPrefix(p, "/") {
-			return nil, fmt.Errorf("the product file: %s: a path that starts with /", name)
-		}
+	if err := c.check(); err != nil {
+		return nil, fmt.Errorf("the product file: %w", err)
 	}
 	for role, id := range c.Identities {
 		if id.Password == "" && id.PasswordEnv != "" {
@@ -128,6 +135,47 @@ func Parse(raw []byte) (*Config, error) {
 		}
 	}
 	return &c, nil
+}
+
+// check refuses the addresses and paths that would send a credential, or a request, anywhere but where the file says.
+func (c *Config) check() error {
+	if err := checkBase(c.Issuer); err != nil {
+		return fmt.Errorf("issuer: %w", err)
+	}
+	if !strings.HasPrefix(c.Cookie, "__Host-") {
+		return errors.New("cookie: the name of the site's session cookie, __Host-<site name>")
+	}
+	paths := map[string]string{"api": c.API}
+	optional := func(name, p string) {
+		if p != "" {
+			paths[name] = p
+		}
+	}
+	optional("change", c.Change)
+	optional("restricted", c.Restricted)
+	if b := c.Button; b != nil {
+		paths["button.page"], paths["button.request"] = b.Page, b.Request
+	}
+	if t := c.Token; t != nil {
+		optional("token.route", t.Route)
+		if t.Issuer == "" {
+			t.Issuer = c.Issuer
+		}
+		if err := checkBase(t.Issuer); err != nil {
+			return fmt.Errorf("token.issuer: %w", err)
+		}
+	}
+	for name, p := range paths {
+		if err := checkPath(p); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	if a := c.BackChannel; a != nil {
+		if err := checkBase(a.URL); err != nil {
+			return fmt.Errorf("backchannel.url: %w", err)
+		}
+	}
+	return nil
 }
 
 // Origin is the origin of a site given as https://host or as a bare host.

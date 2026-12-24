@@ -29,10 +29,10 @@ func Login(ctx context.Context, c *Config, role, format string, o Options) ([]by
 		return nil, err
 	}
 	p := newPerson(ctx, c.Site, rt)
-	if _, err := signIn(p, id); err != nil {
+	if _, err := signIn(p, c, id); err != nil {
 		return nil, errors.New(Redact(err.Error(), c.secrets()...))
 	}
-	ck := p.sessionCookie()
+	ck := p.sessionCookie(c.Cookie)
 	if format == FormatCookie {
 		return []byte(ck.Name + "=" + ck.Value + "\n"), nil
 	}

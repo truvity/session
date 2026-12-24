@@ -19,7 +19,7 @@ var formType = http.Header{"Content-Type": {"application/x-www-form-urlencoded"}
 // accessToken is the access token of a test identity, by the authorization code flow with PKCE: the identity proves itself at
 // the provider's page, and the code is read from the redirect, which is never followed.
 func accessToken(ctx context.Context, tc *TokenClient, id Identity, rt http.RoundTripper) (string, error) {
-	pr, err := providerOf(id)
+	pr, err := providerOf(id, tc.Issuer)
 	if err != nil {
 		return "", err
 	}
@@ -34,6 +34,11 @@ func accessToken(ctx context.Context, tc *TokenClient, id Identity, rt http.Roun
 	}
 	if json.Unmarshal([]byte(d.Body), &meta) != nil || meta.Authorization == "" || meta.Token == "" {
 		return "", errors.New("the issuer's discovery document names no endpoints")
+	}
+	for name, endpoint := range map[string]string{"authorization_endpoint": meta.Authorization, "token_endpoint": meta.Token} {
+		if err := onOrigin(tc.Issuer, endpoint); err != nil {
+			return "", errors.New("the issuer's " + name + " is " + err.Error())
+		}
 	}
 	verifier, state := rand.Text()+rand.Text(), rand.Text()
 	sum := sha256.Sum256([]byte(verifier))

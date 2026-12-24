@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -40,7 +42,7 @@ func browserChecks(ctx context.Context, rep *Report, c *Config, browser string) 
 		if err := ready(); err != nil {
 			return err
 		}
-		pr, err := providerOf(user)
+		pr, err := providerOf(user, c.Issuer)
 		if err != nil {
 			return err
 		}
@@ -57,13 +59,17 @@ func browserChecks(ctx context.Context, rep *Report, c *Config, browser string) 
 		if err := chromedp.Do(own); err != nil {
 			return err
 		}
-		if tab, err = newTab(own); err != nil {
+		if tab, err = newTab(own, c.Site); err != nil {
 			return err
 		}
 		if err := tab.do(chromedp.Navigate(c.Site + c.Button.Page)); err != nil {
 			return err
 		}
 		if err := tab.wait("the login form", func() bool { return tab.has(pr.formSelector()) }); err != nil {
+			return err
+		}
+		// The password is typed only into the issuer's own form.
+		if err := formOnIssuer(c.Issuer, tab.location(), evaluate[string](tab, pr.formScript())); err != nil {
 			return err
 		}
 		if err := tab.do(pr.browser(user)...); err != nil {
@@ -81,19 +87,18 @@ func browserChecks(ctx context.Context, rep *Report, c *Config, browser string) 
 		if !signedIn {
 			return blocked("the browser is not signed in")
 		}
-		tab.forget()
+		tab.calls.forget()
 		if err := tab.do(chromedp.Click(c.Button.Selector)); err != nil {
 			return err
 		}
-		if err := tab.wait("an answer to a state-changing call of the click", func() bool { return len(tab.changes()) > 0 }); err != nil {
-			return err
+		err := tab.wait("the answer to the click's call to "+c.Button.Request, func() bool {
+			return tab.calls.settled(c.Button.Request, time.Now())
+		})
+		// A refused call says more than the wait that did not end.
+		if refused := tab.calls.judge(); refused != nil {
+			return refused
 		}
-		for _, status := range tab.changes() {
-			if status/100 != 2 {
-				return fmt.Errorf("the click's call was answered %d: a 403 here is often a call without the X-Requested-With header", status)
-			}
-		}
-		return nil
+		return err
 	})
 
 	rep.Run(CheckBrowserSignOut, func() error {
@@ -103,7 +108,7 @@ func browserChecks(ctx context.Context, rep *Report, c *Config, browser string) 
 		if !signedIn {
 			return blocked("the browser is not signed in")
 		}
-		pr, err := providerOf(user)
+		pr, err := providerOf(user, c.Issuer)
 		if err != nil {
 			return err
 		}
@@ -123,29 +128,114 @@ func browserChecks(ctx context.Context, rep *Report, c *Config, browser string) 
 	})
 }
 
-// tab is one tab and the answers to the state-changing calls its page made.
-type tab struct {
-	ctx context.Context
+// quiet is how long no call of the click may start or end before its calls are judged: a second call follows the first.
+const quiet = time.Second
 
-	mu      sync.Mutex
-	methods map[network.RequestID]string
-	status  []int
+// calls are the state-changing calls to the site's origin that the page sent after forget.
+type calls struct {
+	origin string
+
+	mu   sync.Mutex
+	all  []*call
+	open map[network.RequestID]*call
+	last time.Time
 }
 
-func newTab(ctx context.Context) (*tab, error) {
-	t := &tab{ctx: ctx, methods: map[network.RequestID]string{}}
-	err := chromedp.Listen(ctx, func(ev any) {
-		t.mu.Lock()
-		defer t.mu.Unlock()
-		switch e := ev.(type) {
-		case *network.EventRequestWillBeSent:
-			t.methods[e.RequestID] = e.Request.Method
-		case *network.EventResponseReceived:
-			if m := t.methods[e.RequestID]; m != "" && m != "GET" && m != "HEAD" && m != "OPTIONS" {
-				t.status = append(t.status, int(e.Response.Status))
-			}
+type call struct {
+	path   string
+	status int
+	failed bool
+}
+
+func newCalls(site string) (*calls, error) {
+	u, err := url.Parse(site)
+	if err != nil {
+		return nil, err
+	}
+	return &calls{origin: originOf(u), open: map[network.RequestID]*call{}}, nil
+}
+
+// event takes one network event of the page.
+func (c *calls) event(ev any, now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch e := ev.(type) {
+	case *network.EventRequestWillBeSent:
+		// A redirect is the same request again: what was sent before it is answered by it.
+		if old := c.open[e.RequestID]; old != nil && e.RedirectResponse != nil {
+			old.status, c.last = int(e.RedirectResponse.Status), now
+			delete(c.open, e.RequestID)
 		}
-	})
+		switch e.Request.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+			return
+		}
+		u, err := url.Parse(e.Request.URL)
+		if err != nil || originOf(u) != c.origin {
+			return
+		}
+		sent := &call{path: u.Path}
+		c.all, c.open[e.RequestID], c.last = append(c.all, sent), sent, now
+	case *network.EventResponseReceived:
+		if sent := c.open[e.RequestID]; sent != nil {
+			sent.status, c.last = int(e.Response.Status), now
+		}
+	case *network.EventLoadingFailed:
+		if sent := c.open[e.RequestID]; sent != nil && sent.status == 0 {
+			sent.failed, c.last = true, now
+		}
+	}
+}
+
+func (c *calls) forget() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.all, c.open = nil, map[network.RequestID]*call{}
+}
+
+// settled says that the call to path was sent, that no call is pending, and that it has been quiet since.
+func (c *calls) settled(path string, now time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	sent := false
+	for _, one := range c.all {
+		if one.status == 0 && !one.failed {
+			return false
+		}
+		sent = sent || one.path == path
+	}
+	return sent && now.Sub(c.last) >= quiet
+}
+
+// judge refuses a call that failed or was answered with anything but 2xx.
+func (c *calls) judge() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, one := range c.all {
+		if one.failed {
+			return errors.New("a call of the click got no answer: " + one.path)
+		}
+		if one.status != 0 && one.status/100 != 2 {
+			return fmt.Errorf("the click's call to %s was answered %d: a 403 here is often a call without the X-Requested-With header",
+				one.path, one.status)
+		}
+	}
+	return nil
+}
+
+// tab is one tab and the state-changing calls its page made.
+type tab struct {
+	ctx   context.Context
+	calls *calls
+}
+
+func newTab(ctx context.Context, site string) (*tab, error) {
+	seen, err := newCalls(site)
+	if err != nil {
+		return nil, err
+	}
+	t := &tab{ctx: ctx, calls: seen}
+	err = chromedp.Listen(ctx, func(ev any) { seen.event(ev, time.Now()) })
 	if err != nil {
 		return nil, err
 	}
@@ -155,18 +245,6 @@ func newTab(ctx context.Context) (*tab, error) {
 		return nil, err
 	}
 	return t, nil
-}
-
-func (t *tab) forget() {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.status = nil
-}
-
-func (t *tab) changes() []int {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return append([]int(nil), t.status...)
 }
 
 func (t *tab) do(actions ...chromedp.Action[chromedp.Void]) error {

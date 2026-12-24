@@ -65,11 +65,14 @@ type blocked string
 
 func (b blocked) Error() string { return string(b) }
 
-// Code is the exit status: 1 when a check failed, 2 when one was blocked without the product file declaring it, 0 otherwise.
+// Code is the exit status: 1 when a check failed, 2 when one was blocked without the product file declaring it or none
+// passed, 0 otherwise.
 func (r *Report) Code() int {
-	code := 0
+	code, passed := 0, false
 	for _, name := range r.order {
 		switch r.Results[name] {
+		case Pass:
+			passed = true
 		case Fail:
 			return 1
 		case Blocked:
@@ -77,6 +80,9 @@ func (r *Report) Code() int {
 				code = 2
 			}
 		}
+	}
+	if !passed {
+		return 2
 	}
 	return code
 }

@@ -45,7 +45,7 @@ func TestReportCode(t *testing.T) {
 
 func TestProductFile(t *testing.T) {
 	t.Setenv("TEST_PERSON_PASSWORD", "from-env")
-	ok := "site: https://app.example:443\napi: /api/x\nidentities:\n  user: {username: a, passwordEnv: TEST_PERSON_PASSWORD}\n"
+	ok := "site: https://app.example:443\nissuer: https://id.example/realms/demo\ncookie: __Host-app\napi: /api/x\nidentities:\n  user: {username: a, passwordEnv: TEST_PERSON_PASSWORD}\n"
 	c, err := Parse([]byte(ok))
 	if err != nil {
 		t.Fatal(err)
@@ -79,7 +79,7 @@ func TestSmokeFailsOnAnOpenSite(t *testing.T) {
 }
 
 func TestMimicIsBlocked(t *testing.T) {
-	_, err := providerOf(Identity{With: "mimic"})
+	_, err := providerOf(Identity{With: "mimic"}, "https://id.example")
 	var b blocked
 	if !errors.As(err, &b) {
 		t.Fatalf("want blocked, got %v", err)
