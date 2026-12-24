@@ -1,0 +1,8 @@
+# The same product with the button whose call has no X-Requested-With header: `signin check` must FAIL on browser-click.
+site: https://app.localhost:8443
+api: /api/x
+identities:
+  user: { username: alice, password: local-password }
+button:
+  page: /
+  selector: "#forgot"

@@ -1,0 +1,103 @@
+# The gateway of the stack: examples/envoy/envoy.yaml with the gRPC check and TLS on 8443. The product's one page is served
+# by the gateway itself, so the stack needs no product image; the check applies to it as to any route.
+admin:
+  address: { socket_address: { address: 127.0.0.1, port_value: 9901 } }
+static_resources:
+  listeners:
+  - name: site
+    address: { socket_address: { address: 0.0.0.0, port_value: 8443 } }
+    filter_chains:
+    - transport_socket:
+        name: envoy.transport_sockets.tls
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
+          common_tls_context:
+            tls_certificates:
+            - certificate_chain: { filename: /tls/cert.pem }
+              private_key: { filename: /tls/key.pem }
+      filters:
+      - name: envoy.filters.network.http_connection_manager
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+          stat_prefix: site
+          normalize_path: true
+          merge_slashes: true
+          path_with_escaped_slashes_action: REJECT_REQUEST
+          route_config:
+            name: site
+            virtual_hosts:
+            - name: site
+              domains: ["*"]
+              routes:
+              - match: { prefix: "/_session/" }
+                route: { cluster: session_signin }
+                typed_per_filter_config:
+                  envoy.filters.http.ext_authz:
+                    "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
+                    disabled: true
+              # The page: #save sends the CSRF header, #forgot does not, so that the browser check can be seen to fail.
+              - match: { path: "/" }
+                response_headers_to_add:
+                - header: { key: content-type, value: "text/html; charset=utf-8" }
+                  append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                direct_response:
+                  status: 200
+                  body:
+                    inline_string: |
+                      <!doctype html>
+                      <meta charset="utf-8">
+                      <title>Demo product</title>
+                      <button type="button" id="save">Save</button>
+                      <button type="button" id="forgot">Save, without the header</button>
+                      <script>
+                        const send = (headers) => fetch("/api/links", { method: "POST", headers });
+                        document.getElementById("save").onclick = () => send({ "X-Requested-With": "XMLHttpRequest" });
+                        document.getElementById("forgot").onclick = () => send({});
+                      </script>
+              - match: { prefix: "/" }
+                route: { cluster: product }
+          http_filters:
+          - name: envoy.filters.http.ext_authz
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthz
+              transport_api_version: V3
+              failure_mode_allow: false
+              status_on_error: { code: ServiceUnavailable }
+              allowed_headers:
+                patterns:
+                - { exact: cookie }
+                - { exact: authorization }
+                - { exact: accept }
+                - { exact: sec-fetch-mode }
+                - { exact: sec-fetch-site }
+                - { exact: origin }
+                - { exact: x-requested-with }
+              grpc_service:
+                envoy_grpc: { cluster_name: session_check }
+                timeout: 4s
+          - name: envoy.filters.http.router
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+  clusters:
+  - name: session_check
+    type: STATIC
+    connect_timeout: 1s
+    typed_extension_protocol_options:
+      envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+        "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+        explicit_http_config: { http2_protocol_options: {} }
+    load_assignment:
+      cluster_name: session_check
+      endpoints: [{ lb_endpoints: [{ endpoint: { address: { socket_address: { address: 127.0.0.1, port_value: 9001 } } } }] }]
+  - name: session_signin
+    type: STATIC
+    connect_timeout: 1s
+    load_assignment:
+      cluster_name: session_signin
+      endpoints: [{ lb_endpoints: [{ endpoint: { address: { socket_address: { address: 127.0.0.1, port_value: 8081 } } } }] }]
+  - name: product
+    type: STATIC
+    connect_timeout: 1s
+    load_assignment:
+      cluster_name: product
+      endpoints: [{ lb_endpoints: [{ endpoint: { address: { socket_address: { address: 127.0.0.1, port_value: 8082 } } } }] }]

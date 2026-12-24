@@ -26,7 +26,7 @@ default:
     @just --list
 
 # Everything CI runs.
-check: lint check-catalogue build test test-dynamodb test-nats test-keycloak test-sluis-v1 test-envoy test-nginx test-conformance test-oidf test-socket-drivers vuln
+check: lint check-catalogue build test test-dynamodb test-nats test-keycloak test-sluis-v1 test-envoy test-nginx test-conformance test-oidf test-socket-drivers test-stack vuln
 
 # Build every package. CGO is off: the binary is static.
 build:
@@ -57,6 +57,58 @@ build-image arch version:
     mkdir -p "$out"
     CGO_ENABLED=0 GOOS=linux GOARCH="{{ arch }}" go build -trimpath -ldflags "-s -w -X main.version={{ version }}" -o "$out/session" ./cmd/session
     CGO_ENABLED=0 GOOS=linux GOARCH="{{ arch }}" go build -trimpath -ldflags "-s -w" -o "$out/session-echo" ./conformance/echo/session-echo
+    CGO_ENABLED=0 GOOS=linux GOARCH="{{ arch }}" go build -trimpath -ldflags "-s -w -X main.version={{ version }}" -o "$out/signin" ./cmd/signin
+
+# With the images built from this tree: start the stack, run `signin check` with a headless browser, see that the check fails
+# on a page that forgets the CSRF header, run the other commands, see that nothing in the stack reaches another network, and
+# remove it. The other images are pinned by digest in the stack's compose file.
+# The sign-in stack of examples/stack, started and checked end to end (decision 0059).
+test-stack:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    began=$(date +%s)
+    arch=$(go env GOARCH)
+    just build-image "$arch" 0.0.0-dev
+    tag="stack-$$"
+    export COMPOSE_PROJECT_NAME="signin-$tag" SESSION_IMAGE="session:$tag" ECHO_IMAGE="session-echo:$tag" SIGNIN_IMAGE="session-signin:$tag"
+    dc() { docker compose -f examples/stack/compose.yaml "$@"; }
+    cleanup() {
+        status=$?
+        if [ "$status" -ne 0 ]; then dc --profile test logs --no-color --tail 40 || true; fi
+        dc --profile test down -v --timeout 5 >/dev/null 2>&1 || true
+        docker image rm "$SESSION_IMAGE" "$ECHO_IMAGE" "$SIGNIN_IMAGE" >/dev/null 2>&1 || true
+    }
+    trap cleanup EXIT
+    docker build -q --platform "linux/$arch" -t "$SESSION_IMAGE" -f deploy/image/Dockerfile dist/image >/dev/null
+    docker build -q --platform "linux/$arch" -t "$ECHO_IMAGE" -f deploy/echo/Dockerfile dist/image >/dev/null
+    docker build -q --platform "linux/$arch" -t "$SIGNIN_IMAGE" -f deploy/signin/Dockerfile dist/image >/dev/null
+    built=$(date +%s)
+    dc --profile test pull -q --policy missing
+    pulled=$(date +%s)
+    dc up -d --wait --wait-timeout 300 gateway browser
+    up=$(date +%s)
+    flags=(--ca /tls/cert.pem)
+    echo "== check"
+    dc --profile test run --rm test check --config /etc/signin/signin.yaml --browser http://127.0.0.1:9222 "${flags[@]}"
+    echo "== check of a page that forgets the header: it must fail"
+    code=0
+    out=$(dc --profile test run --rm test check --config /etc/signin/forgot.yaml --browser http://127.0.0.1:9222 "${flags[@]}") || code=$?
+    echo "$out"
+    if [ "$code" != 1 ] || ! grep -q '^FAIL    browser-click' <<<"$out"; then echo "the missing header was not caught (exit $code)" >&2; exit 1; fi
+    echo "== smoke, login, token"
+    dc --profile test run --rm test smoke "${flags[@]}" --api /api/x https://app.localhost:8443
+    dc --profile test run --rm test login --config /etc/signin/signin.yaml "${flags[@]}" --out /tmp/state.json
+    dc --profile test run --rm test token --config /etc/signin/signin.yaml "${flags[@]}" >/dev/null
+    echo "== no way out"
+    [ "$(docker network inspect "${COMPOSE_PROJECT_NAME}_closed" --format '{{{{.Internal}}')" = true ]
+    for url in https://kms.eu-west-1.amazonaws.com https://1.1.1.1; do
+        if dc exec -T probe curl -s -o /dev/null --max-time 5 "$url"; then echo "the stack reached $url" >&2; exit 1; fi
+        echo "not reached: $url"
+    done
+    end=$(date +%s)
+    summary="build $((built - began)) s, pull $((pulled - built)) s, start to healthy $((up - pulled)) s, checks $((end - up)) s, total $((end - began)) s"
+    echo "test-stack: $summary"
+    if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then echo "Sign-in stack: $summary" >>"$GITHUB_STEP_SUMMARY"; fi
 
 # The unit tests: no container, no network. The store is the in-process test double. Verbose, so that a skip shows its reason.
 test:
