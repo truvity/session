@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -177,14 +178,28 @@ func checkRecords(t *testing.T, text string, names, actions []string) {
 	}
 }
 
+// handedOut holds the ports freePort has given in this run.
+var handedOut sync.Map
+
+// freePort picks a port for a process that opens it later: a container on the host network. It is below the ephemeral range
+// and given once, so no listener of the suite's own on port 0 and no outgoing connection takes it in the meantime. A port
+// asked of the kernel and closed again can be handed to the next listener, and the container then exits.
 func freePort(t *testing.T) int {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for range 1000 {
+		port := 10000 + rand.IntN(10000) //nolint:gosec // G404: a test's port, not a secret
+		if _, used := handedOut.LoadOrStore(port, true); used {
+			continue
+		}
+		l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+		if err != nil {
+			continue
+		}
+		_ = l.Close()
+		return port
 	}
-	defer func() { _ = l.Close() }()
-	return l.Addr().(*net.TCPAddr).Port
+	t.Fatal("no free port")
+	return 0
 }
 
 func serveOn(t *testing.T, h http.Handler) int {
