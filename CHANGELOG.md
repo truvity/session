@@ -3,6 +3,14 @@
 What changed in session, newest first. Each entry names the pull request's step of the
 [plan](docs/design.md#16-status-and-next-steps).
 
+## Unreleased
+
+### Decision 0056: the OpenID Foundation's relying-party test plans (proposed, built)
+
+- Tests: `just test-oidf`, and a job of the same name in CI, runs the client test plans of the OpenID Foundation conformance suite (release v5.3.6, its own server, pinned by digest) against session: the sign-in, the refresh, back-channel and RP-initiated logout, and the authorization response over PAR. It is not a certification.
+- One difference is recorded and left as it is: a logout token signed by a key of the issuer with an advertised algorithm other than the one of its ID tokens is accepted.
+- Not breaking: no change of the service.
+
 ## v0.5.3 - 2026-12-24
 
 ### Decision 0055: the ID token checks (proposed, built)
