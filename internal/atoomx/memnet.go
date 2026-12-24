@@ -6,7 +6,7 @@ package atoomx
 import (
 	"net/http"
 
-	"github.com/truvity/atoom/socket"
+	"atoom.id/socket"
 )
 
 // Mount serves h at path on an in-memory transport. It returns the http.Client that reaches it and a function that stops it.

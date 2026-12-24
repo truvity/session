@@ -10,7 +10,7 @@ import (
 
 	"connectrpc.com/connect"
 
-	tokenv1 "github.com/truvity/atoom/blocks/token/gen/atoom/token/v1alpha1"
+	tokenv1 "atoom.id/blocks/token/gen/atoom/token/v1alpha1"
 )
 
 // robotsSite is a site whose only issuer is verify-only (decision 0040, login: false): bearer callers and public routes.

@@ -3,6 +3,11 @@
 What changed in session, newest first. Each entry names the pull request's step of the
 [plan](docs/design.md#16-status-and-next-steps).
 
+## Unreleased
+
+- atoom v0.25.0, under its new module path `atoom.id` (before: v0.22.2 under `github.com/truvity/atoom`), and the emitter of `truvity/audit` v0.30.0 (before: v0.21.0), which is built on the same paths. The off-node proof runs atoom's 0.25.0 store and key drivers.
+- A KMS access denial is now `permission_denied` in atoom (before: `internal`), so `serve` logs a refused `Decrypt` of a generation with `kind=access_denied` (before: `refused`). A request that needed the key is answered 503 as before, never 401 or 403. A log alert that matched `kind=refused` for a denial matches `kind=access_denied` now.
+
 ## v0.6.0 - 2026-12-24
 
 ### Decision 0058: agents and other software as callers (proposed, built)

@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/truvity/atoom/blocks/token"
-	"github.com/truvity/atoom/blocks/token/gen/atoom/token/v1alpha1/tokenv1alpha1connect"
-	"github.com/truvity/atoom/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
-	"github.com/truvity/atoom/key/purpose"
-	"github.com/truvity/atoom/key/route"
-	"github.com/truvity/atoom/store/gen/atoom/store/v1alpha1/storev1alpha1connect"
+	"atoom.id/blocks/token"
+	"atoom.id/blocks/token/gen/atoom/token/v1alpha1/tokenv1alpha1connect"
+	"atoom.id/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
+	"atoom.id/key/purpose"
+	"atoom.id/key/route"
+	"atoom.id/store/gen/atoom/store/v1alpha1/storev1alpha1connect"
 
 	"github.com/truvity/session/core"
 	"github.com/truvity/session/internal/atoomx"

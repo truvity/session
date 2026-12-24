@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/truvity/atoom/common/harden"
+	"atoom.id/common/harden"
 )
 
 // The process hardening of atoom's record 0049 (decision 0052): `session serve` takes the steps after its flags are parsed and

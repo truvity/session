@@ -15,7 +15,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 	"google.golang.org/protobuf/proto"
 
-	transportv1 "github.com/truvity/atoom/transport/gen/atoom/transport/v1alpha1"
+	transportv1 "atoom.id/transport/gen/atoom/transport/v1alpha1"
 
 	"github.com/truvity/session/core"
 	"github.com/truvity/session/internal/audit"

@@ -43,7 +43,7 @@ import (
 	awsdynamodb "github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	awssqs "github.com/aws/aws-sdk-go-v2/service/sqs"
 
-	"github.com/truvity/atoom/transport/gen/atoom/transport/v1alpha1/transportv1alpha1connect"
+	"atoom.id/transport/gen/atoom/transport/v1alpha1/transportv1alpha1connect"
 
 	"github.com/truvity/session/core"
 	"github.com/truvity/session/internal/apigateway"

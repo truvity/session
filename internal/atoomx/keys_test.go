@@ -13,9 +13,9 @@ import (
 	"connectrpc.com/connect"
 	"github.com/go-jose/go-jose/v4"
 
-	"github.com/truvity/atoom/key/awskms"
-	keyv1 "github.com/truvity/atoom/key/gen/atoom/key/v1alpha1"
-	"github.com/truvity/atoom/key/keyid"
+	"atoom.id/key/awskms"
+	keyv1 "atoom.id/key/gen/atoom/key/v1alpha1"
+	"atoom.id/key/keyid"
 
 	"github.com/truvity/session/internal/atoomx"
 	"github.com/truvity/session/internal/kmstest"

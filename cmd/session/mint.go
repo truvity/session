@@ -14,8 +14,8 @@ import (
 
 	"connectrpc.com/connect"
 
-	"github.com/truvity/atoom/blocks/token"
-	tokenv1 "github.com/truvity/atoom/blocks/token/gen/atoom/token/v1alpha1"
+	"atoom.id/blocks/token"
+	tokenv1 "atoom.id/blocks/token/gen/atoom/token/v1alpha1"
 
 	"github.com/truvity/session/internal/sealer"
 	"github.com/truvity/session/internal/signin"

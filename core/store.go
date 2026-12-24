@@ -12,8 +12,8 @@ import (
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	commonv1 "github.com/truvity/atoom/common/gen/atoom/common/v1alpha1"
-	storev1 "github.com/truvity/atoom/store/gen/atoom/store/v1alpha1"
+	commonv1 "atoom.id/common/gen/atoom/common/v1alpha1"
+	storev1 "atoom.id/store/gen/atoom/store/v1alpha1"
 )
 
 // Errors of the store operations. Any other error is a store failure, and the check answers it with 503.

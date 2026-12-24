@@ -13,7 +13,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 
-	"github.com/truvity/atoom/common/harden"
+	"atoom.id/common/harden"
 
 	"github.com/truvity/session/internal/atoomx"
 	"github.com/truvity/session/internal/kmstest"

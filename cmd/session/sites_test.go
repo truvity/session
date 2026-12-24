@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"atoom.id/key/awskms"
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/truvity/atoom/key/awskms"
 
 	"github.com/truvity/session/core"
 	"github.com/truvity/session/internal/atoomx"
