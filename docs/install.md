@@ -1,0 +1,103 @@
+# Installing session in front of a site
+
+For operators: what an installation needs, how each kind of proxy asks session, and what to watch at the first start and at the switch of a live route. The site file is in [design, section 10](design.md#10-site-configuration), with a full example in [examples/site.yaml](../examples/site.yaml). Apps behind session are served by [apps.md](apps.md).
+
+## What an installation needs
+
+| Need | What | Where to read |
+| --- | --- | --- |
+| A site file, and a policy document if you want one | Served by `--config-dir DIR` or `--source-appconfig APP/ENV[/PROFILE]` | [design section 10](design.md#10-site-configuration), [policy.md](policy.md) |
+| A store | `--dynamodb-table NAME`, or `--store-socket PATH` for a store driver in its own process | [design section 9](design.md#9-built-on-atoom-ports-blocks-policy-audit) |
+| Keys | The wrapping key (`--key`) and the root key that wraps the signing pairs (`--root-installation`, `--root-key`) | [key-rotation.md](key-rotation.md) |
+| The signing pairs | Made by `session mint`, run by a scheduler every hour | [key-rotation.md](key-rotation.md#session-mint) |
+| An audit transport | One of `--audit-socket`, `--audit-nats`, `--audit-sqs`; `--audit-stdout` for local development | [design section 9](design.md#9-built-on-atoom-ports-blocks-policy-audit) |
+| A client at the issuer | Confidential, `private_key_jwt`, PKCE S256, no client secret | below |
+
+The image runs `session serve` as a non-root user. It needs `RLIMIT_MEMLOCK` unlimited or `CAP_IPC_LOCK`, or a node without swap, because `serve` and `mint` lock their memory and do not start otherwise.
+
+Check the site file before you deploy it: `session check --site site.yaml`.
+
+### The listeners
+
+| Flag | Default | What listens | Who calls it |
+| --- | --- | --- | --- |
+| `--listen` | `:8080` | The sign-in paths under `/_session/` | Browsers, through the proxy; the issuer (back-channel logout) |
+| `--check-grpc` | `:9001` | Envoy `ext_authz` over gRPC | Envoy |
+| `--check-http` | off | Envoy `ext_authz` over HTTP, path prefix `/check` | Envoy |
+| `--check-nginx` | off | nginx `auth_request`, paths `/auth` and `/error-page` | nginx |
+| `--admin` | `127.0.0.1:9090` | `/healthz` and `/metrics` | Probes and the metrics scraper |
+
+`--admin` listens on loopback only unless you set it. A probe or a scraper that comes from outside the pod needs `--admin :9090`. `/healthz` answers 200 while at least one site is served; with several sites, watch `session_site_up` for each.
+
+Only the proxy should reach the check listeners. Only the proxy should reach the app: a caller that reaches the app directly is not checked.
+
+### Register the client at the issuer
+
+- Redirect URI: `https://<host>/_session/callback`.
+- Post-logout redirect URI: `https://<host>/`, or what `signin.post_logout_redirect` says.
+- Back-channel logout URI: `https://<host>/_session/backchannel-logout`.
+- Client authentication: signed JWT, with the key set at `https://<host>/_session/jwks`. The issuer must be able to read that address. An issuer that cannot read a key set by URL needs `--anchor-client-assertion` ([key-rotation.md](key-rotation.md)).
+
+## The first start: mint first
+
+A new site has no signing pair until `session mint` has run once. `session serve` started before that **does not start**: it exits with an error that names the site and the purpose and says to run `session mint`. An installation of several sites does not start when any one of its served sites has no active generation.
+
+So the order is:
+
+1. The store, the keys and their grants.
+2. Run `session mint` once, and see it exit 0 with a `minted` or `nothing to mint` line for each site and purpose.
+3. Start `session serve`.
+4. Keep `mint` scheduled hourly.
+
+Where the server and the minting job are applied together, the server fails and restarts until the first mint has run. Do not wait for the next hourly run: start the job by hand.
+
+## Envoy
+
+The configuration the tests run is [examples/envoy/envoy.yaml](../examples/envoy/envoy.yaml), with both modes. What every site needs from it:
+
+- `normalize_path`, `merge_slashes` and `path_with_escaped_slashes_action: REJECT_REQUEST`, so the check sees the path the router uses;
+- a route for `/_session/` with `ext_authz` disabled, and one for `/.well-known/oauth-protected-resource` when a route takes a bearer;
+- `failure_mode_allow: false` and `status_on_error: ServiceUnavailable`;
+- `allowed_headers`: `cookie`, `authorization`, `accept`, `sec-fetch-mode`, `sec-fetch-site`, `origin`, `x-requested-with`;
+- a check timeout longer than session's store timeout plus its exchange timeout (1.5 s + 2 s by default);
+- an access log that does not print `cookie` or `authorization`.
+
+## Envoy Gateway
+
+[examples/envoy-gateway/site.yaml](../examples/envoy-gateway/site.yaml) states the same rules in Envoy Gateway's API. It has not been run in CI, so check it against your Envoy Gateway version. It is three things: an `HTTPRoute` for `/_session/` with no `SecurityPolicy`, the app's `HTTPRoute` with a `SecurityPolicy` that has `extAuth` (`failOpen: false`, `headersToExtAuth`), and a `ClientTrafficPolicy` for the path rules.
+
+Coming from Envoy Gateway's `oidc` filter, generate these from your policy: [migrating-from-envoy-gateway-oidc.md](migrating-from-envoy-gateway-oidc.md).
+
+### Changing the policy of a live route leaves it unchecked for a while
+
+**Adding or replacing the `SecurityPolicy` of a route that is serving traffic can let requests reach the backend with no check for up to about 60 seconds on each gateway pod.** Envoy Gateway puts the filter of a policy on the listener and turns it on for each route. A connection that was open before the change keeps the old listener configuration until it is drained, but follows the new routes, which name a filter it does not have. New connections are checked. A deny-by-default policy on the listener does not close this. This was observed on a running gateway; the drain time is the gateway's setting, so measure it on yours.
+
+The closed order, for an app that may be unavailable for a few minutes:
+
+1. Take the backend away: scale the app to zero, or point the route at nothing.
+2. Apply the new policy. Run `session mint` first if the site is new.
+3. Send requests without a session, marked so you can find them in the logs, until every gateway pod answers them with session's refusal.
+4. Wait longer than the drain time (90 seconds for a 60 second drain), and send them again.
+5. Bring the backend back.
+
+A rollback has the same window, so it takes the same order. An app that cannot be unavailable must accept the window or keep its own authentication until the switch is over. No way to switch with the app up has been proven here.
+
+## nginx
+
+The configuration the tests run is [examples/nginx/nginx.conf](../examples/nginx/nginx.conf). Start `session serve` with `--check-nginx`. Copy the whole of it: the path check of `$session_bad_path`, `X-Original-URI` and `X-Original-Method`, `Host $http_host`, every header session owns set on every request (so that a browser's own copy never reaches the app), and `@session_answer`, which turns session's 401 with markers into the redirect or the refusal. A check that cannot be reached is a 503.
+
+A controller that only lets you name an auth URL (such as an ingress annotation) is not enough on its own: without `@session_answer` a navigation gets a bare 401 and no redirect to sign in.
+
+One difference from Envoy: only the first `Set-Cookie` of the check's answer reaches the browser.
+
+## Other proxies
+
+session speaks three protocols: Envoy `ext_authz` (gRPC and HTTP), nginx `auth_request`, and an API Gateway Lambda authorizer. It works with any proxy that speaks `ext_authz`. It has no adapter for other forward-auth conventions, such as Traefik's `forwardAuth` or Caddy's `forward_auth`, which send the original request in other headers.
+
+session is not a reverse proxy: it answers "may this request pass?" and never carries the app's traffic.
+
+The Lambda authorizer (`session authorizer`, with `session serve` behind the Lambda Web Adapter for `/_session/`) has code and tests and has not run in a real account. It serves one site and takes no bearer routes.
+
+## Several sites, and the signing keys
+
+Several sites of one installation: [sites.md](sites.md). Rotation, revocation and the move from the old key slots: [key-rotation.md](key-rotation.md). There is no rotation to run by hand: every day has its own pair.
