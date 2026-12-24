@@ -81,6 +81,7 @@ routes:
 | `idp`, `sub` | The person. `idp` is the issuer's `id` in the site file |
 | `name`, `email` | Present when the issuer gave them |
 | `groups` | Always a list, possibly empty |
+| `client_id` | Only for a [bearer caller](agents.md) whose token names a client: the client it was given to. A browser's header never has it. Its absence does not prove a browser, because a token may name no client |
 | `iat`, `exp` | It lives 60 seconds, and one header is reused for up to 30 |
 
 The app must check all of this on every request:

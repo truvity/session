@@ -84,6 +84,17 @@ routes:
     bearer:
       audience: https://api.example.com/   # or audiences: [billing-api, https://api.example.com/] (up to 8; the token's aud must contain one)
       max_ttl: 10m             # the cap on exp - iat; at most 15m, which is the default
+  # An MCP server for AI agents (decision 0058, docs/agents.md). Because the audience is a URL of this site with a path, its
+  # metadata is at /.well-known/oauth-protected-resource/mcp, which the proxy must route to session.
+  # - name: mcp
+  #   match: { prefix: /mcp }
+  #   mode: identity-header
+  #   callers: bearer
+  #   bearer:
+  #     audience: https://app.example.com/mcp     # this site's host, written as `host` writes it
+  #     scopes: [openid]                          # advertised to the client, never checked
+  #     clients:                                  # optional: only these clients' tokens; a 403 for any other
+  #       - https://agent.example.net/client.json
   - match: { prefix: /api/ }
     mode: session
     unauthenticated: "401"
