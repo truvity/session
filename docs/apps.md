@@ -114,6 +114,22 @@ export async function person(headers) {
 }
 ```
 
+## The email header
+
+Some apps cannot verify a token and read a person from a plain request header. For them a site names one header ([record 0057](decisions/0057-an-unsigned-email-header.md)), off by default:
+
+```yaml
+email_header: x-auth-request-email
+```
+
+- Every allowed request of a signed-in person then carries the `email` claim in it. A public route sends none.
+- A person without an email gets no header, not an empty one. So does an address that is not visible ASCII or is longer than 254 bytes.
+- **An address the issuer marks `email_verified: false` is sent like any other: session does not read that claim.** If it matters, have the issuer put only verified addresses in `email`.
+- **The header is not signed.** The app believes whoever can reach it, so it must be reachable only through the proxy. An app that can verify a token uses [the identity header](#the-identity-header).
+- A caller's own `x-auth-request-email`, `x-forwarded-email` and the configured names are removed on every allow answer, on every site.
+
+The proxy has to do its part. In Envoy's HTTP mode the name must be in `allowed_upstream_headers`, or **a forged header reaches the app**. nginx sets or clears only the headers its configuration names: copy the lines of [the example](../examples/nginx/nginx.conf), with your name. The API Gateway authorizer cannot serve the setting and refuses the site file.
+
 ## An app that calls an API
 
 The app never gets the sign-in token. Give the API's path a route of mode `exchange`: session trades the session's token for one of that API's audience and puts it in `Authorization` ([design, section 7](design.md#7-per-api-tokens-rfc-8693)).

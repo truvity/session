@@ -135,6 +135,7 @@ static_resources:
                     - { exact: authorization }
                     - { exact: x-session-token }
                     - { exact: x-session-identity }
+                    - { exact: x-auth-request-email }   # only with email_header in the site file (decision 0057): the same name, always
                   allowed_client_headers:
                     patterns:
                     - { exact: location }

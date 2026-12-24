@@ -454,6 +454,7 @@ func (c *Core) bearerCheck(ctx context.Context, r Request, route Route, path, ra
 		}
 		set[IdentityHeader] = h
 	}
+	c.setEmail(set, s.Claims.Email)
 	d := allow(s, set)
 	// The metric allow/bearer counts the accepted bearers. An accepted bearer is no audit record at session: the issuer audits the
 	// token where it mints it (decision 0040, the decision of 2026-12-08). Only an issuer whose entry says `bearer.audit: accepted`
