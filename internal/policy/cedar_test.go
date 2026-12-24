@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	atpolicy "github.com/truvity/atoom/policy"
+	atpolicy "atoom.id/policy"
 
 	"github.com/truvity/session/core"
 	"github.com/truvity/session/internal/policy"

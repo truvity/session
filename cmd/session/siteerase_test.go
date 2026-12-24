@@ -12,7 +12,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/aws/aws-sdk-go-v2/aws"
 
-	storev1 "github.com/truvity/atoom/store/gen/atoom/store/v1alpha1"
+	storev1 "atoom.id/store/gen/atoom/store/v1alpha1"
 
 	"github.com/truvity/session/core"
 	"github.com/truvity/session/internal/atoomx"

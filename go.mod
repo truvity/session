@@ -5,6 +5,22 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
+	atoom.id/blocks/seal v0.25.0
+	atoom.id/blocks/token v0.25.0
+	atoom.id/common v0.25.0
+	atoom.id/key v0.25.0
+	atoom.id/key/awskms v0.25.0
+	atoom.id/key/software v0.25.0
+	atoom.id/policy v0.25.0
+	atoom.id/socket v0.25.0
+	atoom.id/source v0.25.0
+	atoom.id/source/appconfig v0.25.0
+	atoom.id/source/file v0.25.0
+	atoom.id/store v0.25.0
+	atoom.id/store/dynamodb v0.25.0
+	atoom.id/transport v0.25.0
+	atoom.id/transport/nats v0.25.0
+	atoom.id/transport/sqs v0.25.0
 	connectrpc.com/connect v1.21.1
 	github.com/aws/aws-lambda-go v1.55.1
 	github.com/aws/aws-sdk-go-v2 v1.48.0
@@ -14,6 +30,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/dynamodb v1.74.1
 	github.com/aws/aws-sdk-go-v2/service/kms v1.63.0
 	github.com/aws/aws-sdk-go-v2/service/sqs v1.53.0
+	github.com/aws/smithy-go v1.28.9
 	github.com/cedar-policy/cedar-go v1.9.3
 	github.com/chromedp/cdproto v0.159.0
 	github.com/chromedp/chromedp v0.22.0
@@ -21,23 +38,7 @@ require (
 	github.com/envoyproxy/go-control-plane/envoy v1.40.0
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/nats-io/nats.go v1.55.0
-	github.com/truvity/atoom/blocks/seal v0.22.2
-	github.com/truvity/atoom/blocks/token v0.22.2
-	github.com/truvity/atoom/common v0.22.2
-	github.com/truvity/atoom/key v0.22.2
-	github.com/truvity/atoom/key/awskms v0.22.2
-	github.com/truvity/atoom/key/software v0.22.2
-	github.com/truvity/atoom/policy v0.22.2
-	github.com/truvity/atoom/socket v0.22.2
-	github.com/truvity/atoom/source v0.22.2
-	github.com/truvity/atoom/source/appconfig v0.22.2
-	github.com/truvity/atoom/source/file v0.22.2
-	github.com/truvity/atoom/store v0.22.2
-	github.com/truvity/atoom/store/dynamodb v0.22.2
-	github.com/truvity/atoom/transport v0.22.2
-	github.com/truvity/atoom/transport/nats v0.22.2
-	github.com/truvity/atoom/transport/sqs v0.22.2
-	github.com/truvity/audit/emitter v0.21.0
+	github.com/truvity/audit/emitter v0.30.0
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/oauth2 v0.38.0
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260817212433-ac3dfec99bb1
@@ -46,6 +47,8 @@ require (
 )
 
 require (
+	atoom.id/driver v0.25.0 // indirect
+	atoom.id/strictjson v0.25.0 // indirect
 	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.9 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.12 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.12 // indirect
@@ -57,7 +60,6 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/sso v1.39.5 // indirect
 	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.44.5 // indirect
 	github.com/aws/aws-sdk-go-v2/service/sts v1.52.0 // indirect
-	github.com/aws/smithy-go v1.28.9 // indirect
 	github.com/cncf/xds/go v0.0.0-20260202195803-dba9d589def2 // indirect
 	github.com/envoyproxy/protoc-gen-validate v1.3.3 // indirect
 	github.com/go-json-experiment/json v1.27.2 // indirect
@@ -67,8 +69,6 @@ require (
 	github.com/nats-io/nuid v1.0.1 // indirect
 	github.com/planetscale/vtprotobuf v0.6.1-0.20240319094008-0393e58bdf10 // indirect
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3 // indirect
-	github.com/truvity/atoom/driver v0.22.2 // indirect
-	github.com/truvity/atoom/strictjson v0.22.2 // indirect
 	golang.org/x/crypto v0.61.0 // indirect
 	golang.org/x/exp v0.0.0-20220921023135-46d9e7742f1e // indirect
 	golang.org/x/net v0.64.0 // indirect

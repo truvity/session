@@ -9,7 +9,7 @@ import (
 	awsmiddleware "github.com/aws/aws-sdk-go-v2/aws/middleware"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 
-	"github.com/truvity/atoom/key/awskms"
+	"atoom.id/key/awskms"
 )
 
 // What atoom 0.20 leaves out, and what session adds here. The awskms driver answers the token block with the public key, the private

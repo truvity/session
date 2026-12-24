@@ -20,8 +20,8 @@ import (
 
 	"connectrpc.com/connect"
 
-	tokenv1 "github.com/truvity/atoom/blocks/token/gen/atoom/token/v1alpha1"
-	"github.com/truvity/atoom/key/awskms"
+	tokenv1 "atoom.id/blocks/token/gen/atoom/token/v1alpha1"
+	"atoom.id/key/awskms"
 
 	"github.com/truvity/session/core"
 	"github.com/truvity/session/internal/atoomx"

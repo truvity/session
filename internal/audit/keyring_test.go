@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/truvity/atoom/blocks/token"
+	"atoom.id/blocks/token"
 
 	"github.com/truvity/session/internal/audit"
 )

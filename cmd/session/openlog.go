@@ -7,9 +7,9 @@ import (
 
 	"connectrpc.com/connect"
 
-	"github.com/truvity/atoom/common/refusal"
-	keyv1alpha1 "github.com/truvity/atoom/key/gen/atoom/key/v1alpha1"
-	"github.com/truvity/atoom/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
+	"atoom.id/common/refusal"
+	keyv1alpha1 "atoom.id/key/gen/atoom/key/v1alpha1"
+	"atoom.id/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
 )
 
 // What `session serve` says when a generation does not open. The seal block opens a wrapped pair through the key port's Decrypt and
@@ -22,11 +22,14 @@ import (
 // What the port can tell apart, and so what is logged:
 //   - an invalid ciphertext (KMS's InvalidCiphertextException or IncorrectKeyException: a blob of another key, another context, or a
 //     changed blob): invalid_argument, reason blob. kind=invalid_ciphertext.
-//   - an access denial of the socket driver's guard: permission_denied. kind=access_denied.
-//   - KMS's own AccessDeniedException: the awskms driver maps it to internal, with the code in its own journal, and does not tell it
-//     from any other answer KMS does not take (a disabled key is failed_precondition). kind=refused, with the code of the port.
+//   - an access denial, of KMS (its key policy or IAM refuses the driver's role) or of the socket driver's guard: permission_denied.
+//     kind=access_denied. A key driver over a socket older than atoom 0.25.0 answers internal for a denial of KMS: kind=refused.
+//   - anything else the root does not take (a disabled key is failed_precondition): kind=refused, with the code of the port.
 //
 // An unavailable root (a throttle, a timeout) and a cancelled call are not a refusal of the root and are not logged here.
+//
+// The code is for this log only. The blocks over the port answer an access denial as unavailable, so a request that needed the key
+// is answered 503, never as a permission that its sender lacks.
 
 // openLogger is the key client with the refusals of Decrypt logged.
 type openLogger struct {

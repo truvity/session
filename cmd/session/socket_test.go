@@ -12,11 +12,11 @@ import (
 
 	"connectrpc.com/connect"
 
-	keyv1 "github.com/truvity/atoom/key/gen/atoom/key/v1alpha1"
-	"github.com/truvity/atoom/key/purpose"
-	"github.com/truvity/atoom/key/software"
-	"github.com/truvity/atoom/socket"
-	"github.com/truvity/atoom/store/gen/atoom/store/v1alpha1/storev1alpha1connect"
+	keyv1 "atoom.id/key/gen/atoom/key/v1alpha1"
+	"atoom.id/key/purpose"
+	"atoom.id/key/software"
+	"atoom.id/socket"
+	"atoom.id/store/gen/atoom/store/v1alpha1/storev1alpha1connect"
 
 	"github.com/truvity/session/core"
 	"github.com/truvity/session/internal/atoomx"

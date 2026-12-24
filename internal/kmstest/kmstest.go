@@ -36,7 +36,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 	"github.com/aws/aws-sdk-go-v2/service/kms/types"
 
-	"github.com/truvity/atoom/key/awskms"
+	"atoom.id/key/awskms"
 )
 
 // arnPrefix is the ARN prefix of the double's keys: the account of the AWS documentation's examples, never a real one.

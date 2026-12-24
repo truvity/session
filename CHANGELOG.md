@@ -5,6 +5,9 @@ What changed in session, newest first. Each entry names the pull request's step 
 
 ## Unreleased
 
+- atoom v0.25.0, under its new module path `atoom.id` (before: v0.22.2 under `github.com/truvity/atoom`), and the emitter of `truvity/audit` v0.30.0 (before: v0.21.0), which is built on the same paths. The off-node proof runs atoom's 0.25.0 store and key drivers.
+- A KMS access denial is now `permission_denied` in atoom (before: `internal`), so `serve` logs a refused `Decrypt` of a generation with `kind=access_denied` (before: `refused`). A request that needed the key is answered 503 as before, never 401 or 403. A log alert that matched `kind=refused` for a denial matches `kind=access_denied` now.
+
 ### Decision 0059: a sign-in tool and a test stack on one machine (proposed, built)
 
 - A new command, `signin`: `check`, `smoke`, `login` and `token`, for test sign-ins to a site behind session.

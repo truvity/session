@@ -12,10 +12,10 @@ import (
 	"connectrpc.com/connect"
 	"github.com/go-jose/go-jose/v4"
 
-	"github.com/truvity/atoom/blocks/token"
-	tokenv1 "github.com/truvity/atoom/blocks/token/gen/atoom/token/v1alpha1"
-	"github.com/truvity/atoom/blocks/token/gen/atoom/token/v1alpha1/tokenv1alpha1connect"
-	"github.com/truvity/atoom/key/purpose"
+	"atoom.id/blocks/token"
+	tokenv1 "atoom.id/blocks/token/gen/atoom/token/v1alpha1"
+	"atoom.id/blocks/token/gen/atoom/token/v1alpha1/tokenv1alpha1connect"
+	"atoom.id/key/purpose"
 
 	"github.com/truvity/session/core"
 	"github.com/truvity/session/internal/atoomx"

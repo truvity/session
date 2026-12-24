@@ -1,15 +1,15 @@
 package atoomx
 
 import (
-	"github.com/truvity/atoom/common/call"
-	"github.com/truvity/atoom/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
-	"github.com/truvity/atoom/key/purpose"
-	"github.com/truvity/atoom/key/software"
-	"github.com/truvity/atoom/source/appconfig"
-	"github.com/truvity/atoom/source/file"
-	"github.com/truvity/atoom/source/gen/atoom/source/v1alpha1/sourcev1alpha1connect"
-	storedyn "github.com/truvity/atoom/store/dynamodb"
-	"github.com/truvity/atoom/store/gen/atoom/store/v1alpha1/storev1alpha1connect"
+	"atoom.id/common/call"
+	"atoom.id/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
+	"atoom.id/key/purpose"
+	"atoom.id/key/software"
+	"atoom.id/source/appconfig"
+	"atoom.id/source/file"
+	"atoom.id/source/gen/atoom/source/v1alpha1/sourcev1alpha1connect"
+	storedyn "atoom.id/store/dynamodb"
+	"atoom.id/store/gen/atoom/store/v1alpha1/storev1alpha1connect"
 )
 
 // Store is a mounted store driver and its client.

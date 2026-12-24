@@ -29,11 +29,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	atpolicy "atoom.id/policy"
+	sourcev1 "atoom.id/source/gen/atoom/source/v1alpha1"
+	"atoom.id/source/gen/atoom/source/v1alpha1/sourcev1alpha1connect"
 	"connectrpc.com/connect"
 	"github.com/cedar-policy/cedar-go"
-	atpolicy "github.com/truvity/atoom/policy"
-	sourcev1 "github.com/truvity/atoom/source/gen/atoom/source/v1alpha1"
-	"github.com/truvity/atoom/source/gen/atoom/source/v1alpha1/sourcev1alpha1connect"
 
 	"github.com/truvity/session/core"
 )

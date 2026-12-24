@@ -12,7 +12,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/aws/aws-sdk-go-v2/aws"
 
-	sourcev1 "github.com/truvity/atoom/source/gen/atoom/source/v1alpha1"
+	sourcev1 "atoom.id/source/gen/atoom/source/v1alpha1"
 )
 
 // appConfigData is a small fake of the AppConfig data plane (the two operations atoom's source/appconfig calls, in their REST-JSON
