@@ -346,7 +346,7 @@ func newStand(t *testing.T, kc *kctest.Keycloak, cfgs ...standConfig) *stand {
 	c, err := core.New(core.Options{Items: items, Seal: sealer, Issuers: exchanges, Identity: identity, Audit: auditor, Policy: pol,
 		Now: func() time.Time { return time.Now().Add(time.Duration(st.ahead.Load())) },
 		Rules: core.Rules{Site: "docs", Host: st.host, Routes: standRoutes, Issuers: issuerURLs,
-			StoreTimeout: 500 * time.Millisecond}})
+			StoreTimeout: 10 * time.Second}}) // not what the suite checks: an outage here fails at once
 	if err != nil {
 		t.Fatal(err)
 	}

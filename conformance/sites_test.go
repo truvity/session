@@ -114,7 +114,7 @@ func newSitesStand(t *testing.T, kc *kctest.Keycloak) (docs, wiki *stand) {
 		}
 		c, err := core.New(core.Options{Items: items, Seal: blocks.Sealer, Issuers: map[string]core.Issuer{is.issuer: ex}, Identity: identity, Audit: auditor,
 			Rules: core.Rules{Site: name, Host: st.host, Routes: routeList, Issuers: []core.SiteIssuer{{ID: is.id, Identifier: is.issuer}},
-				StoreTimeout: 500 * time.Millisecond}})
+				StoreTimeout: 10 * time.Second}}) // not what the suite checks: an outage here fails at once
 		if err != nil {
 			t.Fatal(err)
 		}

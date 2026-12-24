@@ -58,7 +58,7 @@ func newSite(t *testing.T) *site {
 		t.Fatal(err)
 	}
 	c, err := core.New(core.Options{Items: items, Seal: seal, Issuers: map[string]core.Issuer{"https://issuer.example.test": issuer{}}, Identity: signer{}, Audit: aud, Rules: core.Rules{
-		Site: "docs", Host: "docs.example.test", StoreTimeout: 300 * time.Millisecond,
+		Site: "docs", Host: "docs.example.test", StoreTimeout: 10 * time.Second, // never what a test here checks: a short one only fails the setup on a loaded machine
 		Routes: []core.Route{
 			{Prefix: "/assets/", Mode: core.ModePublic},
 			{Prefix: "/api/billing/", Mode: core.ModeExchange, Audience: "billing"},

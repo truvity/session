@@ -38,7 +38,7 @@ func newSite(t *testing.T) *site {
 	kit := bearertest.New(t)
 	c, err := core.New(core.Options{Items: items, Seal: sealer, Issuers: map[string]core.Issuer{bearertest.Issuer: issuer{}}, Identity: signer{},
 		Bearer: kit.Verifiers(), Rules: core.Rules{
-			Site: "docs", Host: "docs.example.test", StoreTimeout: 300 * time.Millisecond,
+			Site: "docs", Host: "docs.example.test", StoreTimeout: 10 * time.Second, // never what a test here checks: a short one only fails the setup on a loaded machine
 			Issuers: []core.SiteIssuer{{ID: "corp", Identifier: bearertest.Issuer}},
 			Routes: []core.Route{
 				{Prefix: "/assets/", Mode: core.ModePublic},
