@@ -427,6 +427,23 @@ func (r Rules) validateCallers(at string, rt Route) []error {
 				at, sc, maxScope))
 		}
 	}
+	switch {
+	case rt.Bearer.Clients == nil:
+	case len(rt.Bearer.Clients) == 0:
+		errs = append(errs, fmt.Errorf("%s: bearer.clients: an empty list takes nobody: list the clients, or leave the key out for any client", at))
+	case len(rt.Bearer.Clients) > MaxBearerClients:
+		errs = append(errs, fmt.Errorf("%s: bearer.clients: at most %d", at, MaxBearerClients))
+	}
+	listed := map[string]bool{}
+	for _, cl := range rt.Bearer.Clients {
+		switch {
+		case cl == "" || len(cl) > MaxClientID || strings.ContainsAny(cl, " \t\r\n*"):
+			errs = append(errs, fmt.Errorf("%s: bearer.clients %q: an exact client id of 1 to %d characters, without white space or '*'", at, cl, MaxClientID))
+		case listed[cl]:
+			errs = append(errs, fmt.Errorf("%s: bearer.clients %q: listed twice", at, cl))
+		}
+		listed[cl] = true
+	}
 	if rt.Bearer.MaxTTL < 0 || rt.Bearer.MaxTTL > MaxBearerTTL {
 		errs = append(errs, fmt.Errorf("%s: bearer.max_ttl %s: more than 0 and at most %s", at, rt.Bearer.MaxTTL, MaxBearerTTL))
 	}

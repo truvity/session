@@ -6,6 +6,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -172,8 +173,14 @@ func TestABearerGivesTheIdentityHeaderOfABrowser(t *testing.T) {
 	if k.mem.Gets.Load() != gets {
 		t.Fatal("a bearer read the store")
 	}
-	// The browser's session was made for the issuer https://issuer.example.test too: the same person, the same claims.
-	if !jsonEqual(t, got, browser) {
+	// The browser's session was made for the issuer https://issuer.example.test too: the same person, the same claims, and one
+	// more for the bearer, the calling client (decision 0058).
+	if got[core.ClientIDClaim] != "robot-1" || browser[core.ClientIDClaim] != nil {
+		t.Fatalf("the client: bearer %v, browser %v", got[core.ClientIDClaim], browser[core.ClientIDClaim])
+	}
+	without := maps.Clone(got)
+	delete(without, core.ClientIDClaim)
+	if !jsonEqual(t, without, browser) {
 		t.Fatalf("bearer %v\nbrowser %v", got, browser)
 	}
 	for _, c := range []string{"iss", "aud", "idp", "sub", "name", "groups", "iat", "exp"} {

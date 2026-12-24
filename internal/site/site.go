@@ -167,6 +167,9 @@ type RouteBearer struct {
 	MaxTTL string `yaml:"max_ttl"`
 	// Scopes are advertised in the route's protected resource metadata and in its challenge (decision 0058); never checked.
 	Scopes []string `yaml:"scopes"`
+	// Clients are the only clients whose tokens the route takes (decision 0058): exact client ids, a Client ID Metadata
+	// Document's URL or a plain id. A node, so that a key with no value, which would read as no list, is refused as an empty one.
+	Clients yaml.Node `yaml:"clients"`
 }
 
 // Match is a route's path match: one of prefix and exact.
@@ -340,6 +343,16 @@ func (f *File) Rules() (core.Rules, error) {
 			route.Bearer.Audience = rt.Bearer.Audience
 			route.Bearer.Audiences = rt.Bearer.Audiences
 			route.Bearer.Scopes = rt.Bearer.Scopes
+			if !rt.Bearer.Clients.IsZero() {
+				list := []string{}
+				if err := rt.Bearer.Clients.Decode(&list); err != nil {
+					errs = append(errs, fmt.Errorf("%s.bearer.clients: a list of client ids: %w", at, err))
+				}
+				if list == nil {
+					list = []string{} // a key with no value: an empty list, which the rules refuse
+				}
+				route.Bearer.Clients = list
+			}
 			ttl, err := duration(at+".bearer.max_ttl", rt.Bearer.MaxTTL, 0)
 			errs = append(errs, err)
 			route.Bearer.MaxTTL = ttl
