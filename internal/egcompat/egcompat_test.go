@@ -363,6 +363,28 @@ func file(res *egcompat.Result, name string) string {
 	return ""
 }
 
+// An audience that is a URL of the site's own host with a path has a metadata document below the well-known path (decision 0058):
+// the HTTPRoute of session's paths routes everything under it, and stays exact without one.
+func TestTheRouteOfTheMetadataOfAPath(t *testing.T) {
+	for audience, want := range map[string]string{"api": "type: Exact", `"https://app.example.com/mcp"`: "type: PathPrefix\n            value: /.well-known/oauth-protected-resource"} {
+		jwtBody := `  jwt:
+    providers:
+    - { name: corp, issuer: "https://issuer.example.com", audiences: [` + audience + `], remoteJWKS: { uri: "https://issuer.example.com/jwks" } }
+`
+		res, err := generate(t, policyHead+jwtBody+routeDoc, egcompat.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var found bool
+		for _, f := range res.Files {
+			found = found || strings.Contains(string(f.Data), want)
+		}
+		if !found {
+			t.Errorf("%s: no file has %q", audience, want)
+		}
+	}
+}
+
 const policyHead = `apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: SecurityPolicy
 metadata:

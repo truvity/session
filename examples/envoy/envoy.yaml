@@ -50,6 +50,13 @@ static_resources:
                   envoy.filters.http.ext_authz:
                     "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
                     disabled: true
+              # The metadata of a resource with a path, such as https://this-site/mcp (decision 0058): the same, below that path.
+              - match: { prefix: "/.well-known/oauth-protected-resource/" }
+                route: { cluster: session_signin }
+                typed_per_filter_config:
+                  envoy.filters.http.ext_authz:
+                    "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
+                    disabled: true
               - match: { prefix: "/" }
                 route: { cluster: site }
           http_filters:
@@ -100,6 +107,13 @@ static_resources:
               # The protected resource metadata (RFC 9728, decision 0040): only for a site with a route that takes a bearer. An MCP
               # client reads it from the challenge of a bearer route's 401. It goes to session without a check, as /_session/ does.
               - match: { path: "/.well-known/oauth-protected-resource" }
+                route: { cluster: session_signin }
+                typed_per_filter_config:
+                  envoy.filters.http.ext_authz:
+                    "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
+                    disabled: true
+              # The metadata of a resource with a path (decision 0058), as above.
+              - match: { prefix: "/.well-known/oauth-protected-resource/" }
                 route: { cluster: session_signin }
                 typed_per_filter_config:
                   envoy.filters.http.ext_authz:

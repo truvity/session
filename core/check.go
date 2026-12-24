@@ -245,7 +245,7 @@ func (c *Core) check(ctx context.Context, r Request) Decision {
 			// A caller without a browser cannot follow a sign-in page: a 401 and the challenge, never a redirect, and no login
 			// address, which would lead to a session this route never reads.
 			d := c.deny(http.StatusUnauthorized, "login_required", map[string]string{"error": "login_required"})
-			d.Headers = map[string][]string{"www-authenticate": {c.challenge(false)}}
+			d.Headers = map[string][]string{"www-authenticate": {c.challenge(route, false)}}
 			return d
 		}
 		redirect := route.Unauthenticated == UnauthenticatedRedirect ||
@@ -259,7 +259,7 @@ func (c *Core) check(ctx context.Context, r Request) Decision {
 		}
 		d := c.deny(http.StatusUnauthorized, "login_required", map[string]string{"error": "login_required", "login_url": login})
 		if route.acceptsBearer() {
-			d.Headers = map[string][]string{"www-authenticate": {c.challenge(false)}}
+			d.Headers = map[string][]string{"www-authenticate": {c.challenge(route, false)}}
 		}
 		return d
 	}

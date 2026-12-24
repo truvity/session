@@ -165,6 +165,8 @@ type RouteBearer struct {
 	Audiences []string `yaml:"audiences"`
 	// MaxTTL is the cap on the token's exp - iat: a duration of at most 15m, which is also the default.
 	MaxTTL string `yaml:"max_ttl"`
+	// Scopes are advertised in the route's protected resource metadata and in its challenge (decision 0058); never checked.
+	Scopes []string `yaml:"scopes"`
 }
 
 // Match is a route's path match: one of prefix and exact.
@@ -337,6 +339,7 @@ func (f *File) Rules() (core.Rules, error) {
 			at := fmt.Sprintf("routes[%d]", i)
 			route.Bearer.Audience = rt.Bearer.Audience
 			route.Bearer.Audiences = rt.Bearer.Audiences
+			route.Bearer.Scopes = rt.Bearer.Scopes
 			ttl, err := duration(at+".bearer.max_ttl", rt.Bearer.MaxTTL, 0)
 			errs = append(errs, err)
 			route.Bearer.MaxTTL = ttl
