@@ -46,6 +46,8 @@ type Core struct {
 	policy   Policy
 	issuers  map[string]Issuer
 	identity *identityCache
+	// delegated is the cache of exchanged tokens of bearers; nil when no route delegates.
+	delegated *delegations
 	// emailStrip are the email headers an allow answer removes, on every route (decision 0057).
 	emailStrip []string
 	bearer     atomic.Pointer[map[string]BearerVerifier]
@@ -84,6 +86,17 @@ func New(o Options) (*Core, error) {
 	}
 	if o.Bearer != nil {
 		c.SetBearer(o.Bearer)
+	}
+	if o.Rules.Delegates() {
+		for id, iss := range o.Issuers {
+			if _, ok := iss.(Delegator); !ok {
+				return nil, fmt.Errorf("session core: a route that delegates needs a client that can, and that of %s cannot", id)
+			}
+		}
+		var err error
+		if c.delegated, err = newDelegations(); err != nil {
+			return nil, err
+		}
 	}
 	if c.audit == nil {
 		c.audit = discardAuditor{}

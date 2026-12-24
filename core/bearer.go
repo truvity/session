@@ -71,6 +71,12 @@ type BearerRoute struct {
 	// token's client_id, or its azp when it has no client_id. A token that names no client, or two different ones, is refused.
 	// Nil takes any client; an empty list is refused. At most MaxBearerClients.
 	Clients []string
+	// Issuers, when set, are the ids of the only issuers of the site whose tokens the route takes (decision 0058), and the only
+	// ones its metadata lists. Nil is every issuer of the site; an empty list is refused.
+	Issuers []string
+	// Delegation lets a route of mode exchange take a bearer (decision 0058): the caller's token is exchanged for one of the
+	// route's audience with session's own actor token beside it. Without it such a route takes no bearer.
+	Delegation bool
 }
 
 // The bounds of a route's bearer.clients and of the client a token names: a Client ID Metadata Document's client_id is a URL.
@@ -88,7 +94,13 @@ const MaxBearerAudiences = 8
 
 // IsZero says that no bearer setting is made.
 func (b BearerRoute) IsZero() bool {
-	return b.Audience == "" && len(b.Audiences) == 0 && b.MaxTTL == 0 && len(b.Scopes) == 0 && b.Clients == nil
+	return b.Audience == "" && len(b.Audiences) == 0 && b.MaxTTL == 0 && len(b.Scopes) == 0 && b.Clients == nil && b.Issuers == nil &&
+		!b.Delegation
+}
+
+// takesIssuer says whether the route takes tokens of the issuer with this id.
+func (b BearerRoute) takesIssuer(id string) bool {
+	return b.Issuers == nil || slices.Contains(b.Issuers, id)
 }
 
 // allowsClient says whether the route takes a token of this client. two is that the token names two different clients.
@@ -276,7 +288,7 @@ func (c *Core) verifyBearer(ctx context.Context, route Route, raw string) (t *be
 		return t, bearerMalformed, nil
 	}
 	typ, known := c.rules.typOf(peek.Iss)
-	if !known {
+	if !known || !route.Bearer.takesIssuer(c.rules.issuerID(peek.Iss)) {
 		return t, bearerIssuer, nil
 	}
 	t.issuer = peek.Iss
@@ -467,12 +479,23 @@ func (c *Core) bearerCheck(ctx context.Context, r Request, route Route, path, ra
 		}
 	}
 	set := map[string]string{}
-	if route.Mode == ModeIdentityHeader {
+	switch route.Mode {
+	case ModeIdentityHeader:
 		h, err := c.identityForBearer(ctx, t, s, route)
 		if err != nil {
 			return unavailable("identity")
 		}
 		set[IdentityHeader] = h
+	case ModeExchange:
+		// The upstream gets the exchanged token or nothing: never the caller's own.
+		tok, err := c.delegatedToken(ctx, t, raw, route)
+		switch {
+		case errors.Is(err, errExchangeRefused):
+			return c.deny(http.StatusForbidden, "exchange_refused", map[string]string{"error": "exchange_refused"})
+		case err != nil:
+			return unavailable("exchange")
+		}
+		set["authorization"] = "Bearer " + tok
 	}
 	c.setEmail(set, s.Claims.Email)
 	d := allow(s, set)

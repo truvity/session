@@ -78,6 +78,12 @@ func newBearerKit(t *testing.T) *bearerKit { return newBearerKitWith(t, nil) }
 // newBearerKitWith is newBearerKit over the rules bearerRules gives, changed by change when it is not nil.
 func newBearerKitWith(t *testing.T, change func(*core.Rules)) *bearerKit {
 	t.Helper()
+	return newBearerKitWithIssuers(t, nil, change)
+}
+
+// newBearerKitWithIssuers also gives the core the clients of the issuers.
+func newBearerKitWithIssuers(t *testing.T, issuers map[string]core.Issuer, change func(*core.Rules)) *bearerKit {
+	t.Helper()
 	k := &bearerKit{}
 	var err error
 	if k.key, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader); err != nil {
@@ -94,6 +100,9 @@ func newBearerKitWith(t *testing.T, change func(*core.Rules)) *bearerKit {
 			change(&o.Rules)
 		}
 		o.Identity = &fakeSigner{}
+		if issuers != nil {
+			o.Issuers = issuers
+		}
 		o.Bearer = map[string]core.BearerVerifier{corpIssuer: k.verifier, jwtIssuer: k.jwtVerif}
 	})
 	return k

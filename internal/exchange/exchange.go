@@ -4,7 +4,8 @@
 //
 // The exchange request is the one the sluis v2 exchange actor serves (actors/exchange, checkRequest): grant_type token-exchange,
 // the session's access token as subject_token of type access_token, requested_token_type access_token, and audience. No
-// scope, no resource and no actor token: sluis refuses each of them.
+// scope, no resource and, for a session, no actor token: sluis refuses each of them. A caller's bearer is exchanged with an
+// actor token beside it (decision 0058).
 //
 // It never logs a token, and never passes the issuer's error description on: a refusal is its OAuth error code only.
 package exchange
@@ -53,6 +54,9 @@ type Options struct {
 	// Verifier checks the ID token of a refresh (decision 0055). Nil makes the issuer's own from the discovery document; with
 	// TokenURL given the discovery is not read, there is no verifier, and no refreshed ID token is taken.
 	Verifier *oidc.IDTokenVerifier
+	// ActorToken returns the workload's own token, the actor_token of a delegated exchange (decision 0058), read at every
+	// call. Nil makes Delegate fail.
+	ActorToken func() (string, error)
 }
 
 // Client is the exchange client of one site.
@@ -158,13 +162,17 @@ func validCode(s string) bool {
 
 // Exchange makes the token exchange of RFC 8693 for one audience.
 func (c *Client) Exchange(ctx context.Context, subjectToken, audience string) (core.Token, error) {
-	out, err := c.post(ctx, url.Values{
+	return c.exchange(ctx, url.Values{
 		"grant_type":           {GrantTokenExchange},
 		"subject_token":        {subjectToken},
 		"subject_token_type":   {TokenTypeAccess},
 		"requested_token_type": {TokenTypeAccess},
 		"audience":             {audience},
 	})
+}
+
+func (c *Client) exchange(ctx context.Context, form url.Values) (core.Token, error) {
+	out, err := c.post(ctx, form)
 	if err != nil {
 		return core.Token{}, err
 	}
@@ -172,6 +180,32 @@ func (c *Client) Exchange(ctx context.Context, subjectToken, audience string) (c
 		return core.Token{}, fmt.Errorf("exchange: an issued token of type %q, not an access token", out.IssuedTokenType)
 	}
 	return core.Token{AccessToken: out.AccessToken, ExpiresIn: seconds(out.ExpiresIn)}, nil
+}
+
+// TokenTypeJWT is the actor_token_type of a workload's own token, such as a ServiceAccount's.
+//
+//nolint:gosec // G101: a name of the RFC, not a credential
+const TokenTypeJWT = "urn:ietf:params:oauth:token-type:jwt"
+
+// Delegate makes the delegated exchange of RFC 8693 section 1.1: the caller's access token is the subject token, and the
+// workload's own token is the actor token. It implements core.Delegator.
+func (c *Client) Delegate(ctx context.Context, subjectToken, audience string) (core.Token, error) {
+	if c.o.ActorToken == nil {
+		return core.Token{}, errors.New("exchange: no actor token is configured")
+	}
+	actor, err := c.o.ActorToken()
+	if err != nil {
+		return core.Token{}, fmt.Errorf("exchange: the actor token: %w", err)
+	}
+	return c.exchange(ctx, url.Values{
+		"grant_type":           {GrantTokenExchange},
+		"subject_token":        {subjectToken},
+		"subject_token_type":   {TokenTypeAccess},
+		"actor_token":          {actor},
+		"actor_token_type":     {TokenTypeJWT},
+		"requested_token_type": {TokenTypeAccess},
+		"audience":             {audience},
+	})
 }
 
 // Refresh trades the refresh token for new sign-in tokens (RFC 6749 section 6).
