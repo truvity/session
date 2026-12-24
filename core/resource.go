@@ -56,16 +56,23 @@ type resourceMetadata struct {
 	ScopesSupported        []string `json:"scopes_supported,omitempty"`
 }
 
-func (c *Core) metadataDocument(resource string, scopes []string) ([]byte, bool) {
+// metadataDocument names the issuers that takes says yes to: those whose tokens a route of the document's resource takes.
+func (c *Core) metadataDocument(resource string, scopes []string, takes func(id string) bool) ([]byte, bool) {
 	servers := make([]string, 0, len(c.rules.Issuers))
 	for _, is := range c.rules.Issuers {
-		servers = append(servers, is.Identifier)
+		if takes(is.ID) {
+			servers = append(servers, is.Identifier)
+		}
 	}
 	doc, err := json.Marshal(resourceMetadata{resource, servers, []string{"header"}, scopes})
 	if err != nil {
 		return nil, false
 	}
 	return doc, true
+}
+
+func anyTakes(routes []BearerRoute, id string) bool {
+	return slices.ContainsFunc(routes, func(b BearerRoute) bool { return b.takesIssuer(id) })
 }
 
 // addScopes appends the scopes that all does not hold yet, keeping the order in which the route table names them.
@@ -86,12 +93,15 @@ func (c *Core) ProtectedResource() (doc []byte, ok bool) {
 		return nil, false
 	}
 	var scopes []string
+	var routes []BearerRoute
 	for _, rt := range c.rules.Routes {
 		if rt.acceptsBearer() && c.rules.routeMetadataPath(rt) == PathProtectedResource {
 			scopes = addScopes(scopes, rt.Bearer.Scopes)
+			routes = append(routes, rt.Bearer)
 		}
 	}
-	return c.metadataDocument(c.Origin(), scopes)
+	// With no route of its own, the origin's document names every issuer, as it did before there were documents of paths.
+	return c.metadataDocument(c.Origin(), scopes, func(id string) bool { return len(routes) == 0 || anyTakes(routes, id) })
 }
 
 // PathResources are the documents of the bearer audiences that are URLs of this site with a path, by the path at which each is
@@ -99,6 +109,7 @@ func (c *Core) ProtectedResource() (doc []byte, ok bool) {
 func (c *Core) PathResources() map[string][]byte {
 	resources := map[string]string{} // the metadata path to the resource URL
 	scopes := map[string][]string{}
+	routes := map[string][]BearerRoute{}
 	for _, rt := range c.rules.Routes {
 		if !rt.acceptsBearer() {
 			continue
@@ -110,11 +121,12 @@ func (c *Core) PathResources() map[string][]byte {
 			}
 			resources[p] = a
 			scopes[p] = addScopes(scopes[p], rt.Bearer.Scopes)
+			routes[p] = append(routes[p], rt.Bearer)
 		}
 	}
 	docs := map[string][]byte{}
 	for p, resource := range resources {
-		if doc, ok := c.metadataDocument(resource, scopes[p]); ok {
+		if doc, ok := c.metadataDocument(resource, scopes[p], func(id string) bool { return anyTakes(routes[p], id) }); ok {
 			docs[p] = doc
 		}
 	}

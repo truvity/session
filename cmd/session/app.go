@@ -600,6 +600,26 @@ func (s *siteApp) handler(serve bool) http.Handler {
 	return mux
 }
 
+// actorToken reads the workload's token at every call, because the platform replaces the file as the token ages.
+func actorToken(path string) func() (string, error) {
+	return func() (string, error) {
+		f, err := os.Open(path) //nolint:gosec // G304: the path of an operator's flag
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = f.Close() }()
+		b, err := io.ReadAll(io.LimitReader(f, core.MaxBearerSize+1))
+		if err != nil {
+			return "", err
+		}
+		t := strings.TrimSpace(string(b))
+		if t == "" || len(t) > core.MaxBearerSize {
+			return "", fmt.Errorf("%s holds no token, or one of over %d bytes", path, core.MaxBearerSize)
+		}
+		return t, nil
+	}
+}
+
 // assemble makes the core of a site, and with serve its sign-in handler.
 func (a *app) assemble(ctx context.Context, sa *siteApp, doc []byte, serve bool) error {
 	f := a.f
@@ -655,11 +675,21 @@ func (a *app) assemble(ctx context.Context, sa *siteApp, doc []byte, serve bool)
 	// One exchange client for each issuer that people sign in at (decision 0034): a session's exchange and refresh go to its own
 	// issuer. A verify-only issuer has no client and no exchange (decision 0040).
 	issuers := map[string]core.Issuer{}
+	var actor func() (string, error)
+	if rules.Delegates() {
+		if f.actorTokenFile == "" {
+			return errors.New("a route with bearer.delegation needs --actor-token-file, the workload's own token")
+		}
+		actor = actorToken(f.actorTokenFile)
+		if _, err := actor(); err != nil {
+			return fmt.Errorf("--actor-token-file: %w", err)
+		}
+	}
 	for _, is := range sf.Issuers {
 		if !is.CanLogin() {
 			continue
 		}
-		ex, err := exchange.New(ctx, exchange.Options{Issuer: is.Issuer, ClientID: is.Client.ID, Asserter: signer})
+		ex, err := exchange.New(ctx, exchange.Options{Issuer: is.Issuer, ClientID: is.Client.ID, Asserter: signer, ActorToken: actor})
 		if err != nil {
 			return fmt.Errorf("issuer %s: %w", is.ID, err)
 		}

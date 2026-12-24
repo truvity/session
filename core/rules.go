@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -333,6 +334,11 @@ func (r Rules) Validate() error {
 // maxAudience bounds an audience: a client id or a URL.
 const maxAudience = 256
 
+// Delegates says that a route of the table exchanges a bearer (decision 0058).
+func (r Rules) Delegates() bool {
+	return slices.ContainsFunc(r.Routes, func(rt Route) bool { return rt.acceptsBearer() && rt.Bearer.Delegation })
+}
+
 // needs says which of the block's optional dependencies the route table needs.
 func (r Rules) needs() (issuer, identity bool) {
 	for _, rt := range r.Routes {
@@ -387,8 +393,31 @@ func (r Rules) validateCallers(at string, rt Route) []error {
 	case ModePublic:
 		errs = append(errs, fmt.Errorf("%s: a public route takes no caller mode", at))
 	case ModeExchange:
-		// Open in decision 0040: what the issuer accepts as the subject token of an exchange from a bearer is the issuer's.
-		errs = append(errs, fmt.Errorf("%s: callers %s on a route of mode exchange is not offered yet (decision 0040)", at, rt.callers()))
+		// The issuer takes a caller's token only in a delegated exchange, so the site has to ask for that (decision 0058).
+		if !rt.Bearer.Delegation {
+			errs = append(errs, fmt.Errorf("%s: callers %s on a route of mode exchange needs bearer.delegation: true (decision 0058)", at, rt.callers()))
+		}
+	}
+	if rt.Bearer.Delegation {
+		if rt.Mode != ModeExchange {
+			errs = append(errs, fmt.Errorf("%s: bearer.delegation is for a route of mode exchange", at))
+		}
+		if !slices.ContainsFunc(r.Issuers, func(is SiteIssuer) bool { return !is.VerifyOnly && rt.Bearer.takesIssuer(is.ID) }) {
+			errs = append(errs, fmt.Errorf("%s: bearer.delegation needs an issuer people sign in at: the exchange is made as the site's client of it", at))
+		}
+	}
+	switch {
+	case rt.Bearer.Issuers == nil:
+	case len(rt.Bearer.Issuers) == 0:
+		errs = append(errs, fmt.Errorf("%s: bearer.issuers: an empty list takes nobody: list the issuers' ids, or leave the key out for every issuer", at))
+	}
+	for i, id := range rt.Bearer.Issuers {
+		switch {
+		case !slices.ContainsFunc(r.Issuers, func(is SiteIssuer) bool { return is.ID == id }):
+			errs = append(errs, fmt.Errorf("%s: bearer.issuers %q: not the id of an issuer of the site", at, id))
+		case slices.Contains(rt.Bearer.Issuers[:i], id):
+			errs = append(errs, fmt.Errorf("%s: bearer.issuers %q: listed twice", at, id))
+		}
 	}
 	if rt.callers() == CallersBearer && rt.Unauthenticated == UnauthenticatedRedirect {
 		errs = append(errs, fmt.Errorf("%s: a route for bearer callers never redirects: unauthenticated redirect is for browsers", at))

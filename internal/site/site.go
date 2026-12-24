@@ -170,6 +170,25 @@ type RouteBearer struct {
 	// Clients are the only clients whose tokens the route takes (decision 0058): exact client ids, a Client ID Metadata
 	// Document's URL or a plain id. A node, so that a key with no value, which would read as no list, is refused as an empty one.
 	Clients yaml.Node `yaml:"clients"`
+	// Issuers are the ids of the only issuers whose tokens the route takes and whose identifiers its metadata lists
+	// (decision 0058). A node for the same reason as Clients.
+	Issuers yaml.Node `yaml:"issuers"`
+	// Delegation lets a route of mode exchange take a bearer, by a delegated exchange (decision 0058).
+	Delegation bool `yaml:"delegation"`
+}
+
+// list reads a key that is a list and that must not read as absent when it is there with no value: nil when the key is left out,
+// else a list, which the rules refuse when it is empty.
+func list(n yaml.Node) ([]string, error) {
+	if n.IsZero() {
+		return nil, nil
+	}
+	out := []string{}
+	err := n.Decode(&out)
+	if out == nil {
+		out = []string{}
+	}
+	return out, err
 }
 
 // Match is a route's path match: one of prefix and exact.
@@ -343,16 +362,15 @@ func (f *File) Rules() (core.Rules, error) {
 			route.Bearer.Audience = rt.Bearer.Audience
 			route.Bearer.Audiences = rt.Bearer.Audiences
 			route.Bearer.Scopes = rt.Bearer.Scopes
-			if !rt.Bearer.Clients.IsZero() {
-				list := []string{}
-				if err := rt.Bearer.Clients.Decode(&list); err != nil {
-					errs = append(errs, fmt.Errorf("%s.bearer.clients: a list of client ids: %w", at, err))
-				}
-				if list == nil {
-					list = []string{} // a key with no value: an empty list, which the rules refuse
-				}
-				route.Bearer.Clients = list
+			callers, err := list(rt.Bearer.Clients)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%s.bearer.clients: a list of client ids: %w", at, err))
 			}
+			issuers, err := list(rt.Bearer.Issuers)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%s.bearer.issuers: a list of issuer ids: %w", at, err))
+			}
+			route.Bearer.Clients, route.Bearer.Issuers, route.Bearer.Delegation = callers, issuers, rt.Bearer.Delegation
 			ttl, err := duration(at+".bearer.max_ttl", rt.Bearer.MaxTTL, 0)
 			errs = append(errs, err)
 			route.Bearer.MaxTTL = ttl

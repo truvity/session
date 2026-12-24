@@ -172,6 +172,8 @@ type serveFlags struct {
 	// anchor key; overlapKeys are the keys of the retired slots whose public keys the JWKS still publishes (the switch).
 	rootInstallation, rootKey string
 	anchorSites, overlapKeys  listFlag
+	// actorTokenFile is the workload's own token, the actor token of a delegated exchange (decision 0058).
+	actorTokenFile string
 }
 
 // auditFlags are the start-up switches of the audit transport (decisions 0024 and 0032): exactly one place for the records.
@@ -245,6 +247,8 @@ func commonFlags(fs *flag.FlagSet, f *serveFlags) {
 		"every key slot that --key does not name is on it, and --key SLOT=socket names one; the driver must declare the purposes of `session purposes`; "+
 		"session is one more client of it and holds no key (decision 0044)")
 	fs.StringVar(&f.endpoint, "dynamodb-endpoint", "", "a DynamoDB endpoint other than AWS's (DynamoDB Local)")
+	fs.StringVar(&f.actorTokenFile, "actor-token-file", "", "a file holding this workload's own token for the issuer (such as a projected ServiceAccount token whose "+
+		"audience is the issuer), read at every delegated exchange; required when a route has bearer.delegation: true (decision 0058)")
 	fs.DurationVar(&f.storeTimeout, "store-timeout", core.DefaultStoreTimeout, "the timeout of every store call; shorter than the proxy's timeout for the check")
 	fs.DurationVar(&f.exchangeTimeout, "exchange-timeout", core.DefaultExchangeTimeout,
 		"the bound of a check's token exchange (lock, refresh, issuer call); store timeout plus this is shorter than the proxy's timeout for the check")

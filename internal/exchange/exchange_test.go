@@ -90,6 +90,40 @@ func TestTheExchangeRequest(t *testing.T) {
 	}
 }
 
+// The delegated exchange (decision 0058): the caller's token is the subject, the workload's own the actor, read at every call.
+func TestTheDelegatedRequest(t *testing.T) {
+	e := &endpoint{status: 200, body: `{"access_token":"at-billing","token_type":"Bearer","expires_in":300}`}
+	srv := e.start(t)
+	actor, fail := "actor-1", error(nil)
+	c, err := exchange.New(context.Background(), exchange.Options{Issuer: srv.URL, ClientID: "session-docs", Asserter: &asserter{},
+		ActorToken: func() (string, error) { return actor, fail }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"actor-1", "actor-2"} {
+		actor = want
+		if _, err := c.Delegate(context.Background(), "callers-token", "billing"); err != nil {
+			t.Fatal(err)
+		}
+		for k, v := range map[string]string{"grant_type": exchange.GrantTokenExchange, "subject_token": "callers-token",
+			"subject_token_type": exchange.TokenTypeAccess, "actor_token": want, "actor_token_type": exchange.TokenTypeJWT,
+			"requested_token_type": exchange.TokenTypeAccess, "audience": "billing", "client_id": "session-docs"} {
+			if e.form.Get(k) != v {
+				t.Errorf("%s = %q, want %q", k, e.form.Get(k), v)
+			}
+		}
+	}
+	// Without the actor token there is no request at all: never a plain exchange of a caller's token.
+	e.form, fail = nil, errors.New("gone")
+	if _, err := c.Delegate(context.Background(), "callers-token", "billing"); err == nil || e.form != nil {
+		t.Fatalf("%v %v", err, e.form)
+	}
+	plain, _, _ := newClient(t, e)
+	if _, err := plain.Delegate(context.Background(), "callers-token", "billing"); err == nil || e.form != nil {
+		t.Fatalf("%v %v", err, e.form)
+	}
+}
+
 func TestTheRefreshRequest(t *testing.T) {
 	e := &endpoint{status: 200, body: `{"access_token":"at-2","token_type":"bearer","expires_in":60,"refresh_token":"rt-2","id_token":"idt-2"}`}
 	c, _, _ := newClient(t, e)
