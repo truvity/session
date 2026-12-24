@@ -46,10 +46,12 @@ type Core struct {
 	policy   Policy
 	issuers  map[string]Issuer
 	identity *identityCache
-	bearer   atomic.Pointer[map[string]BearerVerifier]
-	audit    Auditor
-	metrics  *Metrics
-	now      func() time.Time
+	// emailStrip are the email headers an allow answer removes, on every route (decision 0057).
+	emailStrip []string
+	bearer     atomic.Pointer[map[string]BearerVerifier]
+	audit      Auditor
+	metrics    *Metrics
+	now        func() time.Time
 }
 
 // New checks the rules and returns the block.
@@ -76,6 +78,7 @@ func New(o Options) (*Core, error) {
 		return nil, errors.New("session core: a route of mode identity-header needs the identity signer")
 	}
 	c := &Core{rules: o.Rules, prefix: o.Rules.Site + "/", items: o.Items, seal: o.Seal, policy: o.Policy, issuers: o.Issuers, audit: o.Audit, metrics: o.Metrics, now: o.Now}
+	c.emailStrip = emailHeaders(append([]string{o.Rules.EmailHeader}, o.Rules.OtherEmailHeaders...)...)
 	if o.Identity != nil {
 		c.identity = newIdentityCache(o.Identity)
 	}

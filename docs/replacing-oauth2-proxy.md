@@ -22,7 +22,7 @@ For a site that has oauth2-proxy behind nginx (`auth_request`) or Envoy (`ext_au
 | `--skip-auth-route`, `--skip-auth-regex` | A route with `mode: public` | Prefix or exact path; no regular expression and no method |
 | `--skip-jwt-bearer-tokens`, `--extra-jwt-issuers` | A route with `callers: bearer` or `both`; an issuer with `login: false` | Access tokens per RFC 9068 by default, with a fixed audience and lifetime cap |
 | `--api-route` (401, not a redirect) | A request that is not a page load gets a 401; `unauthenticated: "401"`; `deny_redirect` | |
-| `--set-xauthrequest`, `--pass-user-headers` | `X-Session-Identity` on a route of `mode: identity-header` | A signed token the app must verify ([apps.md](apps.md#the-identity-header)) |
+| `--set-xauthrequest`, `--pass-user-headers` | `X-Session-Identity` on a route of `mode: identity-header` | A signed token the app must verify ([apps.md](apps.md#the-identity-header)). For an app that can only read a plain header: the email, unsigned, with `email_header` ([apps.md](apps.md#the-email-header)). No user or groups header |
 | `--pass-access-token`, `--pass-authorization-header` | None | A route of `mode: exchange` gives a token for that API's audience |
 | `--upstream` | None | Keep your proxy; session only answers the check |
 | `/oauth2/auth` | `--check-nginx` (`/auth`), `--check-grpc`, `--check-http` | |

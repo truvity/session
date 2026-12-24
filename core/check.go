@@ -213,6 +213,11 @@ func (c *Core) check(ctx context.Context, r Request) Decision {
 				d.Remove = append(d.Remove, h)
 			}
 		}
+		for _, h := range c.emailStrip {
+			if _, ok := d.Set[h]; !ok {
+				d.Remove = append(d.Remove, h)
+			}
+		}
 		if otherCookies != "" {
 			d.Set["cookie"] = otherCookies
 		} else {
@@ -320,6 +325,7 @@ func (c *Core) check(ctx context.Context, r Request) Decision {
 		}
 		set[IdentityHeader] = h
 	}
+	c.setEmail(set, s.Claims.Email)
 	c.touch(ctx, s)
 	return allow(s, set)
 }

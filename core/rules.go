@@ -95,6 +95,10 @@ func (r Route) needsSession() bool { return r.Mode != ModePublic }
 type Rules struct {
 	// Site is the site's name: the cookie is __Host-<Site>.
 	Site string
+	// EmailHeader is the upstream request header that carries the person's email, unsigned (decision 0057); empty is none.
+	EmailHeader string
+	// OtherEmailHeaders are the email headers of the installation's other sites: removed here too.
+	OtherEmailHeaders []string
 	// Host is the host (and port, when it is not the default) the browser uses for the site. The CSRF check compares Origin
 	// with https://<Host>.
 	Host string
@@ -239,6 +243,11 @@ func (r Rules) Validate() error {
 	var errs []error
 	if !ValidSiteName(r.Site) {
 		errs = append(errs, fmt.Errorf("site %q: 1 to 32 lower-case letters, digits and '-'", r.Site))
+	}
+	for _, h := range append([]string{r.EmailHeader}, r.OtherEmailHeaders...) {
+		if err := CheckEmailHeader(h); err != nil {
+			errs = append(errs, fmt.Errorf("email_header: %w", err))
+		}
 	}
 	if r.Host == "" || strings.ContainsAny(r.Host, "/ ") {
 		errs = append(errs, errors.New("host: a host name, with a port when it is not 443"))

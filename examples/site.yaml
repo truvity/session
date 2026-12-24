@@ -46,6 +46,8 @@ session:
 policy:
   document: policy-bundle      # the plain Cedar bundle document policy-bundle (the file driver reads policy-bundle.jws) next to site.jws: nothing is signed (docs/policy.md)
 # error_page: error-page       # optional: the page (error-page.jws, HTML) a navigation gets when an exchange is refused
+# email_header: x-auth-request-email  # optional (decision 0057): the person's email in this plain, UNSIGNED request header, for an app
+#   # that cannot verify X-Session-Identity. The app must be reachable only through the proxy, and the proxy must pass this name.
 routes:
   - match: { prefix: /assets/ }
     mode: public
