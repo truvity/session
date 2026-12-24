@@ -59,7 +59,7 @@ Each record stands alone: status and date, context, decision, consequences and r
 | [0055](0055-the-id-token-of-a-refresh.md) | The ID token of a refresh is checked before it is stored; one that names another person ends the session (proposed) |
 | [0056](0056-the-openid-foundation-relying-party-tests.md) | session is tested with the OpenID Foundation's relying-party test plans, with one recorded difference (proposed) |
 | [0057](0057-an-unsigned-email-header.md) | A site may send the person's email in a plain, unsigned header: `email_header`, off by default (proposed) |
-| [0058](0058-agents-and-software-as-callers.md) | Agents as callers: metadata for a resource with a path, the calling client in the identity header and an optional list of clients; a bearer on an `exchange` route stays refused (proposed) |
+| [0058](0058-agents-and-software-as-callers.md) | Agents as callers: metadata for a resource with a path, the calling client in the identity header and an optional list of clients; a bearer on an `exchange` route by delegated exchange (proposed) |
 
 ## How the records are kept
 

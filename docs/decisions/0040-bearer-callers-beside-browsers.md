@@ -234,7 +234,7 @@ Checked and not amended: [0026](0026-exchange-targets-what-the-issuer-allows.md)
 
 - sluis v1 may later emit `at+jwt` (a change on the sluis side). Then the setting returns to the default and `bearer.typ: JWT` is dropped from that issuer.
 - The site-file key names (`callers`, the route's `bearer.audience` and `bearer.max_ttl`, the issuer's `bearer.typ`) and whether a route may name some of the site's issuers only.
-- A bearer on a route of mode `exchange` (above). Settled by [0058](0058-agents-and-software-as-callers.md): it stays refused.
+- A bearer on a route of mode `exchange` (above). Settled by [0058](0058-agents-and-software-as-callers.md): by delegated exchange, when the route asks for it.
 - Whether an accepted bearer is an audit record or a metric (above). Decided on 2026-12-08: a metric at session, and a record where the token is minted ([the decision of that date](#decision-of-2026-12-08-the-accepted-bearer-is-audited-where-it-is-minted)). The opt-in `bearer.audit: accepted` for a foreign issuer stays to be built.
 - Whether a path-suffixed PRM document is served for a route whose audience is a resource URL of this site (RFC 9728, section 3.1). The first release serves the one document of the origin. Settled by [0058](0058-agents-and-software-as-callers.md): it is served.
 - Whether the caller kind (person or robot) joins the Cedar input as a context attribute.

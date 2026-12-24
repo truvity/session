@@ -22,6 +22,7 @@ routes:
         - https://app.example.com/mcp   # this site's host, exactly as `host` writes it
         - app-mcp-robots                # only if robots call: an exchange client of the issuer
       scopes: [openid]                  # optional: advertised to the client, never checked
+      issuers: [corp]                   # optional: only these issuers' tokens, and only they are in the metadata
       clients:                          # optional: only these clients' tokens
         - https://agent.example.net/client.json
         - robot-exchange
@@ -61,7 +62,28 @@ The app verifies `X-Session-Identity` as for a person ([apps.md](apps.md#the-ide
 
 A robot's `client_id` is the client it presented at the exchange, not the robot: tell robots apart by `sub`.
 
+## An app that takes a token, not the identity header
+
+A route of mode `exchange` takes a bearer when it asks for it:
+
+```yaml
+  - name: billing-mcp
+    match: { prefix: /billing-mcp }
+    mode: exchange
+    audience: billing                   # the client the token is exchanged for
+    callers: bearer
+    bearer:
+      audience: https://app.example.com/billing-mcp
+      delegation: true
+```
+
+The exchange is delegated (RFC 8693 `actor_token`): the token is the person's, and names session in `act`. It needs:
+
+- `session serve --actor-token-file PATH`: a token of session's own workload whose audience is the issuer, such as a projected ServiceAccount token.
+- At sluis, on the target client, `delegation: { actors: [...] }` naming that workload. This lets session act for any person whose verified token for this route it receives, so name the actor on the clients that need it and no others.
+
+It works for persons only: a robot on such a route gets a 403.
+
 ## What is not there
 
-- A bearer on a route of mode `exchange`: the site file is refused. An app that needs a token of another audience for an agent cannot get one through session ([0058](decisions/0058-agents-and-software-as-callers.md)).
 - Revocation before expiry: a token works until it ends, at most 15 minutes.
