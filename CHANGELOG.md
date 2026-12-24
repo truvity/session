@@ -3,6 +3,15 @@
 What changed in session, newest first. Each entry names the pull request's step of the
 [plan](docs/design.md#16-status-and-next-steps).
 
+## Unreleased
+
+### Decision 0057: an unsigned email header (proposed, built)
+
+- A new site file key, `email_header`, off by default: every allowed request of a signed-in person then carries their email in that plain request header, for an app that cannot verify `X-Session-Identity`. It is not signed, so the app must be reachable only through the proxy.
+- **Security, every site:** an allow answer now removes a caller's own `x-auth-request-email` and `x-forwarded-email` (and every `email_header` of the installation, and the `_` spelling of each), with the feature on or off. Something in front of session that set one of them loses it.
+- `session authorizer` refuses a site file with `email_header`.
+- What the deployment must change to use it: the site file; in Envoy's HTTP mode the name in `allowed_upstream_headers`; in nginx the two lines of the header in every protected location ([examples/nginx/nginx.conf](examples/nginx/nginx.conf)). Without the key, nothing has to change.
+
 ## v0.5.3 - 2026-12-24
 
 ### Decision 0055: the ID token checks (proposed, built)

@@ -57,6 +57,7 @@ Each record stands alone: status and date, context, decision, consequences and r
 | [0053](0053-a-back-channel-logout-is-safe-to-retry.md) | A back-channel logout is safe to retry: the sessions end first and the `jti` is claimed after; a logout by subject reaches only the sessions created up to its `iat` plus one minute; a tombstone never moves back (proposed) |
 | [0054](0054-a-sign-out-page.md) | A sign-out page, `GET /_session/signout`: one button that makes the logout of S6, for an app with no sign-out of its own (proposed) |
 | [0055](0055-the-id-token-of-a-refresh.md) | The ID token of a refresh is checked before it is stored; one that names another person ends the session (proposed) |
+| [0057](0057-an-unsigned-email-header.md) | A site may send the person's email in a plain, unsigned header: `email_header`, off by default (proposed) |
 
 ## How the records are kept
 

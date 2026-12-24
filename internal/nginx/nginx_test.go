@@ -238,11 +238,17 @@ var placeholder = regexp.MustCompile(`\$\{([A-Z_]+)\}`)
 // startNginx runs examples/nginx/nginx.conf in nginx, with the check, the sign-in stub and the site of this test behind it.
 func startNginx(t *testing.T) *proxy {
 	t.Helper()
+	return startNginxFor(t, newSite)
+}
+
+// startNginxFor is startNginx in front of the site mk makes.
+func startNginxFor(t *testing.T, mk func(*testing.T) *site) *proxy {
+	t.Helper()
 	image := os.Getenv("SESSION_TEST_NGINX_IMAGE")
 	if image == "" {
 		t.Skip("no nginx: run `just test-nginx` (SESSION_TEST_NGINX_IMAGE is not set)")
 	}
-	s := newSite(t)
+	s := mk(t)
 	p := &proxy{site: s}
 	checkPort, checkSrv := serveOn(t, &nginx.Handler{Core: s.core, ErrorPage: s.core.Rules().ErrorPage})
 	p.check = checkSrv

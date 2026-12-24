@@ -509,6 +509,9 @@ func authorizer(args []string) error {
 		if err := refuseBearerOnAPIGateway(s.core.Rules()); err != nil {
 			return err
 		}
+		if err := refuseEmailHeaderOnAPIGateway(s.core.Rules()); err != nil {
+			return err
+		}
 	}
 	app.startRunners(ctx)
 	// The table is the authorizer's check: with --site it refuses a request whose host is not the site's, as a deny (D2 and D8).
@@ -523,6 +526,16 @@ func refuseBearerOnAPIGateway(r core.Rules) error {
 	if r.HasBearerRoutes() {
 		return errors.New("session authorizer: the site file has a route with callers bearer or both, which API Gateway cannot serve " +
 			"(decision 0040): run the site behind Envoy or nginx")
+	}
+	return nil
+}
+
+// refuseEmailHeaderOnAPIGateway refuses a site file with email_header (decision 0057): an API Gateway authorizer can neither set a
+// header for the integration nor remove a caller's own.
+func refuseEmailHeaderOnAPIGateway(r core.Rules) error {
+	if r.EmailHeader != "" {
+		return errors.New("session authorizer: the site file has email_header, which API Gateway cannot serve: " +
+			"run the site behind Envoy or nginx")
 	}
 	return nil
 }

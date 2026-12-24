@@ -69,10 +69,12 @@ type app struct {
 	legacyDoc []byte
 	// files are the site files openInstallation read to learn which purposes each site uses, by site, so that loadSite does not read
 	// them twice.
-	files   map[string]siteRead
-	sites   []*siteApp
-	table   *sites.Table
-	closers []func()
+	files map[string]siteRead
+	// emailHeaders are the email_header of each of those files, "" for a site with none.
+	emailHeaders []string
+	sites        []*siteApp
+	table        *sites.Table
+	closers      []func()
 	// erase is the site `session site erase` is offboarding: it joins the sites the flags name, so that the flags of the installation
 	// as it was serving it are accepted, and the installation is not read for its site file.
 	erase string
@@ -397,6 +399,8 @@ func (a *app) logins(ctx context.Context, names []string) map[string]bool {
 		}
 		if sf, err := site.Parse(doc); err == nil {
 			out[n] = sf.HasLoginIssuer()
+			// Every site removes every site's email header from a caller's request (decision 0057).
+			a.emailHeaders = append(a.emailHeaders, sf.EmailHeader)
 		}
 	}
 	return out
@@ -616,6 +620,7 @@ func (a *app) assemble(ctx context.Context, sa *siteApp, doc []byte, serve bool)
 		return err
 	}
 	rules.StoreTimeout = f.storeTimeout
+	rules.OtherEmailHeaders = a.emailHeaders
 	rules.ExchangeTimeout = f.exchangeTimeout
 	if sf.ErrorPage != "" {
 		page, err := a.read(ctx, sf.ErrorPage)

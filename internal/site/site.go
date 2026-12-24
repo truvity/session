@@ -31,6 +31,9 @@ type File struct {
 	// its route. Empty is the built-in page.
 	ErrorPage string  `yaml:"error_page"`
 	Routes    []Route `yaml:"routes"`
+	// EmailHeader names a plain, unsigned request header that carries the person's email to the upstream (decision 0057).
+	// Empty, the default, sends none.
+	EmailHeader string `yaml:"email_header"`
 
 	// The keys of one issuer before decision 0034, decoded only to name the move when a file still has them.
 	OldIssuer any `yaml:"issuer"`
@@ -313,7 +316,10 @@ func (f *File) Rules() (core.Rules, error) {
 	if f.ErrorPage != "" && (f.ErrorPage == "site" || (f.Policy != nil && f.ErrorPage == f.Policy.Document)) {
 		errs = append(errs, fmt.Errorf("error_page %q: a document of its own", f.ErrorPage))
 	}
-	r := core.Rules{Site: f.Site, Host: f.Host, Idle: idle, Max: maxLife}
+	if err := core.CheckEmailHeader(f.EmailHeader); err != nil {
+		errs = append(errs, fmt.Errorf("email_header: %w", err))
+	}
+	r := core.Rules{Site: f.Site, Host: f.Host, Idle: idle, Max: maxLife, EmailHeader: f.EmailHeader}
 	for _, is := range f.Issuers {
 		r.Issuers = append(r.Issuers, core.SiteIssuer{ID: is.ID, Identifier: is.Issuer, BearerTyp: is.Bearer.Typ, BearerAudit: is.Bearer.Audit, VerifyOnly: !is.CanLogin()})
 	}

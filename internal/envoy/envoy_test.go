@@ -334,11 +334,17 @@ type proxy struct {
 // startEnvoy runs examples/envoy/envoy.yaml in Envoy, with the check, the sign-in stub and the site of this test behind it.
 func startEnvoy(t *testing.T) *proxy {
 	t.Helper()
+	return startEnvoyFor(t, newSite)
+}
+
+// startEnvoyFor is startEnvoy in front of the site mk makes.
+func startEnvoyFor(t *testing.T, mk func(*testing.T) *site) *proxy {
+	t.Helper()
 	image := os.Getenv("SESSION_TEST_ENVOY_IMAGE")
 	if image == "" {
 		t.Skip("no Envoy: run `just test-envoy` (SESSION_TEST_ENVOY_IMAGE is not set)")
 	}
-	s := newSite(t)
+	s := mk(t)
 	p := &proxy{site: s}
 
 	gl, err := net.Listen("tcp", "127.0.0.1:0")
