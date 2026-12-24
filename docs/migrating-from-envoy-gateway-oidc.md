@@ -33,7 +33,9 @@ The report is the contract of the migration. A field of level 2 (below) is refus
 
 ## Proving it, and going back
 
-**The two policies cannot both run on one target.** Envoy Gateway accepts one `SecurityPolicy` for a target, the oldest, and marks a later one `Conflicted`. So a check policy that is applied as a second object beside the `oidc` policy does nothing while the old one is there, and a sign-in on the site's pages is still Envoy Gateway's. A policy on one rule of a route (`sectionName`) is a different target from the whole route and wins over it for that rule: a check policy on a rule, beside an `oidc` policy on the whole route, is the switch, at once.
+**The two policies cannot both run on one target.** Envoy Gateway accepts one `SecurityPolicy` for a target, the oldest, and marks a later one `Conflicted`. So a check policy that is applied as a second object beside the `oidc` policy does nothing while the old one is there, and a sign-in on the site's pages is still Envoy Gateway's. A policy on one rule of a route (`sectionName`) is a different target from the whole route and wins over it for that rule: a check policy on a rule, beside an `oidc` policy on the whole route, is the switch.
+
+**A switch on a route that is serving traffic is not atomic.** For up to about a minute on each gateway pod, requests on connections that were already open can reach the app with no check. [install.md](install.md#changing-the-policy-of-a-live-route-leaves-it-unchecked-for-a-while) says why, and the order that closes it. It applies to the switch below and to a rollback.
 
 What can be seen before the switch, on the site's own host, is session's own part. `/_session/` has a route of its own with no policy, so `https://<host>/_session/login` signs a person in and `https://<host>/_session/whoami` then shows who it is. That proves the client at the issuer, the callback, the store and the keys. It does not prove the check in front of the app. For that there are two ways:
 
