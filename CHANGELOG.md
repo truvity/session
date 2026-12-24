@@ -10,7 +10,8 @@ What changed in session, newest first. Each entry names the pull request's step 
 - A bearer audience that is an `https` URL of the site with a path, such as `https://site.example/mcp`, now has its own protected resource metadata at `/.well-known/oauth-protected-resource/mcp`, and the route's challenge names it.
 - **The identity header of a bearer caller has one new claim, `client_id`**, the client the token was given to. A browser's header does not have it.
 - A route may name `bearer.clients`, the only clients whose tokens it takes (403 `client_not_allowed`, audit `session.bearer` with the reason `client`), and `bearer.scopes`, advertised in the metadata and the challenge and never checked.
-- A bearer on a route of mode `exchange` stays refused at start; the record says why.
+- A route of mode `exchange` may take a bearer with `bearer.delegation: true`: a delegated exchange (RFC 8693) with the workload's own token from the new flag `--actor-token-file`. Without the key such a route is refused at start, as before. The deployment needs the token file and, at sluis, a `delegation` row on the target client.
+- A route may name `bearer.issuers`: only their tokens are taken and only they are listed in its metadata.
 - The `client` of a `session.bearer` audit record may now be 512 bytes (before: 128).
 - **What the deployment must change.** Only for a route whose audience is a path URL of its own site: the proxy must send every path under `/.well-known/oauth-protected-resource/` to session without a check, as the example configurations now do. Without such an audience and without the new keys, nothing has to change.
 

@@ -33,22 +33,29 @@ session needs no code for Client ID Metadata Documents: the issuer fetches the c
 
 The list says which client the issuer gave the token to. **It does not authenticate software.** A public client's id can be used by any program that completes a sign-in with it, and sluis says the same of the claim: it is for a record of which software called, not a thing to authorize on. The list narrows what a route takes by mistake; who may call is still the issuer's grant and the site's policy. A robot that exchanged its platform token is named by the client it presented at the exchange, not by the workload: tell robots apart by `sub`.
 
-### A bearer on a route of mode `exchange` stays refused
+### Which issuers
 
-[0040](0040-bearer-callers-beside-browsers.md) intended the presented token to be the RFC 8693 subject token. With sluis as the issuer that does not work for the callers this record is about (read in sluis v1.93.0, `internal/issuer/storage.go`, the function that judges a token sluis itself signed as a subject token):
+A route may name `bearer.issuers`, the ids of the only issuers whose tokens it takes; a token of another is a 401. The metadata of the route's resource lists only those, so a client is not sent to an issuer the route would refuse. Without the key every issuer of the site is taken and listed, as before.
 
-- only a declared client that allows its sign-ins to be exchanged may have issued it, and a client known by a metadata document is not one;
-- only the client a token was issued to may exchange it, and session is another client;
-- the token must be a person's, so a robot's is refused;
-- a token of an agent session is refused.
+### A bearer on a route of mode `exchange` is a delegated exchange
 
-sluis's delegated exchange would take a person's access token, but only with an `actor_token` that is session's own workload token, a delegation declared on the target client, and never for a robot. That is a different design: session would hold a workload identity and act on a caller's behalf. It needs its own record. So the site file is still refused at start when a route of mode `exchange` takes a bearer, and session never falls back to sending the caller's own token upstream.
+[0040](0040-bearer-callers-beside-browsers.md) intended the presented token to be the RFC 8693 subject token. sluis refuses a plain exchange of such a token (read in sluis v1.93.0, `internal/issuer/storage.go`: only the client it was issued to may exchange it, a client known by a metadata document cannot, and a token of an agent session is refused). It takes a **delegated** exchange (`internal/issuer/delegation.go`): the person's access token as `subject_token`, with an `actor_token` that is the workload's own platform token, for a target client that names this actor under `delegation`.
+
+- A route says `bearer.delegation: true`. Without it a route of mode `exchange` takes no bearer, and the site file is refused as before.
+- `session serve` is started with `--actor-token-file`, the workload's own token, whose audience is the issuer. It is read at every exchange. It is a start-up flag and not a key of the site file, so the site file cannot name a file for session to send somewhere.
+- session authenticates as the site's client of the token's issuer, as for a browser's exchange. A token of an issuer nobody signs in at gets a 403.
+- The upstream gets the exchanged token or nothing. A refusal is a 403 `exchange_refused`, anything else a 503. session never sends the caller's own token upstream, and never makes a plain exchange of it.
+- The exchanged token is kept in the process only, apart from the sessions' cache, under an HMAC (with a key of the process) of the issuer, the audience and the caller's token; one exchange at a time for one key; never served past the caller's token. An answer that lives more than 30 seconds longer than the caller's token, or does not say how long it lives, is refused.
+- sluis delegates for persons only. A robot on such a route gets a 403: a robot that needs a token of an audience asks the issuer for it itself.
+
+This gives session something it did not have: with its own workload token it can act for any person whose token it receives, at the clients that name it. What bounds it is the issuer's `delegation` rows, and that session only exchanges a token it has verified for the route's own audience.
 
 ## Consequences
 
 - A route whose audience is already a path URL of its own site now challenges with the path's document. **The proxy must route the paths under `/.well-known/oauth-protected-resource/` to session without a check**, or the client's next request fails.
 - A site behind sluis needs a `resources` row for each such URL, byte for byte, with `ttl_cap` of 15 minutes or less: sluis gives an agent's access token 30 minutes by default, and session takes at most 15.
-- An app that needs a token of another audience for an agent still cannot have one through session.
+- An app behind an `exchange` route can take an agent that acts for a person. The deployment has to give session a workload token and add a `delegation` row on the target client.
+- The delegated exchange is tested against a test double and at the wire, not against a running sluis.
 - sluis exchanges a robot's workload token for a declared client, never for a resource URL, so a route that robots call lists that client in `bearer.audiences` beside its own URL.
 - The `client` of a `session.bearer` audit record can now be up to 512 bytes, as long as a metadata document's URL.
 
@@ -60,4 +67,5 @@ sluis's delegated exchange would take a person's access token, but only with an 
 | The client id in the identity header of every caller | A browser's client is session itself; the absence of the claim is what keeps apps unchanged |
 | Client patterns or wildcards in the list | An exact list says what it takes; a pattern on a URL is easy to get wrong |
 | Deciding on the token's scope | The issuer's scopes are not this site's permissions; policy and audience already decide |
+| A plain exchange of the caller's token | sluis refuses it for every agent |
 | Forwarding the caller's token upstream on an exchange route | One token would be valid beyond the audience it was made for ([0041](0041-session-as-the-single-login-component.md)) |
