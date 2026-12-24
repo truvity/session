@@ -1,0 +1,203 @@
+# A complete sign-in stack on one machine, without a cloud account: Keycloak, session, DynamoDB Local, a KMS emulator, an
+# Envoy gateway, a product and, for the tests, a headless browser. Test keys and test people only (decision 0059).
+#
+# Run it from the repository root:   just test-stack
+#
+# Every container shares one network namespace (the service `net`) on a network with no route out (`internal`), so the issuer
+# is http://127.0.0.1:8080 (session accepts plain HTTP on the loopback only) and nothing in the stack can reach a cloud.
+# local-kms is a test double: it belongs in this file and nowhere near a deployment.
+name: ${COMPOSE_PROJECT_NAME:-signin-stack}
+
+x-shared: &shared
+  network_mode: "service:net"
+
+# Dummy credentials, and a dead default endpoint for any AWS client that was not given one.
+x-aws: &aws
+  AWS_ACCESS_KEY_ID: local
+  AWS_SECRET_ACCESS_KEY: local
+  AWS_REGION: eu-west-1
+  AWS_EC2_METADATA_DISABLED: "true"
+  AWS_ENDPOINT_URL: http://127.0.0.1:1
+  AWS_CONFIG_FILE: /dev/null
+  AWS_SHARED_CREDENTIALS_FILE: /dev/null
+
+x-session: &session
+  <<: *shared
+  image: ${SESSION_IMAGE:-ghcr.io/truvity/session:0.6.0@sha256:4795b1443fc151045827f5792820e1d3678d93b735cced720d0d758c030e46a8}
+  environment: *aws
+  # session keeps its memory out of swap and does not start when it cannot.
+  ulimits:
+    memlock: -1
+  volumes:
+    - ./config/session:/etc/session:ro
+  tmpfs:
+    - /var/lib/session-keys:uid=65532,gid=65532,mode=0700
+
+# The flags of `session mint` and `session serve` that are the same.
+x-flags: &flags [--config-dir, /etc/session, --dynamodb-table, session, --dynamodb-endpoint, "http://127.0.0.1:8000",
+                 --kms-endpoint, "http://127.0.0.1:4599", --root-installation, local/session,
+                 --root-key, "awskms:alias/local/session-root", --key-dir, /var/lib/session-keys]
+
+x-health: &health
+  interval: 10s
+  start_interval: 1s
+  start_period: 180s
+
+services:
+  net:
+    image: curlimages/curl:8.17.0@sha256:935d9100e9ba842cdb060de42472c7ca90cfe9a7c96e4dacb55e79e560b3ff40
+    entrypoint: [sleep, infinity]
+    init: true
+    extra_hosts:
+      - "app.localhost:127.0.0.1"
+    networks: [closed]
+
+  cert:
+    image: alpine/openssl:3.5.4@sha256:42c7389ef077aed0eb4e96d0abbd094083d701bbaff1313073b061c0c9cd8278
+    network_mode: none
+    user: "0"
+    entrypoint: [sh, -c]
+    command:
+      - >
+        openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 7 -subj /CN=app.localhost
+        -addext subjectAltName=DNS:app.localhost -keyout /tls/key.pem -out /tls/cert.pem && chmod 644 /tls/*.pem
+    volumes:
+      - tls:/tls
+
+  kms:
+    <<: *shared
+    image: nsmithuk/local-kms@sha256:e070866476b20973a9e23a9b636204b7a222e4169a6e03198d27b80d47ed28e3
+    environment:
+      PORT: "4599"
+      KMS_REGION: eu-west-1
+    volumes:
+      - ./config/kms-seed.yaml:/init/seed.yaml:ro
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "wget -q -O /dev/null --header 'X-Amz-Target: TrentService.ListKeys' --header 'Content-Type: application/x-amz-json-1.1' --post-data '{}' http://127.0.0.1:4599/"]
+
+  dynamodb:
+    <<: *shared
+    image: amazon/dynamodb-local@sha256:6ada631ec7aa5fc83446855eb17233e3dad184fec47477e8140c6c569cfe0c86
+    command: [-jar, DynamoDBLocal.jar, -inMemory, -sharedDb]
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "curl -s -o /dev/null http://127.0.0.1:8000"]
+
+  table:
+    <<: *shared
+    image: curlimages/curl:8.17.0@sha256:935d9100e9ba842cdb060de42472c7ca90cfe9a7c96e4dacb55e79e560b3ff40
+    entrypoint: [sh, /table.sh]
+    volumes:
+      - ./table.sh:/table.sh:ro
+    depends_on:
+      dynamodb:
+        condition: service_healthy
+
+  keycloak:
+    <<: *shared
+    image: quay.io/keycloak/keycloak:26.8.2@sha256:8671e6d0c04be1cbad611282a4f01180c548af08a2b028686b00245e90c24406
+    command: [start-dev, --import-realm, --health-enabled=true, --http-port=8080, "--hostname=http://127.0.0.1:8080"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: local-admin
+      JAVA_OPTS_KC_HEAP: "-Xms128m -Xmx512m"
+    volumes:
+      - ./config/realm.json:/opt/keycloak/data/import/realm.json:ro
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: x\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '\"status\": \"UP\"' <&3"]
+
+  # The signing keys, made once. In a deployment a scheduler runs this; here one run covers the next generations.
+  mint:
+    <<: *session
+    entrypoint: [/usr/bin/session, mint]
+    command: *flags
+    depends_on:
+      kms:
+        condition: service_healthy
+      table:
+        condition: service_completed_successfully
+
+  session:
+    <<: *session
+    entrypoint: [/usr/bin/session, serve, --audit-stdout, --listen, "127.0.0.1:8081", --check-grpc, "127.0.0.1:9001",
+                 --admin, "127.0.0.1:9090"]
+    command: *flags
+    depends_on:
+      mint:
+        condition: service_completed_successfully
+      keycloak:
+        condition: service_healthy
+
+  # The product: replace it with the product's own build, listening on 127.0.0.1:8082. This one echoes each request, and the
+  # gateway serves its one page.
+  product:
+    <<: *shared
+    image: ${ECHO_IMAGE:-ghcr.io/truvity/session-echo:0.6.0@sha256:72b8c69d0af3fb3a1ec3cfa09558ebdb68b3fce7e67ced3f65f41cc302487c79}
+    command: [-listen, "127.0.0.1:8082"]
+
+  # session and the echo backend are images with no shell: their health checks run here.
+  probe:
+    <<: *shared
+    image: curlimages/curl:8.17.0@sha256:935d9100e9ba842cdb060de42472c7ca90cfe9a7c96e4dacb55e79e560b3ff40
+    entrypoint: [sleep, infinity]
+    init: true
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "curl -sf -o /dev/null http://127.0.0.1:9090/healthz && curl -sf -o /dev/null http://127.0.0.1:8082/"]
+    depends_on:
+      session:
+        condition: service_started
+      product:
+        condition: service_started
+
+  gateway:
+    <<: *shared
+    image: envoyproxy/envoy:v1.39.6@sha256:1fde8efee875e4e4f6a39a90fe49d9338e1caacce5762034ef9fb4bbb9ad6aed
+    command: [envoy, -c, /etc/envoy/envoy.yaml, --log-level, warn, --concurrency, "2"]
+    volumes:
+      - ./config/envoy.yaml:/etc/envoy/envoy.yaml:ro
+      - tls:/tls:ro
+    healthcheck:
+      <<: *health
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9901 && printf 'GET /ready HTTP/1.1\\r\\nHost: x\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q LIVE <&3"]
+    depends_on:
+      cert:
+        condition: service_completed_successfully
+      probe:
+        condition: service_healthy
+
+  browser:
+    <<: *shared
+    image: chromedp/headless-shell:157.0.8103.27@sha256:7bee201478b2f6266aae01243740ee85c16281e32f42d3aed9fdf04f4eace7a1
+    profiles: [test]
+    init: true
+    entrypoint: [/headless-shell/headless-shell, --no-sandbox, --use-gl=angle, --use-angle=swiftshader,
+                 --remote-debugging-address=127.0.0.1, --remote-debugging-port=9222,
+                 # The gateway's certificate is made for this run and signed by nobody.
+                 --ignore-certificate-errors, "about:blank"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9222"]
+
+  test:
+    <<: *shared
+    image: ${SIGNIN_IMAGE:-session-signin:local}
+    profiles: [test]
+    command: [check, --config, /etc/signin/signin.yaml, --ca, /tls/cert.pem, --browser, "http://127.0.0.1:9222"]
+    volumes:
+      - ./config/signin:/etc/signin:ro
+      - tls:/tls:ro
+    depends_on:
+      browser:
+        condition: service_healthy
+      gateway:
+        condition: service_healthy
+
+networks:
+  closed:
+    internal: true
+
+volumes:
+  tls:

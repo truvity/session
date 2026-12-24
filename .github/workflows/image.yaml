@@ -8,6 +8,8 @@
 # Beside it, with the same tag, ghcr.io/truvity/session-echo: the test backend of a deployed conformance site (decision 0029,
 # deploy/echo/Dockerfile), built from the same commit in the same jobs.
 #
+# On a tag only, also ghcr.io/truvity/session-signin:X.Y.Z, the tool of test sign-ins (decision 0059, deploy/signin/Dockerfile).
+#
 # Two jobs, so the credential and the build are apart: `build` compiles the executables with no write permission and no token,
 # and `publish` holds packages: write, builds nothing and only copies the executables into a distroless image
 # (deploy/image/Dockerfile has no RUN). A pull request never runs this workflow; ci.yaml judges every pull request. A tag is
@@ -73,6 +75,7 @@ jobs:
           got=$(dist/image/linux/amd64/session version)
           [ "$got" = "$VERSION" ] || { echo "image: the executable says $got, not $VERSION" >&2; exit 1; }
           [ -x dist/image/linux/arm64/session-echo ] || { echo "image: no session-echo" >&2; exit 1; }
+          [ -x dist/image/linux/arm64/signin ] || { echo "image: no signin" >&2; exit 1; }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: session-image-dist
@@ -110,6 +113,8 @@ jobs:
           set -euo pipefail
           # name:Dockerfile; both tags are checked before either is pushed, so a refused tag leaves the pair as it was.
           images="session:deploy/image/Dockerfile session-echo:deploy/echo/Dockerfile"
+          # The sign-in tool is published with a release only: its tag is the version, a push to master has another.
+          if [[ "$TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then images="$images session-signin:deploy/signin/Dockerfile"; fi
           for i in $images; do
             ref="ghcr.io/truvity/${i%%:*}:$TAG"
             if docker manifest inspect "$ref" >/dev/null 2>&1; then
@@ -117,7 +122,7 @@ jobs:
               exit 1
             fi
           done
-          chmod 0555 dist/image/linux/*/session dist/image/linux/*/session-echo
+          chmod 0555 dist/image/linux/*/session dist/image/linux/*/session-echo dist/image/linux/*/signin
           builder="session-$GITHUB_RUN_ID"
           docker buildx create --name "$builder" --driver docker-container \
             --driver-opt 'image=moby/buildkit:v0.29.0@sha256:0039c1d47e8748b5afea56f4e85f14febaf34452bd99d9552d2daa82262b5cc5' >/dev/null

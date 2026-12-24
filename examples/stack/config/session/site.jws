@@ -1,0 +1,32 @@
+site: app
+host: app.localhost:8443
+issuers:
+  - id: local
+    label: Local Keycloak
+    issuer: http://127.0.0.1:8080/realms/demo
+    client:
+      id: session-app
+      auth: private_key_jwt
+    scopes: [openid, profile, email]
+session:
+  idle: 30m
+  max: 8h
+policy:
+  document: policy-bundle
+routes:
+  - name: admin
+    match: { prefix: /admin/ }
+    mode: session
+  # A route that also takes a test identity's access token as a bearer.
+  - name: api-bearer
+    match: { prefix: /api/bearer/ }
+    mode: identity-header
+    audience: product
+    callers: both
+    bearer:
+      audience: app-api
+  - match: { prefix: /api/ }
+    mode: session
+    unauthenticated: "401"
+  - match: { prefix: / }
+    mode: session

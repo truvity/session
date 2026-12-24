@@ -3,6 +3,15 @@
 What changed in session, newest first. Each entry names the pull request's step of the
 [plan](docs/design.md#16-status-and-next-steps).
 
+## Unreleased
+
+### Decision 0059: a sign-in tool and a test stack on one machine (proposed, built)
+
+- A new command, `signin`: `check`, `smoke`, `login` and `token`, for test sign-ins to a site behind session.
+- A new example, `examples/stack`: session with Keycloak, DynamoDB Local, a KMS emulator, Envoy and a demo product on one machine. `just test-stack` runs it, and a job of CI does.
+- A release tag from now on also publishes `ghcr.io/truvity/session-signin`. A push to `master` does not.
+- Not breaking: no change of the service. A deployment has nothing to change.
+
 ## v0.6.0 - 2026-12-24
 
 ### Decision 0058: agents and other software as callers (proposed, built)

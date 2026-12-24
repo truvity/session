@@ -1,0 +1,12 @@
+# A test root key for the KMS emulator. It protects nothing.
+Keys:
+  Symmetric:
+    Aes:
+      - Metadata:
+          KeyId: 0f0f0f0f-0000-4000-8000-000000000001
+        BackingKeys:
+          - 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+
+Aliases:
+  - AliasName: alias/local/session-root
+    TargetKeyId: 0f0f0f0f-0000-4000-8000-000000000001
