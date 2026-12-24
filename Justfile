@@ -11,6 +11,10 @@ nats_image := "nats:2.15.2-alpine@sha256:afae2fdbe2e326c65e1246cb83b9d05d3191887
 # sluis v1, the issuer without PAR and with private_key_jwt (decision 0033): the first release with private_key_jwt is 1.88.0; the test runs 1.88.3.
 sluis_v1_image := "ghcr.io/truvity/sluis/sluis:1.88.3@sha256:58eaee7d9dd58d13c700f7de3522d5d45aa90c747eec7ac3807abbbcb1295b2c"
 dynamodb_image := "amazon/dynamodb-local@sha256:6ada631ec7aa5fc83446855eb17233e3dad184fec47477e8140c6c569cfe0c86"
+# The OpenID Foundation conformance suite's server, release v5.3.6, as its project publishes it, and the MongoDB its own compose file
+# runs it with (decision 0056).
+oidf_image := "registry.gitlab.com/openid/conformance-suite:release-v5.3.6@sha256:d138e9c6001468a676446ae817573203f824788b85cda968b7a998428f887510"
+oidf_mongo_image := "mongo:6.0.13@sha256:b415b12f638e2685d06c58ab7fb5943577c50fadec6d9340ef67d21aeac72070"
 # The drivers of the off-node proof (decision 0044): rqlite as atoom pins it for its own tests (v10.6.6), and atoom's own images of the rqlite
 # store and the software key driver, release 0.22.2 (the digests are atoom's release-images.txt). They are the thin mains that a tier-0 core
 # node runs as processes beside session.
@@ -22,7 +26,7 @@ default:
     @just --list
 
 # Everything CI runs.
-check: lint check-catalogue build test test-dynamodb test-nats test-keycloak test-sluis-v1 test-envoy test-nginx test-conformance test-socket-drivers vuln
+check: lint check-catalogue build test test-dynamodb test-nats test-keycloak test-sluis-v1 test-envoy test-nginx test-conformance test-oidf test-socket-drivers vuln
 
 # Build every package. CGO is off: the binary is static.
 build:
@@ -173,6 +177,36 @@ test-conformance:
       SESSION_TEST_ENVOY_IMAGE="{{ envoy_image }}" SESSION_TEST_NGINX_IMAGE="{{ nginx_image }}" SESSION_TEST_BROWSER_IMAGE="{{ browser_image }}" \
       go test -count=1 -v ./conformance/... 2>&1 \
       | awk '!/^=== (RUN|PAUSE|CONT|NAME)/ && !/^[[:space:]]*--- PASS/ && !/^PASS$/' ; test "${PIPESTATUS[0]}" -eq 0
+
+# The relying-party test plans of the OpenID Foundation conformance suite against session (conformance/oidf, decision 0056): the
+# suite's own server and its MongoDB run in containers on the host network, listening on the loopback only, and are removed at the
+# end. The test is the TLS front of the server. About four minutes once the images are there. A local run is not a certification.
+test-oidf:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    docker pull -q {{ oidf_image }} >/dev/null
+    docker pull -q {{ oidf_mongo_image }} >/dev/null
+    name="session-test-oidf-$$"
+    base=$((20000 + RANDOM % 20000))
+    db=$base front=$((base + 1)) server=$((base + 2))
+    trap 'docker rm -f "$name-db" "$name" >/dev/null 2>&1 || true' EXIT
+    docker run -d --rm --name "$name-db" --network host {{ oidf_mongo_image }} --bind_ip 127.0.0.1 --port "$db" >/dev/null
+    # Dev mode: the server's API takes no token, so it listens on the loopback alone. The sign-in providers it asks for are
+    # names it never calls.
+    docker run -d --rm --name "$name" --network host \
+      -e BASE_URL="https://127.0.0.1:$front" -e BASE_MTLS_URL="https://127.0.0.1:$front" -e SPRING_PROFILES_ACTIVE=dev -e MONGODB_HOST=127.0.0.1 \
+      -e OIDC_GOOGLE_CLIENTID=unused -e OIDC_GOOGLE_SECRET=unused -e OIDC_GITLAB_CLIENTID=unused -e OIDC_GITLAB_SECRET=unused \
+      -e JAVA_EXTRA_ARGS="-Dspring.mongodb.uri=mongodb://127.0.0.1:$db/test_suite -Dserver.port=$server -Dserver.address=127.0.0.1" \
+      {{ oidf_image }} >/dev/null
+    up=""
+    for _ in $(seq 1 180); do
+        if curl -s -m 5 -o /dev/null "http://127.0.0.1:$server/api/plan/available"; then up=1; break; fi
+        sleep 1
+    done
+    if [ -z "$up" ]; then docker logs "$name" 2>&1 | tail -40; exit 1; fi
+    SESSION_TEST_OIDF_SERVER="http://127.0.0.1:$server" SESSION_TEST_OIDF_PORT="$front" \
+      go test -count=1 -timeout 20m -v ./conformance/oidf/ 2>&1 \
+      | awk '!/^=== (RUN|PAUSE|CONT|NAME)/ && !/^PASS$/ && !/INFO key made/' ; test "${PIPESTATUS[0]}" -eq 0
 
 # The off-node proof of the tier-0 core-node shape (decision 0044): session on drivers that are processes of their own, reached over
 # UNIX sockets with --store-socket and --key-socket. A three-node rqlite cluster, atoom's store-rqlite thin main in front of one
