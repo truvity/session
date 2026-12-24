@@ -1,6 +1,6 @@
 # 0040. Bearer callers beside browsers: a route that takes an access token from a caller without a browser
 
-Status: accepted, 2026-12-15 (maintainer decision, 2026-12-15: the decision and its amendments as written; the points under Open stay open. Proposed 2026-12-08 on the owner's direction of that date: session accepts `Authorization: Bearer` beside browser sessions, for parity with Envoy's `oidc` and `jwt` filters on one site)
+Status: accepted, 2026-12-15 (maintainer decision, 2026-12-15: the decision and its amendments as written; the points under Open stay open. Proposed 2026-12-08 on the owner's direction of that date: session accepts `Authorization: Bearer` beside browser sessions, for parity with Envoy's `oidc` and `jwt` filters on one site). Two points under Open, the bearer on an `exchange` route and the metadata for a resource with a path, are settled by [0058](0058-agents-and-software-as-callers.md)
 Date: 2026-12-08
 
 Lets one site serve robots, command-line tools and MCP clients, which have no browser, beside the people who have one. Today session authenticates a browser only. This record adds a second way in for a route: an access token of the site's issuer, in `Authorization: Bearer`. It changes no code. The number 0039 is taken by an open pull request, so this record is 0040.
@@ -234,7 +234,7 @@ Checked and not amended: [0026](0026-exchange-targets-what-the-issuer-allows.md)
 
 - sluis v1 may later emit `at+jwt` (a change on the sluis side). Then the setting returns to the default and `bearer.typ: JWT` is dropped from that issuer.
 - The site-file key names (`callers`, the route's `bearer.audience` and `bearer.max_ttl`, the issuer's `bearer.typ`) and whether a route may name some of the site's issuers only.
-- A bearer on a route of mode `exchange` (above).
+- A bearer on a route of mode `exchange` (above). Settled by [0058](0058-agents-and-software-as-callers.md): it stays refused.
 - Whether an accepted bearer is an audit record or a metric (above). Decided on 2026-12-08: a metric at session, and a record where the token is minted ([the decision of that date](#decision-of-2026-12-08-the-accepted-bearer-is-audited-where-it-is-minted)). The opt-in `bearer.audit: accepted` for a foreign issuer stays to be built.
-- Whether a path-suffixed PRM document is served for a route whose audience is a resource URL of this site (RFC 9728, section 3.1). The first release serves the one document of the origin.
+- Whether a path-suffixed PRM document is served for a route whose audience is a resource URL of this site (RFC 9728, section 3.1). The first release serves the one document of the origin. Settled by [0058](0058-agents-and-software-as-callers.md): it is served.
 - Whether the caller kind (person or robot) joins the Cedar input as a context attribute.

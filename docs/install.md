@@ -56,7 +56,7 @@ Where the server and the minting job are applied together, the server fails and 
 The configuration the tests run is [examples/envoy/envoy.yaml](../examples/envoy/envoy.yaml), with both modes. What every site needs from it:
 
 - `normalize_path`, `merge_slashes` and `path_with_escaped_slashes_action: REJECT_REQUEST`, so the check sees the path the router uses;
-- a route for `/_session/` with `ext_authz` disabled, and one for `/.well-known/oauth-protected-resource` when a route takes a bearer;
+- a route for `/_session/` with `ext_authz` disabled, and one for `/.well-known/oauth-protected-resource` and every path under it when a route takes a bearer ([an AI agent calling your site](agents.md));
 - `failure_mode_allow: false` and `status_on_error: ServiceUnavailable`;
 - `allowed_headers`: `cookie`, `authorization`, `accept`, `sec-fetch-mode`, `sec-fetch-site`, `origin`, `x-requested-with`;
 - a check timeout longer than session's store timeout plus its exchange timeout (1.5 s + 2 s by default);
