@@ -217,6 +217,8 @@ type standConfig struct {
 	// verifyOnly adds a last issuer that only vouches for bearer tokens (login: false): a realm with the robots, which the site has
 	// no client at. It needs bearer.
 	verifyOnly bool
+	// agents adds the issuer of agents, verify-only, and the route of an MCP endpoint (decision 0058).
+	agents *agents
 }
 
 // The routes of the stand of two issuers: the suite's, and a route for the people of each issuer only, which the policy keeps.
@@ -326,6 +328,12 @@ func newStand(t *testing.T, kc *kctest.Keycloak, cfgs ...standConfig) *stand {
 		signIns = append(signIns, signin.Issuer{ID: is.id, Label: is.label, URL: is.issuer, ClientID: "session-docs",
 			Scopes: []string{"openid", "profile", "email"}})
 	}
+	if cfg.agents != nil {
+		is := standIssuer{id: "agents", issuer: cfg.agents.issuer.url, verifyOnly: true}
+		st.issuers = append(st.issuers, is)
+		issuerURLs = append(issuerURLs, core.SiteIssuer{ID: is.id, Identifier: is.issuer, VerifyOnly: true, BearerTyp: core.BearerTypJWT})
+		signIns = append(signIns, signin.Issuer{ID: is.id, URL: is.issuer, VerifyOnly: true})
+	}
 	st.realm, st.issuer, st.person = st.issuers[0].realm, st.issuers[0].issuer, st.issuers[0].person
 	standRoutes := routes
 	var pol core.Policy
@@ -335,6 +343,9 @@ func newStand(t *testing.T, kc *kctest.Keycloak, cfgs ...standConfig) *stand {
 	}
 	if cfg.bearer {
 		standRoutes = append(append([]core.Route{}, bearerRoutes...), standRoutes...)
+	}
+	if cfg.agents != nil {
+		standRoutes = append(cfg.agents.routes(st.origin), standRoutes...)
 	}
 	st.audit = &records{}
 	tr, stopAudit := audit.NewLines(st.audit).Mount()
