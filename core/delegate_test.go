@@ -25,7 +25,7 @@ type delegator struct {
 	echo      bool // answers with the subject token itself
 }
 
-func (d *delegator) Delegate(ctx context.Context, subject, audience string) (core.Token, error) {
+func (d *delegator) Delegate(_ context.Context, subject, audience string) (core.Token, error) {
 	d.mu.Lock()
 	d.subjects, d.audiences = append(d.subjects, subject), append(d.audiences, audience)
 	n, delay, exp, err, echo := len(d.subjects), d.delay, d.expiresIn, d.err, d.echo

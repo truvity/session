@@ -107,7 +107,7 @@ func (is *mcpIssuer) authorize(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, "invalid_client")
 		return
 	}
-	res, err := is.documents.Get(client)
+	res, err := is.documents.Get(client) //nolint:gosec // G704: a test double that reads the document of the test's own client
 	if err != nil {
 		oauthError(w, "invalid_client")
 		return
@@ -135,7 +135,7 @@ func (is *mcpIssuer) authorize(w http.ResponseWriter, r *http.Request) {
 	is.codes[code] = mcpCode{client: client, redirect: q.Get("redirect_uri"), challenge: q.Get("code_challenge"), resource: q.Get("resource")}
 	is.mu.Unlock()
 	to := q.Get("redirect_uri") + "?" + url.Values{"code": {code}, "state": {q.Get("state")}, "iss": {is.url}}.Encode()
-	http.Redirect(w, r, to, http.StatusFound)
+	http.Redirect(w, r, to, http.StatusFound) //nolint:gosec // G710: a test double; the redirect URI is one the client's document lists
 }
 
 func (is *mcpIssuer) token(w http.ResponseWriter, r *http.Request) {
