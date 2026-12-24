@@ -6,8 +6,8 @@
 # what it could not carry over (docs/migrating-from-envoy-gateway-oidc.md).
 #
 # - The sign-in prefix /_session/ is its own HTTPRoute with no SecurityPolicy: it runs before a session exists. So is the one
-#   path /.well-known/oauth-protected-resource, the metadata (RFC 9728) of a site with a route for callers without a browser
-#   (decision 0040); leave it out for a site without one.
+#   path /.well-known/oauth-protected-resource and everything below it, the metadata (RFC 9728) of a site with a route for callers
+#   without a browser (decisions 0040 and 0058); leave it out for a site without one.
 # - Every other path is an HTTPRoute with the SecurityPolicy: the check sees only the headers it needs, and fails closed.
 # - The ClientTrafficPolicy makes the path the check sees the path the router uses.
 # - Several sites of one installation (decision 0039) are several hosts of one session Service: a second site, wiki.example.com, is
@@ -26,7 +26,8 @@ spec:
   rules:
   - matches: [{ path: { type: PathPrefix, value: /_session/ } }]
     backendRefs: [{ name: session, port: 8080 }]
-  - matches: [{ path: { type: Exact, value: /.well-known/oauth-protected-resource } }]
+  # PathPrefix, not Exact: the metadata of a resource with a path, such as /mcp, is served below this one (decision 0058).
+  - matches: [{ path: { type: PathPrefix, value: /.well-known/oauth-protected-resource } }]
     backendRefs: [{ name: session, port: 8080 }]
 ---
 apiVersion: gateway.networking.k8s.io/v1

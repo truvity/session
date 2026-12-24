@@ -475,6 +475,11 @@ func TestThroughNginx(t *testing.T) {
 	if res.StatusCode != http.StatusOK || string(b) != "sign-in path "+core.PathProtectedResource {
 		t.Fatalf("the metadata path: %d %s", res.StatusCode, b)
 	}
+	// So does the metadata of a resource with a path (decision 0058).
+	res, b = call(t, "GET", base, core.PathProtectedResource+"/mcp")
+	if res.StatusCode != http.StatusOK || string(b) != "sign-in path "+core.PathProtectedResource+"/mcp" {
+		t.Fatalf("the metadata path of a resource: %d %s", res.StatusCode, b)
+	}
 	// The sign-in prefix is routed to session without a check.
 	res, b = call(t, "GET", base, "/_session/login?return_to=%2F", "Sec-Fetch-Mode", "navigate", "Accept", "text/html")
 	if res.StatusCode != http.StatusOK || string(b) != "sign-in path /_session/login" {

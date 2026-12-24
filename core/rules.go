@@ -418,6 +418,15 @@ func (r Rules) validateCallers(at string, rt Route) []error {
 		}
 		seen[a] = true
 	}
+	if len(rt.Bearer.Scopes) > MaxBearerScopes {
+		errs = append(errs, fmt.Errorf("%s: bearer.scopes: at most %d", at, MaxBearerScopes))
+	}
+	for _, sc := range rt.Bearer.Scopes {
+		if !validScope(sc) {
+			errs = append(errs, fmt.Errorf("%s: bearer.scopes %q: a scope of at most %d visible characters, without white space, quote or backslash",
+				at, sc, maxScope))
+		}
+	}
 	if rt.Bearer.MaxTTL < 0 || rt.Bearer.MaxTTL > MaxBearerTTL {
 		errs = append(errs, fmt.Errorf("%s: bearer.max_ttl %s: more than 0 and at most %s", at, rt.Bearer.MaxTTL, MaxBearerTTL))
 	}

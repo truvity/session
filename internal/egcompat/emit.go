@@ -42,6 +42,13 @@ func block(v any, n int) string {
 
 const generated = "# Made by `session from-securitypolicy` from the SecurityPolicy %q (record 0041, the level-1 drop-in). Read report.md with it: it\n# names every field of the policy that was not carried over, and why.\n"
 
+// hasPathResource says that an audience of the site is a URL of its own host with a path: session serves a metadata document for it
+// below the well-known path (decision 0058), which the proxy must route.
+func (p *plan) hasPathResource() bool {
+	r := core.Rules{Host: p.host}
+	return slices.ContainsFunc(p.audiences, func(a string) bool { return r.MetadataPath(a) != "" })
+}
+
 // siteYAML is the site file.
 func (p *plan) siteYAML(policy string) []byte {
 	var b strings.Builder
@@ -87,6 +94,9 @@ func (p *plan) siteYAML(policy string) []byte {
 	}
 	if p.publicMetadata {
 		fmt.Fprintf(&b, "  - match: { exact: %s }       # served by session itself; the policy is on the Gateway, so the check sees it\n    mode: public\n", q(core.PathProtectedResource))
+		if p.hasPathResource() {
+			fmt.Fprintf(&b, "  - match: { prefix: %s }      # and the metadata of a resource with a path (decision 0058)\n    mode: public\n", q(core.PathProtectedResource+"/"))
+		}
 	}
 	for _, r := range routes {
 		if r.exact != "" {
@@ -200,8 +210,13 @@ func (p *plan) routesYAML(pol *Doc, route *Doc, svc string) []byte {
 		"backendRefs": []any{map[string]any{"name": svc, "port": sessionHTTPPort}},
 	}}
 	if p.callers != string(core.CallersBrowser) {
+		// The documents of a resource with a path are served below the well-known path (decision 0058).
+		match := "Exact"
+		if p.hasPathResource() {
+			match = "PathPrefix"
+		}
 		rules = append(rules, map[string]any{
-			"matches":     []any{map[string]any{"path": map[string]any{"type": "Exact", "value": core.PathProtectedResource}}},
+			"matches":     []any{map[string]any{"path": map[string]any{"type": match, "value": core.PathProtectedResource}}},
 			"backendRefs": []any{map[string]any{"name": svc, "port": sessionHTTPPort}},
 		})
 	}

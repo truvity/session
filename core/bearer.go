@@ -63,13 +63,18 @@ type BearerRoute struct {
 	Audiences []string
 	// MaxTTL is the cap on exp - iat. Zero is MaxBearerTTL; more than MaxBearerTTL is refused.
 	MaxTTL time.Duration
+	// Scopes are advertised in the route's metadata (scopes_supported) and in its challenge (scope), for a client that has none of
+	// its own to ask the issuer for (decision 0058). The check never reads a token's scope. At most MaxBearerScopes.
+	Scopes []string
 }
 
 // MaxBearerAudiences bounds the list form of a route's bearer audience: the most Envoy Gateway's jwt provider takes.
 const MaxBearerAudiences = 8
 
 // IsZero says that no bearer setting is made.
-func (b BearerRoute) IsZero() bool { return b.Audience == "" && len(b.Audiences) == 0 && b.MaxTTL == 0 }
+func (b BearerRoute) IsZero() bool {
+	return b.Audience == "" && len(b.Audiences) == 0 && b.MaxTTL == 0 && len(b.Scopes) == 0
+}
 
 // accepted is every audience the route takes: Audience, or the list.
 func (b BearerRoute) accepted() []string {
@@ -365,47 +370,11 @@ func numericDate(raw json.RawMessage) (time.Time, bool) {
 	return time.Unix(int64(sec), int64(frac*1e9)).UTC(), true
 }
 
-// PRMURL is the absolute address of the site's protected resource metadata, the resource_metadata of a bearer challenge.
-func (c *Core) PRMURL() string { return c.Origin() + PathProtectedResource }
-
-// ProtectedResource is the protected resource metadata document of the site (RFC 9728, decision 0040): the resource is the site's
-// origin, the authorization servers are the identifiers of the site's issuers, and the token goes in the header. An MCP client that
-// gets a bearer route's 401 reads it from the challenge's resource_metadata to find the issuer and sign in there. ok is false for a
-// site with no route that takes a bearer: it serves no document.
-func (c *Core) ProtectedResource() (doc []byte, ok bool) {
-	if !c.rules.HasBearerRoutes() {
-		return nil, false
-	}
-	servers := make([]string, 0, len(c.rules.Issuers))
-	for _, is := range c.rules.Issuers {
-		servers = append(servers, is.Identifier)
-	}
-	doc, err := json.Marshal(struct {
-		Resource               string   `json:"resource"`
-		AuthorizationServers   []string `json:"authorization_servers"`
-		BearerMethodsSupported []string `json:"bearer_methods_supported"`
-	}{c.Origin(), servers, []string{"header"}})
-	if err != nil {
-		return nil, false
-	}
-	return doc, true
-}
-
-// challenge is the WWW-Authenticate value of a bearer route's 401: the metadata address, and error="invalid_token" when a token
-// was presented (RFC 6750). It says no more about why a token failed.
-func (c *Core) challenge(presented bool) string {
-	v := `Bearer resource_metadata="` + c.PRMURL() + `"`
-	if presented {
-		v += `, error="invalid_token"`
-	}
-	return v
-}
-
 // bearerRefused is the 401 of a presented bearer that failed. It is a 401 whatever the route's other caller modes: never a redirect,
 // and never a fall back to the cookie.
-func (c *Core) bearerRefused() Decision {
+func (c *Core) bearerRefused(route Route) Decision {
 	d := c.deny(http.StatusUnauthorized, "invalid_token", map[string]string{"error": "invalid_token"})
-	d.Headers = map[string][]string{"www-authenticate": {c.challenge(true)}}
+	d.Headers = map[string][]string{"www-authenticate": {c.challenge(route, true)}}
 	return d
 }
 
@@ -428,7 +397,7 @@ func (c *Core) bearerCheck(ctx context.Context, r Request, route Route, path, ra
 	}
 	if reason != "" {
 		c.Emit(ctx, Event{Kind: EventBearer, Subject: t.subject, Issuer: t.issuer, Route: route.Name, Client: t.client, JTI: t.jti, Reason: reason})
-		return c.bearerRefused()
+		return c.bearerRefused(route)
 	}
 	s := &Session{Record: Record{Subject: t.subject, Issuer: t.issuer, Claims: t.claims}}
 	if c.policy != nil {

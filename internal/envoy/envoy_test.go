@@ -545,6 +545,11 @@ func TestThroughEnvoy(t *testing.T) {
 			if res.StatusCode != http.StatusOK || string(b) != "sign-in path "+core.PathProtectedResource {
 				t.Fatalf("the metadata path: %d %s", res.StatusCode, b)
 			}
+			// So does the metadata of a resource with a path (decision 0058).
+			res, b = call(t, "GET", base+core.PathProtectedResource+"/mcp")
+			if res.StatusCode != http.StatusOK || string(b) != "sign-in path "+core.PathProtectedResource+"/mcp" {
+				t.Fatalf("the metadata path of a resource: %d %s", res.StatusCode, b)
+			}
 			// Path confusion: the check sees the path the router uses. A dot segment under a public prefix is normalised
 			// to the private path and needs a session; an encoded slash is refused by Envoy.
 			res, _ = call(t, "GET", base+"/assets/../app/x")
