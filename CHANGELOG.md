@@ -3,7 +3,7 @@
 What changed in session, newest first. Each entry names the pull request's step of the
 [plan](docs/design.md#16-status-and-next-steps).
 
-## Unreleased
+## v0.6.0 - 2026-12-24
 
 ### Decision 0058: agents and other software as callers (proposed, built)
 
