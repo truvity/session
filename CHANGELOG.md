@@ -8,6 +8,8 @@ What changed in session, newest first. Each entry names the pull request's step 
 ### Decision 0059: a sign-in tool and a test stack on one machine (proposed, built)
 
 - A new command, `signin`: `check`, `smoke`, `login` and `token`, for test sign-ins to a site behind session.
+- Its product file names the site's `issuer` and session `cookie`, and the call of the browser's click
+  (`button.request`). Credentials go to the issuer's origin only, over `https` or on the loopback.
 - A new example, `examples/stack`: session with Keycloak, DynamoDB Local, a KMS emulator, Envoy and a demo product on one machine. `just test-stack` runs it, and a job of CI does.
 - A release tag from now on also publishes `ghcr.io/truvity/session-signin`. A push to `master` does not.
 - Not breaking: no change of the service. A deployment has nothing to change.

@@ -50,8 +50,8 @@ type Options struct {
 }
 
 // signIn signs a person in to the site as id, from the site's front page to the answer that the site gives afterwards.
-func signIn(p *person, id Identity) (answer, error) {
-	pr, err := providerOf(id)
+func signIn(p *person, c *Config, id Identity) (answer, error) {
+	pr, err := providerOf(id, c.Issuer)
 	if err != nil {
 		return answer{}, err
 	}
@@ -69,10 +69,74 @@ func signIn(p *person, id Identity) (answer, error) {
 	if a, err = p.follow(a, nil); err != nil {
 		return a, err
 	}
-	if p.sessionCookie() == nil {
-		return a, errors.New("no session cookie after the sign-in: " + where(a))
+	if p.sessionCookie(c.Cookie) == nil {
+		return a, errors.New("no session cookie " + c.Cookie + " after the sign-in: " + where(a))
 	}
 	return a, nil
+}
+
+// loginRedirect checks a redirect of the sign-in that leaves the site: an authorization request, sent privately. With
+// PAR it carries request_uri in place of response_type.
+func loginRedirect(u *url.URL) error {
+	if !secure(u) {
+		return errors.New("the sign-in leaves the site without https, for " + u.Scheme + "://" + u.Host)
+	}
+	q := u.Query()
+	if q.Get("client_id") == "" || (q.Get("response_type") == "" && q.Get("request_uri") == "") {
+		return errors.New("the sign-in leaves the site with no authorization request, for " + u.Host + u.Path)
+	}
+	return nil
+}
+
+// bearer checks a route that takes a test identity's token: it answers 200 with the token, and 401 without one and with
+// a tampered one.
+func bearer(ctx context.Context, site, route, token string, rt http.RoundTripper) error {
+	call := func(authorization string) (answer, error) {
+		h := http.Header{"Accept": {"application/json"}}
+		if authorization != "" {
+			h.Set("Authorization", "Bearer "+authorization)
+		}
+		return newPerson(ctx, site, rt).do(http.MethodGet, site+route, h, "")
+	}
+	for _, c := range []struct {
+		what, token string
+		status      int
+	}{
+		{"with the token", token, http.StatusOK},
+		{"without a token", "", http.StatusUnauthorized},
+		{"with a tampered token", tamper(token), http.StatusUnauthorized},
+	} {
+		a, err := call(c.token)
+		if err := want(a, err, c.status); err != nil {
+			return fmt.Errorf("%s: %w", c.what, err)
+		}
+	}
+	return nil
+}
+
+// tamper changes one character of a token's last part, its signature, so that the bytes it stands for change.
+func tamper(token string) string {
+	i := strings.LastIndexByte(token, '.') + 1
+	if i >= len(token) {
+		return token + "x"
+	}
+	other := byte('A')
+	if token[i] == other {
+		other = 'B'
+	}
+	return token[:i] + string(other) + token[i+1:]
+}
+
+// replay calls the API as a new caller that holds only a copy of a session cookie.
+func replay(ctx context.Context, c *Config, cookie *http.Cookie, rt http.RoundTripper) (answer, error) {
+	q := newPerson(ctx, c.Site, rt)
+	u, err := url.Parse(c.Site + "/")
+	if err != nil {
+		return answer{}, err
+	}
+	q.jar.SetCookies(u, []*http.Cookie{{Name: cookie.Name, Value: cookie.Value, Path: "/", Secure: true, HttpOnly: true,
+		SameSite: http.SameSiteLaxMode}})
+	return q.get(c.API)
 }
 
 // signedOut runs the checks that need no identity.
@@ -100,6 +164,9 @@ func Smoke(ctx context.Context, w io.Writer, site, api string, o Options) (int, 
 	if err != nil {
 		return 0, err
 	}
+	if err := checkPath(api); err != nil {
+		return 0, fmt.Errorf("--api: %w", err)
+	}
 	rt, err := o.roundTripper(origin)
 	if err != nil {
 		return 0, err
@@ -119,7 +186,7 @@ func Smoke(ctx context.Context, w io.Writer, site, api string, o Options) (int, 
 				break
 			}
 			if next.Host != a.URL.Host {
-				return nil
+				return loginRedirect(next)
 			}
 			if a, err = p.do(http.MethodGet, next.String(), navigation(), ""); err != nil {
 				return err
@@ -150,7 +217,7 @@ func Check(ctx context.Context, w io.Writer, c *Config, o Options) (int, error) 
 	user := c.Identities[RoleUser]
 
 	rep.Run(CheckWrongPassword, func() error {
-		pr, err := providerOf(user)
+		pr, err := providerOf(user, c.Issuer)
 		if err != nil {
 			return err
 		}
@@ -158,6 +225,9 @@ func Check(ctx context.Context, w io.Writer, c *Config, o Options) (int, error) 
 		form, err := p.open(c.Site + "/")
 		if err != nil {
 			return err
+		}
+		if !pr.atForm(form) {
+			return errors.New("the site did not lead to the login form: " + where(form))
 		}
 		wrong := user
 		wrong.Password = "not-" + rand16()
@@ -171,7 +241,7 @@ func Check(ctx context.Context, w io.Writer, c *Config, o Options) (int, error) 
 		if !pr.atForm(a) {
 			return errors.New("the identity provider did not ask again: " + where(a))
 		}
-		if p.sessionCookie() != nil {
+		if p.sessionCookie(c.Cookie) != nil {
 			return errors.New("a wrong password got a session cookie")
 		}
 		a, err = p.get(c.API)
@@ -180,7 +250,7 @@ func Check(ctx context.Context, w io.Writer, c *Config, o Options) (int, error) 
 
 	p := newPerson(ctx, c.Site, rt)
 	signedIn := rep.Run(CheckSignIn, func() error {
-		if _, err := signIn(p, user); err != nil {
+		if _, err := signIn(p, c, user); err != nil {
 			return err
 		}
 		a, err := p.get(c.API)
@@ -223,7 +293,7 @@ func Check(ctx context.Context, w io.Writer, c *Config, o Options) (int, error) 
 			return blocked("the product file has no restricted path or no outsider")
 		}
 		q := newPerson(ctx, c.Site, rt)
-		if _, err := signIn(q, outsider); err != nil {
+		if _, err := signIn(q, c, outsider); err != nil {
 			return err
 		}
 		a, err := q.get(c.Restricted)
@@ -237,23 +307,23 @@ func Check(ctx context.Context, w io.Writer, c *Config, o Options) (int, error) 
 		if err != nil {
 			return err
 		}
-		a, err := newPerson(ctx, c.Site, rt).do(http.MethodGet, c.Site+c.Token.Route,
-			http.Header{"Authorization": {"Bearer " + token}, "Accept": {"application/json"}}, "")
-		return want(a, err, http.StatusOK)
+		return bearer(ctx, c.Site, c.Token.Route, token, rt)
 	})
 	rep.Run(CheckBackChannel, func() error {
 		if c.BackChannel == nil {
 			return blocked("the product file has no backchannel")
 		}
 		q := newPerson(ctx, c.Site, rt)
-		if _, err := signIn(q, user); err != nil {
+		if _, err := signIn(q, c, user); err != nil {
 			return err
+		}
+		a, err := q.get(c.API)
+		if err := want(a, err, http.StatusOK); err != nil {
+			return fmt.Errorf("before the logout: %w", err)
 		}
 		if err := logoutAll(ctx, c.BackChannel, user.Username, rt); err != nil {
 			return err
 		}
-		var a answer
-		var err error
 		for range 50 {
 			if a, err = q.get(c.API); err != nil || a.Status == http.StatusUnauthorized {
 				break
@@ -266,13 +336,18 @@ func Check(ctx context.Context, w io.Writer, c *Config, o Options) (int, error) 
 	// The back-channel logout ends every session of the person, the first one among them: sign in again for the sign-out.
 	if signedIn && c.BackChannel != nil {
 		p = newPerson(ctx, c.Site, rt)
-		if _, err := signIn(p, user); err != nil {
+		if _, err := signIn(p, c, user); err != nil {
 			signedIn = false
 		}
 	}
+	// The copy of the cookie must work before the sign-out, or its refusal afterwards says nothing.
 	var old *http.Cookie
+	var aliveBefore error
 	if signedIn {
-		old = p.sessionCookie()
+		if old = p.sessionCookie(c.Cookie); old != nil {
+			a, err := replay(ctx, c, old, rt)
+			aliveBefore = want(a, err, http.StatusOK)
+		}
 	}
 	signedOutNow := rep.Run(CheckSignOut, needs(true, "", func() error {
 		a, err := p.post("/_session/logout", true)
@@ -295,21 +370,17 @@ func Check(ctx context.Context, w io.Writer, c *Config, o Options) (int, error) 
 		if !signedOutNow || old == nil {
 			return blocked("nobody signed out")
 		}
-		q := newPerson(ctx, c.Site, rt)
-		u, err := url.Parse(c.Site + "/")
-		if err != nil {
-			return err
+		if aliveBefore != nil {
+			return fmt.Errorf("a copy of the cookie did not work before the sign-out: %w", aliveBefore)
 		}
-		q.jar.SetCookies(u, []*http.Cookie{{Name: old.Name, Value: old.Value, Path: "/", Secure: true, HttpOnly: true,
-			SameSite: http.SameSiteLaxMode}})
-		a, err := q.get(c.API)
+		a, err := replay(ctx, c, old, rt)
 		return want(a, err, http.StatusUnauthorized)
 	})
 	rep.Run(CheckNotSilent, func() error {
 		if !signedOutNow {
 			return blocked("nobody signed out")
 		}
-		pr, err := providerOf(user)
+		pr, err := providerOf(user, c.Issuer)
 		if err != nil {
 			return err
 		}

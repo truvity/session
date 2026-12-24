@@ -1,6 +1,8 @@
 # The product file of the stack's demo product: everything a product tells `signin`. The people and passwords are those of
 # the throwaway realm in ../realm.json and nowhere else.
 site: https://app.localhost:8443
+issuer: http://127.0.0.1:8080/realms/demo   # passwords go to this origin only; plain http on the loopback only
+cookie: __Host-app          # __Host- and the site's name
 api: /api/x                 # 401 signed out, 200 for "user"
 change: /api/links          # takes a POST from a signed-in person
 restricted: /admin/x        # "user" may open it, "outsider" may not
@@ -10,8 +12,8 @@ identities:
 button:                     # the one real click in the browser
   page: /
   selector: "#save"
+  request: /api/links       # the call the click makes
 token:
-  issuer: http://127.0.0.1:8080/realms/demo
   client: signin-tool
   redirect: http://127.0.0.1/callback
   route: /api/bearer/x

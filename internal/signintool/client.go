@@ -161,14 +161,14 @@ func (p *person) post(path string, csrf bool) (answer, error) {
 	return p.do(http.MethodPost, p.site+path, h, "")
 }
 
-// sessionCookie is the cookie session set for the site: a __Host- cookie that is not a sign-in's binding cookie.
-func (p *person) sessionCookie() *http.Cookie {
+// sessionCookie is the site's session cookie, by its name.
+func (p *person) sessionCookie(name string) *http.Cookie {
 	u, err := url.Parse(p.site + "/")
 	if err != nil {
 		return nil
 	}
 	for _, c := range p.jar.Cookies(u) {
-		if strings.HasPrefix(c.Name, "__Host-") && !strings.HasSuffix(c.Name, "-signin") && !strings.HasSuffix(c.Name, "-issuer") {
+		if c.Name == name {
 			return c
 		}
 	}

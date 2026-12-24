@@ -32,15 +32,33 @@ it in a deployment.
    with `network_mode: "service:net"`. Taken ports: 4599, 8000, 8080, 8081, 8082, 8443, 9000, 9001, 9090, 9222, 9901.
 2. **Its routes and policy** in `config/session/`, and its gateway routes in `config/envoy.yaml` (drop the demo page).
 3. **Its test people and groups** in `config/realm.json`.
-4. **A product file** like [`config/signin/signin.yaml`](config/signin/signin.yaml): the site, an API path, a path that
-   takes a POST, a restricted path, the identities, and one page with one button.
+4. **A product file** like [`config/signin/signin.yaml`](config/signin/signin.yaml): the site, its issuer, the name of its
+   session cookie (`__Host-<site name>`), an API path, a path that takes a POST, a restricted path, the identities, and one
+   page with one button and the path of the call that the button makes (`button.request`).
 5. **The header.** Its pages send `X-Requested-With: XMLHttpRequest` on every call that changes something. The browser
    check clicks the button and fails when the call is refused.
 
 ## The checks
 
 `signin check` prints `PASS`, `FAIL` or `BLOCKED` for each check. `BLOCKED` is a check that could not run, never a pass: the
-exit status is 2 unless the product file declares it under `blocked:` with a reason. A failed check is exit status 1.
+exit status is 2 unless the product file declares it under `blocked:` with a reason. A failed check is exit status 1. A run
+where nothing passed is exit status 2.
+
+- `browser-click` waits for the call to `button.request` and for every other state-changing call to the site that the click
+  sent, then wants 2xx of each.
+- `bearer-token` wants 200 with the token, and 401 without one and with a tampered one.
+- `back-channel-logout` and `old-cookie-dead` first see the session answer 200, so that a later 401 means something.
+
+## Where the passwords go
+
+The product file is trusted, the site's answers are not. A password, a code or a token is sent only:
+
+- to the origin of `issuer` (or `token.issuer`): the login form, the address it posts to, and the issuer's authorization and
+  token endpoints;
+- to `backchannel.url`, for its admin.
+
+Each of these is `https`, or plain `http` on the loopback (`localhost` or a loopback address), which is what this stack
+uses. Every path of the file starts with one `/`, so it stays on the site.
 
 `signin smoke https://site.example` needs no identity and no product file: a signed-out API call is 401, a navigation goes
 to the sign-in, the sign-in leads to an issuer, and a logout without the header is 403.
