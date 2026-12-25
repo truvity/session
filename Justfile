@@ -16,11 +16,11 @@ dynamodb_image := "amazon/dynamodb-local@sha256:6ada631ec7aa5fc83446855eb17233e3
 oidf_image := "registry.gitlab.com/openid/conformance-suite:release-v5.3.6@sha256:d138e9c6001468a676446ae817573203f824788b85cda968b7a998428f887510"
 oidf_mongo_image := "mongo:6.0.13@sha256:b415b12f638e2685d06c58ab7fb5943577c50fadec6d9340ef67d21aeac72070"
 # The drivers of the off-node proof (decision 0044): rqlite as atoom pins it for its own tests (v10.6.6), and atoom's own images of the rqlite
-# store and the software key driver, release 0.25.0 (the digests are atoom's release-images.txt). They are the thin mains that a tier-0 core
+# store and the software key driver, release 0.27.1 (the digests are atoom's release-images.txt). They are the thin mains that a tier-0 core
 # node runs as processes beside session.
 rqlite_image := "rqlite/rqlite:10.6.6@sha256:e98baaf915dcbb0abb43f6ef0c1ba7c1dc35efb3d0e63ecd42f313f7fecb7f0d"
-atoom_store_rqlite_image := "ghcr.io/truvity/atoom-store-rqlite:0.25.0@sha256:5034019616db19d0f50eed4005cd2b951037394612bdc1919c3d93a5e26850cf"
-atoom_key_software_image := "ghcr.io/truvity/atoom-key-software:0.25.0@sha256:c151e00ff316246d8eee602ad1ee9677c0fa205bc066651f282a94145f5f7f21"
+atoom_store_rqlite_image := "ghcr.io/opwerm/atoom-store-rqlite:0.27.1@sha256:9de341275fe3e235551909091f763732dbb3a262001549abd44f191f1debf541"
+atoom_key_software_image := "ghcr.io/opwerm/atoom-key-software:0.27.1@sha256:b487df9376c8c7cc970eb6e1773c10b796d577d0c8489b5385a8ead833dc4976"
 
 default:
     @just --list
