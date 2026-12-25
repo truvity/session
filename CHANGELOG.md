@@ -3,6 +3,11 @@
 What changed in session, newest first. Each entry names the pull request's step of the
 [plan](docs/design.md#16-status-and-next-steps).
 
+## Unreleased
+
+- atoom v0.27.1 (before: v0.25.0). It fixes an atoom server that repeated an unreadable value of a JSON request, such as a PIN or a token, in its error. session serves no atoom handler on the network: it mounts them in the process and calls them in binary Protobuf, which was never affected. The off-node proof runs atoom's 0.27.1 store and key drivers, now published under `ghcr.io/opwerm/`.
+- Not breaking. A deployment that runs atoom's drivers as processes of their own over a socket moves them to 0.27.1 to get the fix there.
+
 ## v0.7.0 - 2026-12-24
 
 - atoom v0.25.0, under its new module path `atoom.id` (before: v0.22.2 under `github.com/truvity/atoom`), and the emitter of `truvity/audit` v0.30.0 (before: v0.21.0), which is built on the same paths. The off-node proof runs atoom's 0.25.0 store and key drivers.

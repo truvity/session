@@ -8,6 +8,7 @@ import (
 	"connectrpc.com/connect"
 
 	"atoom.id/common/call"
+	"atoom.id/common/codec"
 	"atoom.id/common/refusal"
 	"atoom.id/socket"
 	transportv1 "atoom.id/transport/gen/atoom/transport/v1alpha1"
@@ -53,5 +54,5 @@ func (l *Lines) Emit(_ context.Context, req *connect.Request[transportv1.EmitReq
 
 // Mount mounts the driver in this process and returns its client and the function that stops it.
 func (l *Lines) Mount() (transportv1alpha1connect.TransportServiceClient, func()) {
-	return mount(transportv1alpha1connect.NewTransportServiceHandler(l))
+	return mount(transportv1alpha1connect.NewTransportServiceHandler(l, codec.HandlerOptions()...))
 }
