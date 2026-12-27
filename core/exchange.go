@@ -33,6 +33,9 @@ const pollEvery = 50 * time.Millisecond
 const (
 	childExchanged = "e"
 	childLock      = "l"
+	// childRefresh is the lock of the sign-in's refresh, one for each session: with rotation a refresh token is good once, so
+	// two checks of one session must never refresh at once, whatever their routes and audiences (decision 0061).
+	childRefresh = "r"
 )
 
 // exchanged is the sealed value of a cached token.
@@ -76,14 +79,14 @@ func (c *Core) cached(ctx context.Context, key []byte) (string, bool, error) {
 	return e.Token, true, nil
 }
 
-// lock takes the exchange lock of a session and an audience: a put on the condition that the key is absent, which ends on
-// its own after the exchange timeout, so a check that dies holding it does not block the next one for long.
-func (c *Core) lock(ctx context.Context, key []byte) (bool, uint64, error) {
+// lock takes a lock of a session (an exchange's or the refresh's): a put on the condition that the key is absent, which ends on
+// its own after ttl, so a check that dies holding it does not block the next one for long.
+func (c *Core) lock(ctx context.Context, key []byte, ttl time.Duration) (bool, uint64, error) {
 	ctx, cancel := c.bound(ctx)
 	defer cancel()
 	res, err := c.items.Transact(ctx, connect.NewRequest(&storev1.TransactRequest{
 		Conditions: []*storev1.Condition{{Key: key, Expect: &storev1.Condition_Absent{Absent: true}}},
-		Puts:       []*storev1.Put{{Key: key, Value: []byte{1}, ExpiresAt: timestamppb.New(c.now().Add(c.rules.ExchangeTimeout))}},
+		Puts:       []*storev1.Put{{Key: key, Value: []byte{1}, ExpiresAt: timestamppb.New(c.now().Add(ttl))}},
 	}))
 	if aborted(err) {
 		return false, 0, nil
@@ -125,7 +128,7 @@ func (c *Core) tokenFor(ctx context.Context, s *Session, audience string) (strin
 	ctx, cancel := context.WithTimeout(ctx, c.rules.ExchangeTimeout)
 	defer cancel()
 	for {
-		held, version, err := c.lock(ctx, lockKey)
+		held, version, err := c.lock(ctx, lockKey, c.rules.ExchangeTimeout)
 		if err != nil {
 			return "", err
 		}
@@ -206,17 +209,85 @@ func (c *Core) issuerOf(s *Session) (Issuer, error) {
 	return nil, errors.New("session: no exchange client for the session's issuer")
 }
 
-// freshen refreshes the sign-in access token when it ends within the skew (decision 0005: under the same lock). A refresh the
+// refreshDue says whether the sign-in access token ends within the skew. A sign-in whose issuer named no lifetime is never due.
+func (c *Core) refreshDue(s *Session) bool {
+	return s.AccessExpiry != 0 && !c.now().Add(c.rules.ExchangeSkew).Before(time.Unix(s.AccessExpiry, 0))
+}
+
+// freshen refreshes the sign-in access token when it is due, under the session's refresh lock (decisions 0005 and 0061). The
+// check that holds the lock reads the session again before it refreshes, and the others wait for what it writes: s is then the
+// session as the store holds it. A session whose access token another check has replaced is taken as it is, also when the new
+// token is already due, so that waiting checks do not refresh one after another. A session that ended in the meantime is
+// errSessionEnded.
+func (c *Core) freshen(ctx context.Context, s *Session) error {
+	if !c.refreshDue(s) {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, c.rules.ExchangeTimeout)
+	defer cancel()
+	lockKey := []byte(string(s.key) + "/" + childRefresh)
+	seen := s.AccessToken
+	done := false
+	reload := func() error {
+		fresh, err := c.loadKey(ctx, s.key)
+		if errors.Is(err, ErrNotFound) {
+			return errSessionEnded
+		}
+		if err != nil {
+			return err
+		}
+		*s = *fresh
+		done = s.AccessToken != seen || !c.refreshDue(s)
+		return nil
+	}
+	// The holder needs the lock for the issuer's call and for the writes after it, each of which has a time of its own.
+	ttl := c.rules.ExchangeTimeout + c.saveTimeout()
+	for {
+		held, version, err := c.lock(ctx, lockKey, ttl)
+		if err != nil {
+			return err
+		}
+		if held {
+			defer c.unlock(lockKey, version)
+			if err := reload(); err != nil || done {
+				return err
+			}
+			return c.refresh(ctx, s)
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("session: waiting for the refresh of another check: %w", ctx.Err())
+		case <-time.After(pollEvery):
+		}
+		if err := reload(); err != nil || done {
+			return err
+		}
+	}
+}
+
+// saveTimeout bounds the writes that follow a refresh: each try reads or writes the store twice.
+func (c *Core) saveTimeout() time.Duration { return 2 * saveTries * c.rules.StoreTimeout }
+
+// unnamedLifetime is taken for an access token whose issuer named no lifetime, on a site that refreshes on every route:
+// without it the session would never be checked at the issuer again (decision 0061).
+const unnamedLifetime = 5 * time.Minute
+
+// refresh asks the session's issuer for new tokens and stores them; the caller holds the refresh lock. A refresh the
 // issuer refuses with invalid_grant (the refresh token is no longer good), or a session without a refresh token, ends the
 // session (errSessionEnded). Any other refusal (such as invalid_client, a fault of the installation, not of the person) and
 // an issuer that does not answer are outages: the session stays and the check answers 503 (decision 0016). A new ID token
 // that names another person ends the session too; one that fails another check is dropped and the old one kept (decision
 // 0055).
-func (c *Core) freshen(ctx context.Context, s *Session) error {
-	if s.AccessExpiry == 0 || c.now().Add(c.rules.ExchangeSkew).Before(time.Unix(s.AccessExpiry, 0)) {
-		return nil
-	}
+func (c *Core) refresh(ctx context.Context, s *Session) error {
+	// With rotation the issuer's answer is the only copy of the new refresh token, so what has begun is not cut short: the call
+	// has the whole exchange timeout however long this check waited, the writes have their own time after it, and a caller that
+	// goes away stops neither.
+	detached := context.WithoutCancel(ctx)
+	call, cancelCall := context.WithTimeout(detached, c.rules.ExchangeTimeout)
+	defer cancelCall()
 	end := func(reason string) error {
+		ctx, cancel := context.WithTimeout(detached, c.saveTimeout())
+		defer cancel()
 		c.Emit(ctx, Event{Kind: EventRefreshFailed, Subject: s.Subject, Issuer: s.Issuer, Reason: reason})
 		if err := c.deleteSession(ctx, s.key); err != nil {
 			return err
@@ -230,7 +301,7 @@ func (c *Core) freshen(ctx context.Context, s *Session) error {
 	if err != nil {
 		return err
 	}
-	r, err := iss.Refresh(ctx, s.RefreshToken)
+	r, err := iss.Refresh(call, s.RefreshToken)
 	var refused *RefusedError
 	if errors.As(err, &refused) && refused.Code == "invalid_grant" {
 		return end(refused.Code)
@@ -259,8 +330,11 @@ func (c *Core) freshen(ctx context.Context, s *Session) error {
 	apply := func(rec *Record) {
 		rec.AccessToken = r.AccessToken
 		rec.AccessExpiry = 0
-		if r.ExpiresIn > 0 {
+		switch {
+		case r.ExpiresIn > 0:
 			rec.AccessExpiry = c.now().Add(r.ExpiresIn).Unix()
+		case c.rules.RefreshEveryRoute:
+			rec.AccessExpiry = c.now().Add(unnamedLifetime).Unix()
 		}
 		if r.RefreshToken != "" {
 			rec.RefreshToken = r.RefreshToken
@@ -270,7 +344,9 @@ func (c *Core) freshen(ctx context.Context, s *Session) error {
 		}
 	}
 	apply(&s.Record)
-	return c.saveTokens(ctx, s, apply)
+	save, cancelSave := context.WithTimeout(detached, c.saveTimeout())
+	defer cancelSave()
+	return c.saveTokens(save, s, apply)
 }
 
 // saveTries bounds the writes of refreshed tokens that lose a race with an idle refresh.

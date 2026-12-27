@@ -114,9 +114,13 @@ type Rules struct {
 	StoreTimeout time.Duration
 	// Routes is the route table.
 	Routes []Route
-	// ExchangeTimeout bounds the exchange of one check (lock, refresh, issuer call, cache write); ExchangeSkew is taken off
+	// ExchangeTimeout bounds the exchange of one check (lock, refresh, issuer call, cache write); a refresh that has begun has a
+	// time of its own (decision 0061). ExchangeSkew is taken off
 	// every token's expiry; IdentityLifetime is the life of a signed identity header.
 	ExchangeTimeout, ExchangeSkew, IdentityLifetime time.Duration
+	// RefreshEveryRoute makes every check with a session refresh the sign-in token when it is due, not only a check that makes
+	// an exchange (decision 0061). Off by default.
+	RefreshEveryRoute bool
 	// Issuers are the site's issuers (decision 0034): the id of each in the site file and its identifier. A session whose issuer
 	// is not one of them is no session, so an issuer taken out of the site file ends its sessions at the next start. The id is
 	// the idp claim of the identity header (decision 0035). Empty accepts a session of any issuer, with an empty idp.

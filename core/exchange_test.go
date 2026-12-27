@@ -28,6 +28,9 @@ type fakeIssuer struct {
 	refreshes atomic.Int64
 	subjects  []string // the subject tokens of the exchanges, in order
 	delay     time.Duration
+	slowRef   time.Duration // how long a refresh takes
+	refLife   time.Duration // the lifetime a refresh names: 0 is 5 minutes, negative is none
+	refLeft   time.Duration // the time the last refresh call had
 	expiresIn time.Duration
 	refuse    string // an OAuth error code for every exchange
 	refuseRef string // an OAuth error code for every refresh
@@ -59,8 +62,17 @@ func (f *fakeIssuer) Exchange(ctx context.Context, subject, audience string) (co
 	return core.Token{AccessToken: "tok-" + audience + "-" + subject + "-" + strconv.FormatInt(f.n.Add(1), 10), ExpiresIn: exp}, nil
 }
 
-func (f *fakeIssuer) Refresh(_ context.Context, rt string) (core.Refreshed, error) {
+func (f *fakeIssuer) Refresh(ctx context.Context, rt string) (core.Refreshed, error) {
 	f.refreshes.Add(1)
+	f.mu.Lock()
+	if end, ok := ctx.Deadline(); ok {
+		f.refLeft = time.Until(end)
+	}
+	slow := f.slowRef
+	f.mu.Unlock()
+	if slow > 0 {
+		time.Sleep(slow)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.refuseRef != "" {
@@ -69,7 +81,14 @@ func (f *fakeIssuer) Refresh(_ context.Context, rt string) (core.Refreshed, erro
 	if f.down {
 		return core.Refreshed{}, errors.New("connection refused")
 	}
-	return core.Refreshed{Token: core.Token{AccessToken: "fresh-access", ExpiresIn: 5 * time.Minute}, RefreshToken: rt + "-rotated",
+	life := f.refLife
+	switch {
+	case life == 0:
+		life = 5 * time.Minute
+	case life < 0:
+		life = 0
+	}
+	return core.Refreshed{Token: core.Token{AccessToken: "fresh-access", ExpiresIn: life}, RefreshToken: rt + "-rotated",
 		IDToken: f.idToken, IDTokenVerified: f.verified}, nil
 }
 

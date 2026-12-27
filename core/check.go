@@ -290,6 +290,19 @@ func (c *Core) check(ctx context.Context, r Request) Decision {
 	if err != nil {
 		return unavailable("store")
 	}
+	// A site that refreshes on every route asks the issuer before anything is allowed (decision 0061): a person the issuer no
+	// longer accepts loses access when the sign-in token ends, not when the session does.
+	if c.rules.RefreshEveryRoute {
+		switch err := c.freshen(ctx, s); {
+		case errors.Is(err, errSessionEnded):
+			c.metrics.loginNoSession.Add(1)
+			d := unauthenticated()
+			d.SetCookies = append(d.SetCookies, c.ClearSessionCookie())
+			return d
+		case err != nil:
+			return unavailable("refresh")
+		}
+	}
 	if c.policy != nil {
 		res, err := c.policy.Decide(ctx, PolicyInput{Site: c.rules.Site, Route: route, Method: r.Method, Path: path,
 			Subject: s.Subject, Issuer: s.Issuer, Claims: s.Claims})
