@@ -24,20 +24,21 @@ import (
 // key/software), the way the tier-0 core nodes run them, but in containers on a CI runner, with no card and no PIN. It measures the
 // resident memory of the binary, the latency of a check (a linearizable read of the session, a sealed record opened with the
 // wrapping key), and what happens to the check and to a sign-in's write when the cluster's leader is killed. It runs only with
-// SESSION_TEST_STORE_SOCKET, SESSION_TEST_KEY_SOCKET and SESSION_TEST_SESSION_BIN (the binary); SESSION_TEST_KILL_LEADER is a
-// command that kills the rqlite leader and prints its name; SESSION_TEST_REPORT is a file that the figures are appended to.
+// SESSION_TEST_STORE_SOCKET, SESSION_TEST_KEY_SOCKET, SESSION_TEST_MINT_SOCKET and SESSION_TEST_SESSION_BIN (the binary);
+// SESSION_TEST_KILL_LEADER is a command that kills the rqlite leader and prints its name; SESSION_TEST_REPORT is a file that the
+// figures are appended to.
+//
+// The root of the wrapped rings (decision 0052) is key/software's lab root (--lab-root: development and tests only), on two key
+// drivers over one state directory: the minter's declares the root with encrypt only, the service's with decrypt only.
 
 const benchHost = "bench.example.test"
 
 func TestSessionOnSocketDrivers(t *testing.T) {
 	storeSock, keySock, bin := os.Getenv("SESSION_TEST_STORE_SOCKET"), os.Getenv("SESSION_TEST_KEY_SOCKET"), os.Getenv("SESSION_TEST_SESSION_BIN")
-	if storeSock == "" || keySock == "" || bin == "" {
+	mintSock := os.Getenv("SESSION_TEST_MINT_SOCKET")
+	if storeSock == "" || keySock == "" || mintSock == "" || bin == "" {
 		t.Skip("run `just test-socket-drivers`: it starts rqlite, atoom's store-rqlite and key-software, and builds the binary")
 	}
-	// Decision 0052: the wrapped signing rings need a root, which only a key driver that declares one can hold: AWS KMS, or a driver on
-	// a socket that holds a ROOT purpose. atoom's key/software, which this recipe starts, holds none, so `session serve` does not start
-	// on it. The figures of this test are to be taken again when a socket key driver with a root is part of the recipe.
-	t.Skip("decision 0052: atoom's key/software holds no root, so session serve cannot start on it; the figures wait for a socket driver with a root")
 	kill := os.Getenv("SESSION_TEST_KILL_LEADER")
 	report := &figures{path: os.Getenv("SESSION_TEST_REPORT")}
 
@@ -47,43 +48,16 @@ func TestSessionOnSocketDrivers(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("AWS_REGION", "eu-west-1")
-	flags := []string{"--config-dir", dir, "--store-socket", storeSock, "--key-socket", keySock, "--audit-stdout",
-		"--site", "bench", "--installation", "bench"}
+	flags := []string{"--config-dir", dir, "--store-socket", storeSock, "--audit-stdout", "--site", "bench", "--installation", "bench",
+		"--root-installation", "devel/shared-session-bench", "--root-key", "socket"}
+	if out, err := runSession(bin, append([]string{"mint", "--key-socket", mintSock}, flags...)...); err != nil {
+		t.Fatalf("mint: %v\n%s", err, out)
+	}
+	flags = append(flags, "--key-socket", keySock)
 
 	// The binary: the replica that is measured.
-	ports := []int{freePort(t), freePort(t), freePort(t)}
-	cmd := exec.Command(bin, append([]string{"serve", "--listen", addr(ports[0]), "--check-grpc", "", "--check-http", addr(ports[1]), "--admin", addr(ports[2])}, flags...)...) //nolint:gosec // G204: the binary this recipe built
-	logFile, err := os.Create(filepath.Join(dir, "session.log"))                                                                                                                //nolint:gosec // G304: a file in the test's own directory
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd.Stdout, cmd.Stderr = io.Discard, logFile
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	exited := make(chan struct{})
-	go func() { _ = cmd.Wait(); close(exited) }()
-	t.Cleanup(func() {
-		_ = cmd.Process.Signal(os.Interrupt)
-		select {
-		case <-exited:
-		case <-time.After(10 * time.Second):
-			_ = cmd.Process.Kill()
-		}
-		if t.Failed() {
-			b, _ := os.ReadFile(logFile.Name())
-			t.Logf("session log:\n%s", tail(string(b), 3000))
-		}
-	})
-	waitFor(t, 60*time.Second, "the binary's /healthz", func() bool {
-		r, err := http.Get("http://" + addr(ports[2]) + "/healthz") //nolint:noctx // a probe
-		if err != nil {
-			return false
-		}
-		_ = r.Body.Close()
-		return r.StatusCode == http.StatusOK
-	})
-	idleRSS, idleHWM := rss(t, cmd.Process.Pid)
+	measured := startSession(t, bin, flags)
+	idleRSS, idleHWM := rss(t, measured.pid)
 
 	// A second replica of the installation, in this process: it writes the sign-ins that the binary's checks read.
 	var f serveFlags
@@ -119,11 +93,11 @@ func TestSessionOnSocketDrivers(t *testing.T) {
 	}
 	client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{MaxIdleConnsPerHost: 64}}
 	check := func(cookie string) (int, time.Duration) {
-		req, _ := http.NewRequest(http.MethodGet, "http://"+addr(ports[1])+"/check/app/x", nil)
+		req, _ := http.NewRequest(http.MethodGet, "http://"+measured.check+"/check/app/x", nil) //nolint:gosec,noctx // G704: the service this test started
 		req.Host = benchHost
 		req.Header.Set("Cookie", cookie)
 		start := time.Now()
-		res, err := client.Do(req)
+		res, err := client.Do(req) //nolint:gosec // G704: the service this test started
 		if err != nil {
 			return 0, time.Since(start)
 		}
@@ -178,7 +152,7 @@ func TestSessionOnSocketDrivers(t *testing.T) {
 		}
 		report.line("check, %d caller(s), %d checks over a signed-in session: p50 %s, p99 %s, %.0f checks/s", workers, len(all), pct(all, 50), pct(all, 99), float64(len(all))/el.Seconds())
 	}
-	loadRSS, loadHWM := rss(t, cmd.Process.Pid)
+	loadRSS, loadHWM := rss(t, measured.pid)
 	report.line("session binary resident memory, after the 6000 checks: %d MiB (peak %d MiB)", loadRSS/1024, loadHWM/1024)
 
 	if kill == "" {
@@ -276,6 +250,64 @@ func TestSessionOnSocketDrivers(t *testing.T) {
 }
 
 func addr(port int) string { return fmt.Sprintf("127.0.0.1:%d", port) }
+
+// runSession runs one command of the binary to its end, at most a minute, and returns what it wrote.
+func runSession(bin string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, bin, args...).CombinedOutput() //nolint:gosec // G204: the binary the recipe built
+	return string(out), err
+}
+
+// running is a `session serve` process of the binary: its addresses and its pid.
+type running struct {
+	listen, check, admin string
+	pid                  int
+	stop                 func()
+}
+
+// startSession runs `session serve` with the flags on free ports and waits for its /healthz. It is stopped when the test ends, or by
+// stop; its log is on the test's when the test failed.
+func startSession(t *testing.T, bin string, flags []string) *running {
+	t.Helper()
+	return startSessionOn(t, bin, addr(freePort(t)), flags)
+}
+
+// startSessionOn is startSession with the address of the sign-in paths chosen by the caller.
+func startSessionOn(t *testing.T, bin, listen string, flags []string) *running {
+	t.Helper()
+	r := &running{listen: listen, check: addr(freePort(t)), admin: addr(freePort(t))}
+	cmd := exec.Command(bin, append([]string{"serve", "--listen", r.listen, "--check-grpc", "", "--check-http", r.check, "--admin", r.admin}, flags...)...) //nolint:gosec // G204: the binary the recipe built
+	logFile, err := os.Create(filepath.Join(t.TempDir(), "session.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stdout, cmd.Stderr = io.Discard, logFile
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	r.pid = cmd.Process.Pid
+	exited := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(exited) }()
+	r.stop = sync.OnceFunc(func() {
+		_ = cmd.Process.Signal(os.Interrupt)
+		select {
+		case <-exited:
+		case <-time.After(10 * time.Second):
+			_ = cmd.Process.Kill()
+			<-exited
+		}
+	})
+	t.Cleanup(func() {
+		r.stop()
+		if t.Failed() {
+			b, _ := os.ReadFile(logFile.Name())
+			t.Logf("session log:\n%s", tail(string(b), 3000))
+		}
+	})
+	waitFor(t, 60*time.Second, "the binary's /healthz", func() bool { return get(r.admin, "/healthz", "") == http.StatusOK })
+	return r
+}
 
 func freePort(t *testing.T) int {
 	t.Helper()

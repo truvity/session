@@ -215,7 +215,8 @@ func commonFlags(fs *flag.FlagSet, f *serveFlags) {
 		"signing ring is read or made (serve, mint, authorizer, ring)")
 	fs.StringVar(&f.rootKey, "root-key", "", "the driver of the installation's root key, the symmetric key that wraps the signing pairs: awskms (the KMS key under the alias "+
 		"alias/<kms-alias-prefix>/<installation>/root), awskms:KEY (a KMS key ID, key ARN or alias name) or socket (a key driver over --key-socket that "+
-		"declares the root purpose, see `session purposes`); atoom 0.20 has no software root driver, so software is refused. serve, authorizer and ring "+
+		"declares the root purpose, see `session purposes`); software is refused: the software driver inside session holds no root (a key/software driver of its own over --key-socket, with atoom's "+
+		"lab root, is for development and tests only). serve, authorizer and ring "+
 		"may only decrypt under it and mint may only make pairs under it, whatever the key policy says")
 	fs.Var(&f.anchorSites, "anchor-client-assertion", "a site whose client assertion stays on one anchor key (client-assertion-a, a key of the key port that never "+
 		"rotates), because its issuer holds the key inline in a static registration and cannot follow a key set; repeatable. The named exception of "+
@@ -298,8 +299,9 @@ func (f serveFlags) wrappedRequired() error {
 	return nil
 }
 
-// rootChoice is the key driver of the installation's root that --root-key selects. atoom 0.20 holds a root on AWS KMS and on a key
-// driver over a socket that declares one; the software driver holds none (atoom's record 0049 leaves it to a later step).
+// rootChoice is the key driver of the installation's root that --root-key selects: AWS KMS, or a key driver over a socket that
+// declares one. The software driver session links holds none: atoom's lab root (record 0049, development and lab hosts only) is not
+// turned on in this process.
 func (f serveFlags) rootChoice() (atoomx.KeyChoice, error) {
 	driver, key, hasKey := strings.Cut(f.rootKey, ":")
 	switch driver {
@@ -319,7 +321,7 @@ func (f serveFlags) rootChoice() (atoomx.KeyChoice, error) {
 		}
 		return atoomx.KeyChoice{Driver: driver}, nil
 	case atoomx.DriverSoftware:
-		return atoomx.KeyChoice{}, errors.New("--root-key software: atoom 0.20 has no software root driver; the root is on AWS KMS (awskms) or on a key " +
+		return atoomx.KeyChoice{}, errors.New("--root-key software: the software driver inside session holds no root; the root is on AWS KMS (awskms) or on a key " +
 			"driver over a socket that declares it (socket)")
 	}
 	return atoomx.KeyChoice{}, fmt.Errorf("--root-key %q: unknown driver (awskms, awskms:KEY or socket)", f.rootKey)

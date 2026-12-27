@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +24,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/kms/types"
 	"github.com/aws/smithy-go"
 	"github.com/go-jose/go-jose/v4"
+	"golang.org/x/oauth2"
 
 	"atoom.id/common/harden"
 
@@ -31,9 +35,9 @@ import (
 	"github.com/truvity/session/internal/signin"
 )
 
-// The proof of `session serve` that runs wherever `go test` does (decision 0052). The off-node recipe (`just test-socket-drivers`) cannot
-// serve until a socket key driver holds a root, so this is its stand-in for the service: the real start (serveContext: the hardening
-// steps, buildApp, the check of the generations, the listeners), on the in-process root of internal/kmstest, over real sockets.
+// The proof of `session serve` that runs wherever `go test` does (decision 0052): the real start (serveContext: the hardening
+// steps, buildApp, the check of the generations, the listeners), on the in-process root of internal/kmstest, over real sockets. The
+// binary on drivers of their own is `just test-socket-drivers`.
 
 // logRecord is one record of a captured log, its attributes as strings.
 type logRecord struct {
@@ -187,12 +191,86 @@ type signingIssuer struct {
 	mu       sync.Mutex
 	verified []string // the kids that signed a verified assertion
 	failures []string
+	pushed   url.Values // the parameters of the last pushed authorization request
+	key      *ecdsa.PrivateKey
+}
+
+// authorize is the person's sign-in at the issuer, for the pushed request: the code and the state it sends the browser back with.
+func (i *signingIssuer) authorize(t *testing.T, requestURI string) (code, state string) {
+	t.Helper()
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if requestURI != proofRequestURI || i.pushed == nil {
+		t.Fatalf("no pushed request %q", requestURI)
+	}
+	return proofCode, i.pushed.Get("state")
+}
+
+// refused is why the issuer refused what it was sent.
+func (i *signingIssuer) refused() []string {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return slices.Clone(i.failures)
+}
+
+const (
+	proofRequestURI = "urn:ietf:params:oauth:request_uri:proof"
+	proofCode       = "code-of-the-proof"
+)
+
+// token redeems the code: the client assertion, the code and PKCE verifier are checked, and the ID token carries the nonce pushed.
+func (i *signingIssuer) token(r *http.Request) (map[string]any, error) {
+	if err := i.verify(r); err != nil {
+		return nil, err
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if r.PostForm.Get("code") != proofCode || oauth2.S256ChallengeFromVerifier(r.PostForm.Get("code_verifier")) != i.pushed.Get("code_challenge") {
+		return nil, errors.New("not the code or the verifier of the pushed request")
+	}
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: i.key}, (&jose.SignerOptions{}).WithHeader("kid", "issuer-1"))
+	if err != nil {
+		return nil, err
+	}
+	payload, err := json.Marshal(map[string]any{"iss": i.srv.URL, "aud": "session-docs", "sub": "person-1", "sid": "sid-1", "name": "Person",
+		"nonce": i.pushed.Get("nonce"), "iat": time.Now().Unix(), "exp": time.Now().Add(time.Hour).Unix()})
+	if err != nil {
+		return nil, err
+	}
+	jws, err := signer.Sign(payload)
+	if err != nil {
+		return nil, err
+	}
+	idToken, err := jws.CompactSerialize()
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"token_type": "Bearer", "access_token": "access-token", "id_token": idToken, "expires_in": 3600}, nil
 }
 
 func newSigningIssuer(t *testing.T, jwksAddr, host string) *signingIssuer {
 	t.Helper()
-	i := &signingIssuer{jwksAddr: jwksAddr, host: host}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := &signingIssuer{jwksAddr: jwksAddr, host: host, key: key}
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /jwks", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, KeyID: "issuer-1", Algorithm: "ES256", Use: "sig"}}})
+	})
+	mux.HandleFunc("POST /token", func(w http.ResponseWriter, r *http.Request) {
+		answer, err := i.token(r)
+		if err != nil {
+			i.mu.Lock()
+			i.failures = append(i.failures, err.Error())
+			i.mu.Unlock()
+			http.Error(w, err.Error(), http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(answer)
+	})
 	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"issuer": i.srv.URL, "authorization_endpoint": i.srv.URL + "/auth", "token_endpoint": i.srv.URL + "/token",
@@ -208,8 +286,11 @@ func newSigningIssuer(t *testing.T, jwksAddr, host string) *signingIssuer {
 			http.Error(w, err.Error(), http.StatusUnauthorized)
 			return
 		}
+		i.mu.Lock()
+		i.pushed = r.PostForm
+		i.mu.Unlock()
 		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(map[string]any{"request_uri": "urn:ietf:params:oauth:request_uri:proof", "expires_in": 60})
+		_ = json.NewEncoder(w).Encode(map[string]any{"request_uri": proofRequestURI, "expires_in": 60})
 	})
 	i.srv = httptest.NewServer(mux)
 	t.Cleanup(i.srv.Close)
