@@ -3,6 +3,10 @@
 What changed in session, newest first. Each entry names the pull request's step of the
 [plan](docs/design.md#16-status-and-next-steps).
 
+## Unreleased
+
+- `just test-socket-drivers` runs the real binary (`session mint`, then `session serve`) again, on atoom's `key/software` with its lab root (`--lab-root`, development and tests only), and also on PostgreSQL through atoom's `store-postgres` driver: a sign-in, a protected request, and the database stopped and started. The `--root-key` help and refusal no longer name atoom 0.20. Not breaking.
+
 ## v0.8.0 - 2026-12-28
 
 - A site may set `session.persistent_cookie: true`: the session cookie then has `Max-Age`, the site's `session.max`, so a browser keeps it after its window closes. Off by default, and the server's idle and maximum lifetimes are unchanged ([decision 0062](docs/decisions/0062-a-site-may-give-the-session-cookie-an-end-date.md)). Not breaking; an earlier release refuses a site file with the key.
