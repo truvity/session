@@ -4,8 +4,13 @@ import (
 	"context"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	storev1 "atoom.id/store/gen/atoom/store/v1alpha1"
+	"atoom.id/store/gen/atoom/store/v1alpha1/storev1alpha1connect"
+	"connectrpc.com/connect"
 
 	"github.com/truvity/session/core"
 )
@@ -208,5 +213,51 @@ func TestARefreshIsStoredWhenTheCallerGoesAway(t *testing.T) {
 	s, err := e.core.Load(context.Background(), id)
 	if err != nil || s.RefreshToken != "refresh-token-rotated" {
 		t.Fatalf("the rotated refresh token was not stored: %v %v", s, err)
+	}
+}
+
+// flakyItems fails the next conditional write of a session once armed, as a store that answers too late does.
+type flakyItems struct {
+	storev1alpha1connect.ItemServiceClient
+	armed atomic.Bool
+}
+
+func (f *flakyItems) Transact(ctx context.Context, r *connect.Request[storev1.TransactRequest]) (*connect.Response[storev1.TransactResponse], error) {
+	if c := r.Msg.GetConditions(); len(c) == 1 && c[0].GetVersion() != 0 && len(r.Msg.GetPuts()) == 1 && f.armed.CompareAndSwap(true, false) {
+		return nil, connect.NewError(connect.CodeDeadlineExceeded, context.DeadlineExceeded)
+	}
+	return f.ItemServiceClient.Transact(ctx, r)
+}
+
+// A write that times out once does not lose a rotated refresh token.
+func TestARefreshIsStoredAfterASlowWrite(t *testing.T) {
+	iss := &fakeIssuer{}
+	flaky := &flakyItems{}
+	e := newEnv(t, "storetest", everyRoute(iss), func(o *core.Options) {
+		flaky.ItemServiceClient, o.Items = o.Items, flaky
+	})
+	id := e.signInWith(t, e.clock.Now(), "refresh-token")
+	flaky.armed.Store(true)
+	if d := e.core.Check(context.Background(), req("GET", "/app", "Cookie", e.cookie(id))); d.Outcome != core.Allow {
+		t.Fatalf("outcome %v reason %q", d.Outcome, d.Reason)
+	}
+	s, err := e.core.Load(context.Background(), id)
+	if err != nil || s.RefreshToken != "refresh-token-rotated" || flaky.armed.Load() {
+		t.Fatalf("the rotated refresh token was not stored: %v %v", s, err)
+	}
+}
+
+// A check refreshes once, also on an exchange route with a token that is due as soon as it is stored.
+func TestAnExchangeRouteRefreshesOnceForACheck(t *testing.T) {
+	iss := &fakeIssuer{refLife: 10 * time.Second, expiresIn: 5 * time.Minute}
+	e := newEnv(t, "storetest", everyRoute(iss), func(o *core.Options) {
+		o.Rules.Routes = []core.Route{{Name: "a", Prefix: "/a/", Mode: core.ModeExchange, Audience: "a"}}
+	})
+	id := e.signInWith(t, e.clock.Now(), "refresh-token")
+	if d := e.core.Check(context.Background(), req("GET", "/a/x", "Cookie", e.cookie(id))); d.Outcome != core.Allow {
+		t.Fatalf("outcome %v reason %q", d.Outcome, d.Reason)
+	}
+	if n := iss.refreshes.Load(); n != 1 {
+		t.Fatalf("%d refreshes, want 1", n)
 	}
 }
