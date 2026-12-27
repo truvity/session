@@ -42,6 +42,9 @@ action "GET" appliesTo { principal: [User], resource: [Route], context: { path: 
 		`forbid (principal, action, resource) when { principal has email && principal.groups.contains("g") };`,
 		`forbid (principal, action, resource) when { resource.site == "s" && resource.mode == "session" };`,
 		`forbid (principal, action, resource) when { context.path == "/a" && context.method == "GET" };`,
+		// An annotation and a record key are not reads of a tag, and a long rule is not a fault.
+		`@getTag("x") forbid (principal, action, resource) when { {getTag: 1, hasTag: 2} == {getTag: 1, hasTag: 2} };`,
+		`forbid (principal, action, resource) when { ` + strings.Repeat(`context.path == "/a" || `, 12000) + `false };`,
 	} {
 		if err := compile(text); err != nil {
 			t.Errorf("%s: %v", text, err)

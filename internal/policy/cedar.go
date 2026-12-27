@@ -37,6 +37,7 @@ import (
 	"atoom.id/source/gen/atoom/source/v1alpha1/sourcev1alpha1connect"
 	"connectrpc.com/connect"
 	"github.com/cedar-policy/cedar-go"
+	"github.com/cedar-policy/cedar-go/x/exp/ast"
 
 	"github.com/truvity/session/core"
 )
@@ -231,62 +232,43 @@ func checkFields(b *atpolicy.Bundle) error {
 		if err := p.UnmarshalCedar([]byte(b.Policies[id])); err != nil {
 			return fmt.Errorf("policy: %s: %w", id, err)
 		}
-		raw, err := p.MarshalJSON()
-		if err != nil {
-			return fmt.Errorf("policy: %s: %w", id, err)
-		}
-		var tree any
-		if err := json.Unmarshal(raw, &tree); err != nil {
-			return fmt.Errorf("policy: %s: %w", id, err)
-		}
-		if field := unprovided(tree); field != "" {
+		if field := unprovided((*ast.Policy)(p.AST())); field != "" {
 			return &atpolicy.Fault{Class: atpolicy.ClassValidation, ID: id, Rule: "reads " + field + ", a field that session does not provide"}
 		}
 	}
 	return nil
 }
 
-// unprovided walks a policy in Cedar's JSON form and names the first field it reads that Request does not give, or "". An access is
-// {".": {"left": ..., "attr": ...}} and a test is {"has": {...}} of the same shape.
-func unprovided(node any) string {
-	switch n := node.(type) {
-	case []any:
-		for _, v := range n {
-			if f := unprovided(v); f != "" {
-				return f
-			}
+// unprovided walks the conditions of a policy and names the first field it reads, or tests with `has`, that Request does not give,
+// or "". A scope reads no field, and an annotation is not read by a decision.
+func unprovided(p *ast.Policy) string {
+	var found string
+	look := func(n ast.IsNode) bool {
+		var op ast.StrOpNode
+		switch t := n.(type) {
+		case ast.NodeTypeAccess:
+			op = t.StrOpNode
+		case ast.NodeTypeHas:
+			op = t.StrOpNode
+		case ast.NodeTypeGetTag, ast.NodeTypeHasTag: // No entity of a request has tags.
+			found = "a tag"
+			return false
+		default:
+			return found == ""
 		}
-	case map[string]any:
-		keys := make([]string, 0, len(n))
-		for k := range n {
-			keys = append(keys, k)
+		v, ok := op.Arg.(ast.NodeTypeVariable)
+		switch {
+		case !ok:
+			found = "the field " + strconv.Quote(string(op.Value)) + " of something other than principal, resource or context"
+		case !slices.Contains(fields[string(v.Name)], string(op.Value)):
+			found = string(v.Name) + "." + string(op.Value)
 		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			if k == "." || k == "has" {
-				if op, ok := n[k].(map[string]any); ok {
-					if attr, ok := op["attr"].(string); ok {
-						left, _ := op["left"].(map[string]any)
-						v, _ := left["Var"].(string)
-						if v == "" {
-							return "the field " + strconv.Quote(attr) + " of something other than principal, resource or context"
-						}
-						if !slices.Contains(fields[v], attr) {
-							return v + "." + attr
-						}
-					}
-				}
-			}
-			// No entity of a request has tags.
-			if k == "hasTag" || k == "getTag" {
-				return "a tag"
-			}
-			if f := unprovided(n[k]); f != "" {
-				return f
-			}
-		}
+		return found == ""
 	}
-	return ""
+	for _, c := range p.Conditions {
+		ast.Inspect(ast.NewNode(c.Body), look)
+	}
+	return found
 }
 
 // looksSigned says whether doc is a signed document of atoom's format (a JSON object with payload and signatures). It decides only
