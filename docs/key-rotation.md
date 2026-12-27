@@ -28,7 +28,7 @@ session serve ... --installation <name> --root-installation <env>/<vendor>-sessi
 ```
 
 - `--root-installation STRING` is the installation of the root's encryption context (above).
-- `--root-key awskms|awskms:KEY|socket` is the driver of the root. `awskms` is the key under `alias/<prefix>/<installation>/root`; `socket` is a key driver over `--key-socket` that declares the root purpose (`session purposes --root-for mint|serve` lists it). `software` is refused: atoom's software driver holds no root.
+- `--root-key awskms|awskms:KEY|socket` is the driver of the root. `awskms` is the key under `alias/<prefix>/<installation>/root`; `socket` is a key driver over `--key-socket` that declares the root purpose (`session purposes --root-for mint|serve` lists it). `software` is refused: the software driver inside session holds no root. atoom's `key/software` thin main holds one with `--lab-root`, for development and tests only.
 - `--key wrapping=...` is as before. The four slots `client-assertion-a|b` and `identity-header-a|b` are retired for the wrapped rings: `--key identity-header-a=...`, `--key SLOT=none` and `--signing-slot` are refused, and the message says they are retired. The one slot left is `client-assertion-a` of an **anchor** site (below).
 - `--anchor-client-assertion SITE` (repeatable) keeps one key of the key port for the client assertion of a site whose issuer holds the key inline (sluis v1). That key never rotates. It is a named exception: it ends when the issuer can read a key set (the flag is then dropped and the site moves onto the wrapped ring). The identity header of the site is wrapped like every site's.
 - `--overlap-key [SITE/]PURPOSE=awskms:KEY` publishes the public key of a retired slot of a site for the switch, as a key that signs nothing (below).
@@ -114,8 +114,8 @@ With `--site` (decision record 0039) the rings are each site's own, and the scop
 
 ## Keys on a card
 
-Proposed by [record 0045](decisions/0045-keys-on-a-card-working-keys-sealed-to-every-nodes-card.md), not built, and written for the slots of 0038. Record 0052 changes the working keys it names: the signing keys are wrapped pairs under a root, and atoom 0.20's software driver holds no root, so a node whose keys are software keys behind a socket cannot start `session serve` until atoom's software driver holds one.
+Proposed by [record 0045](decisions/0045-keys-on-a-card-working-keys-sealed-to-every-nodes-card.md), not built, and written for the slots of 0038. Record 0052 changes the working keys it names: the signing keys are wrapped pairs under a root, so a node's key driver must hold one. atoom's software driver holds a root only as its lab root, which is for development and lab hosts.
 
 ## Local runs
 
-On the key file driver (`--key-dir`) the wrapping key and an anchor key are files of their own, made at the first start. The root has no software driver in atoom 0.20, so a local run uses the tests' double, or AWS KMS. `just test` runs the whole scheme over an in-process KMS (`internal/kmstest`).
+On the key file driver (`--key-dir`) the wrapping key and an anchor key are files of their own, made at the first start. The software driver inside session holds no root, so a local run uses AWS KMS, or a `key/software` driver of its own with `--lab-root` over `--key-socket`, as `just test-socket-drivers` does. `just test` runs the whole scheme over an in-process KMS (`internal/kmstest`).

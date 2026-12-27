@@ -5,6 +5,7 @@ What changed in session, newest first. Each entry names the pull request's step 
 
 ## Unreleased
 
+- `just test-socket-drivers` runs the real binary (`session mint`, then `session serve`) again, on atoom's `key/software` with its lab root (`--lab-root`, development and tests only), and also on PostgreSQL through atoom's `store-postgres` driver: a sign-in, a protected request, and the database stopped and started. The `--root-key` help and refusal no longer name atoom 0.20. Not breaking.
 - **Breaking:** a policy document is refused at loading when a rule reads a field that session does not provide. The error names the field. The same holds for a tag ([decision 0060](docs/decisions/0060-a-policy-reads-only-the-fields-a-decision-is-given.md)). A site whose document is refused does not start on it; a running one keeps its last good set. Before the upgrade, check that the rules of each policy document read only the fields of [docs/policy.md](docs/policy.md).
 - atoom v0.27.1 (before: v0.25.0). It fixes an atoom server that repeated an unreadable value of a JSON request, such as a PIN or a token, in its error. session serves no atoom handler on the network: it mounts them in the process and calls them in binary Protobuf, which was never affected. The off-node proof runs atoom's 0.27.1 store and key drivers, now published under `ghcr.io/opwerm/`.
 - Not breaking. A deployment that runs atoom's drivers as processes of their own over a socket moves them to 0.27.1 to get the fix there.
