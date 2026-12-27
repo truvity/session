@@ -234,6 +234,8 @@ type standConfig struct {
 	verifyOnly bool
 	// agents adds the issuer of agents, verify-only, and the route of an MCP endpoint (decision 0058).
 	agents *agents
+	// refreshEveryRoute is the site's session.refresh_every_route (decision 0061).
+	refreshEveryRoute bool
 }
 
 // The routes of the stand of two issuers: the suite's, and a route for the people of each issuer only, which the policy keeps.
@@ -372,7 +374,8 @@ func newStand(t *testing.T, kc *kctest.Keycloak, cfgs ...standConfig) *stand {
 	c, err := core.New(core.Options{Items: items, Seal: sealer, Issuers: exchanges, Identity: identity, Audit: auditor, Policy: pol,
 		Now: func() time.Time { return time.Now().Add(time.Duration(st.ahead.Load())) },
 		Rules: core.Rules{Site: "docs", Host: st.host, Routes: standRoutes, Issuers: issuerURLs,
-			StoreTimeout: 10 * time.Second}}) // not what the suite checks: an outage here fails at once
+			RefreshEveryRoute: cfg.refreshEveryRoute,
+			StoreTimeout:      10 * time.Second}}) // not what the suite checks: an outage here fails at once
 	if err != nil {
 		t.Fatal(err)
 	}

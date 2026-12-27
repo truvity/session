@@ -55,6 +55,8 @@ type Session struct {
 	Expires  time.Time // the absolute end
 	key      []byte
 	version  uint64
+	// freshened says that this check has already made the sign-in token current.
+	freshened bool
 }
 
 // IdleExpires is when the session ends if it is not used.
@@ -97,10 +99,6 @@ func (c *Core) lookupKey(ctx context.Context, prefix string, parts ...string) ([
 
 func notFound(err error) bool { return connect.CodeOf(err) == connect.CodeNotFound }
 func aborted(err error) bool  { return connect.CodeOf(err) == connect.CodeAborted }
-
-// storeUnavailable is a store that could not answer, or a write whose outcome is unknown: it may have been applied (atoom's
-// store/dynamodb from 0.21.0, the reason engine).
-func storeUnavailable(err error) bool { return connect.CodeOf(err) == connect.CodeUnavailable }
 
 func (c *Core) packSession(ctx context.Context, key []byte, created, lastSeen time.Time, r *Record) ([]byte, error) {
 	plain, err := json.Marshal(r) //nolint:gosec // G117: the record holds the tokens by design, and is sealed before it is stored
