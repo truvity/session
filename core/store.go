@@ -259,6 +259,9 @@ func (c *Core) Create(ctx context.Context, r *Record, started time.Time) (string
 	}
 	now := c.now()
 	r.Started = started.UnixMilli()
+	if c.rules.RefreshEveryRoute && r.AccessExpiry == 0 {
+		r.AccessExpiry = now.Add(unnamedLifetime).Unix()
+	}
 	put, err := c.sessionPut(ctx, key, now, now, now.Add(c.rules.Max), r)
 	if err != nil {
 		return "", err

@@ -3,6 +3,11 @@
 What changed in session, newest first. Each entry names the pull request's step of the
 [plan](docs/design.md#16-status-and-next-steps).
 
+## Unreleased
+
+- A site may set `session.refresh_every_route: true`: the sign-in token is refreshed when it ends on every route with a session, so a person the issuer no longer accepts loses access then, not when the session ends. Off by default ([decision 0061](docs/decisions/0061-a-site-may-refresh-the-sign-in-on-every-route.md)). An earlier release refuses a site file with the key.
+- One refresh of the sign-in at a time for each session. Before, two exchanges for two audiences could refresh at once, which ends the session at an issuer that rotates refresh tokens.
+
 ## v0.8.0 - 2026-12-28
 
 - A site may set `session.persistent_cookie: true`: the session cookie then has `Max-Age`, the site's `session.max`, so a browser keeps it after its window closes. Off by default, and the server's idle and maximum lifetimes are unchanged ([decision 0062](docs/decisions/0062-a-site-may-give-the-session-cookie-an-end-date.md)). Not breaking; an earlier release refuses a site file with the key.

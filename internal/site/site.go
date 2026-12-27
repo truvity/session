@@ -125,6 +125,8 @@ type Session struct {
 	Max  string `yaml:"max"`
 	// PersistentCookie gives the session cookie an end date, max after the sign-in (decision 0062). Off by default.
 	PersistentCookie bool `yaml:"persistent_cookie"`
+	// RefreshEveryRoute asks the issuer for new tokens when the sign-in token ends, on every route with a session (decision 0061).
+	RefreshEveryRoute bool `yaml:"refresh_every_route"`
 }
 
 // Policy names the policy, a plain Cedar bundle document of the source port: the JSON object of a schema and the policies, with no
@@ -346,7 +348,7 @@ func (f *File) Rules() (core.Rules, error) {
 		errs = append(errs, fmt.Errorf("email_header: %w", err))
 	}
 	r := core.Rules{Site: f.Site, Host: f.Host, Idle: idle, Max: maxLife, EmailHeader: f.EmailHeader,
-		PersistentCookie: f.Session.PersistentCookie}
+		PersistentCookie: f.Session.PersistentCookie, RefreshEveryRoute: f.Session.RefreshEveryRoute}
 	for _, is := range f.Issuers {
 		r.Issuers = append(r.Issuers, core.SiteIssuer{ID: is.ID, Identifier: is.Issuer, BearerTyp: is.Bearer.Typ, BearerAudit: is.Bearer.Audit, VerifyOnly: !is.CanLogin()})
 	}

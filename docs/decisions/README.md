@@ -62,6 +62,7 @@ Each record stands alone: status and date, context, decision, consequences and r
 | [0058](0058-agents-and-software-as-callers.md) | Agents as callers: metadata for a resource with a path, the calling client in the identity header and an optional list of clients; a bearer on an `exchange` route by delegated exchange (proposed) |
 | [0059](0059-signin-tool-and-test-stack.md) | `signin`, a tool that signs test identities in and checks a site, and a stack on one machine with a KMS emulator for tests only (proposed) |
 | [0060](0060-a-policy-reads-only-the-fields-a-decision-is-given.md) | A policy reads only the fields a decision is given; another field or a tag refuses the document (proposed) |
+| [0061](0061-a-site-may-refresh-the-sign-in-on-every-route.md) | A site may refresh the sign-in on every route, `session.refresh_every_route`, off by default; one refresh lock for each session (proposed) |
 | [0062](0062-a-site-may-give-the-session-cookie-an-end-date.md) | A site may give the session cookie an end date, `session.persistent_cookie`, off by default; the login-required answers are counted by cause (proposed) |
 
 ## How the records are kept
