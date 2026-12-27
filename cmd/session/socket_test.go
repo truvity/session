@@ -223,7 +223,7 @@ func TestAnInstallationOnSocketDrivers(t *testing.T) {
 	var f serveFlags
 	fs := newFlagSet("serve")
 	commonFlags(fs, &f)
-	// The wrapping key and the anchor key are the socket driver's; the root is AWS KMS's (the software driver holds none), here the double.
+	// The wrapping key and the anchor key are the socket driver's; the root is AWS KMS's, here the double (this key/software has no lab root).
 	args := withRoot(t, []string{"--config-dir", dir, "--store-socket", storeSock, "--key-socket", keySock, "--audit-stdout",
 		"--site", "docs", "--site", "wiki", "--installation", "vendor", "--anchor-client-assertion", "docs"})
 	if err := fs.Parse(args); err != nil {

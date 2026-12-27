@@ -5,6 +5,7 @@ What changed in session, newest first. Each entry names the pull request's step 
 
 ## Unreleased
 
+- `just test-socket-drivers` runs the real binary (`session mint`, then `session serve`) again, on atoom's `key/software` with its lab root (`--lab-root`, development and tests only), and also on PostgreSQL through atoom's `store-postgres` driver: a sign-in, a protected request, and the database stopped and started. The `--root-key` help and refusal no longer name atoom 0.20. Not breaking.
 - A site may set `session.refresh_every_route: true`: the sign-in token is refreshed when it ends on every route with a session, so a person the issuer no longer accepts loses access then, not when the session ends. Off by default ([decision 0061](docs/decisions/0061-a-site-may-refresh-the-sign-in-on-every-route.md)). An earlier release refuses a site file with the key.
 - One refresh of the sign-in at a time for each session. Before, two exchanges for two audiences could refresh at once, which ends the session at an issuer that rotates refresh tokens.
 
