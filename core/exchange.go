@@ -82,9 +82,10 @@ func (c *Core) cached(ctx context.Context, key []byte) (string, bool, error) {
 // lock takes a lock of a session (an exchange's or the refresh's): a put on the condition that the key is absent, which ends on
 // its own after ttl, so a check that dies holding it does not block the next one for long.
 func (c *Core) lock(ctx context.Context, key []byte, ttl time.Duration) (bool, uint64, error) {
-	ctx, cancel := c.bound(ctx)
+	// The write is not cut short by the caller: a lock that was taken and never learnt of would be held until it ends.
+	bctx, cancel := c.bound(context.WithoutCancel(ctx))
 	defer cancel()
-	res, err := c.items.Transact(ctx, connect.NewRequest(&storev1.TransactRequest{
+	res, err := c.items.Transact(bctx, connect.NewRequest(&storev1.TransactRequest{
 		Conditions: []*storev1.Condition{{Key: key, Expect: &storev1.Condition_Absent{Absent: true}}},
 		Puts:       []*storev1.Put{{Key: key, Value: []byte{1}, ExpiresAt: timestamppb.New(c.now().Add(ttl))}},
 	}))
@@ -97,6 +98,10 @@ func (c *Core) lock(ctx context.Context, key []byte, ttl time.Duration) (bool, u
 	var v uint64
 	if items := res.Msg.GetItems(); len(items) == 1 {
 		v = items[0].GetVersion()
+	}
+	if err := ctx.Err(); err != nil {
+		c.unlock(key, v)
+		return false, 0, fmt.Errorf("session: the caller of the check is gone: %w", err)
 	}
 	return true, v, nil
 }
@@ -220,13 +225,24 @@ func (c *Core) refreshDue(s *Session) bool {
 // token is already due, so that waiting checks do not refresh one after another. A session that ended in the meantime is
 // errSessionEnded.
 func (c *Core) freshen(ctx context.Context, s *Session) error {
-	if !c.refreshDue(s) {
+	// Once for a check: a token that lives no longer than the skew is due as soon as it is stored, and an exchange that
+	// follows the check's own refresh would otherwise refresh again.
+	if s.freshened || !c.refreshDue(s) {
 		return nil
 	}
+	if err := c.refreshOnce(ctx, s); err != nil {
+		return err
+	}
+	s.freshened = true
+	return nil
+}
+
+// refreshOnce is freshen for a sign-in token that is due.
+func (c *Core) refreshOnce(ctx context.Context, s *Session) error {
 	ctx, cancel := context.WithTimeout(ctx, c.rules.ExchangeTimeout)
 	defer cancel()
 	lockKey := []byte(string(s.key) + "/" + childRefresh)
-	seen := s.AccessToken
+	seen, seenExpiry := s.AccessToken, s.AccessExpiry
 	done := false
 	reload := func() error {
 		fresh, err := c.loadKey(ctx, s.key)
@@ -237,11 +253,12 @@ func (c *Core) freshen(ctx context.Context, s *Session) error {
 			return err
 		}
 		*s = *fresh
-		done = s.AccessToken != seen || !c.refreshDue(s)
+		done = s.AccessToken != seen || s.AccessExpiry != seenExpiry || !c.refreshDue(s)
 		return nil
 	}
-	// The holder needs the lock for the issuer's call and for the writes after it, each of which has a time of its own.
-	ttl := c.rules.ExchangeTimeout + c.saveTimeout()
+	// The holder needs the lock for the issuer's call and for the writes after it, each of which has a time of its own, and
+	// for the write of the lock, the read under it and an audit event.
+	ttl := c.rules.ExchangeTimeout + c.saveTimeout() + 2*c.rules.StoreTimeout + time.Second
 	for {
 		held, version, err := c.lock(ctx, lockKey, ttl)
 		if err != nil {
@@ -307,7 +324,7 @@ func (c *Core) refresh(ctx context.Context, s *Session) error {
 		return end(refused.Code)
 	}
 	if errors.As(err, &refused) {
-		c.Emit(ctx, Event{Kind: EventRefreshFailed, Subject: s.Subject, Issuer: s.Issuer, Reason: refused.Code})
+		c.Emit(detached, Event{Kind: EventRefreshFailed, Subject: s.Subject, Issuer: s.Issuer, Reason: refused.Code})
 	}
 	if err != nil {
 		return fmt.Errorf("session: the refresh: %w", err)
@@ -323,7 +340,7 @@ func (c *Core) refresh(ctx context.Context, s *Session) error {
 			return end(reason)
 		default:
 			// The other tokens are taken all the same: with rotation, to drop the new refresh token would end the session.
-			c.Emit(ctx, Event{Kind: EventRefreshFailed, Subject: s.Subject, Issuer: s.Issuer, Reason: reason})
+			c.Emit(detached, Event{Kind: EventRefreshFailed, Subject: s.Subject, Issuer: s.Issuer, Reason: reason})
 			r.IDToken = ""
 		}
 	}
@@ -349,46 +366,57 @@ func (c *Core) refresh(ctx context.Context, s *Session) error {
 	return c.saveTokens(save, s, apply)
 }
 
-// saveTries bounds the writes of refreshed tokens that lose a race with an idle refresh.
+// saveTries bounds the writes of refreshed tokens that lose a race with an idle refresh or do not get through.
 const saveTries = 3
 
-// saveTokens writes a session whose tokens changed, at the version that was read. A lost race (an idle refresh of another
-// check) reads the session again and applies the tokens to it, so a rotated refresh token is never lost. A write whose
-// outcome is unknown (unavailable: atoom's store from 0.21.0 reports a write that may have been applied that way) does the
-// same: the read shows whether it landed, and applying the tokens again to what it shows is harmless either way. A session
-// that is gone (a logout in the meantime) is errSessionEnded.
+// saveTokens writes a session whose tokens changed, at the version that was read. With rotation these tokens are the only
+// copy, so every failure is tried again while the time lasts: a lost race (an idle refresh of another check), a write that
+// timed out or whose outcome is unknown, a read or a seal that failed. Each further try reads the session again, which shows
+// whether the last write landed, and applies the tokens to what it shows: that is harmless either way. A session that is
+// gone (a logout in the meantime) is errSessionEnded.
 func (c *Core) saveTokens(ctx context.Context, s *Session, apply func(*Record)) error {
-	for try := 1; ; try++ {
-		bctx, cancel := c.bound(ctx)
-		now := c.now()
-		put, err := c.sessionPut(bctx, s.key, s.Created, now, s.Expires, &s.Record)
-		again := false
-		if err == nil {
-			var res *connect.Response[storev1.TransactResponse]
-			res, err = c.items.Transact(bctx, connect.NewRequest(&storev1.TransactRequest{
-				Conditions: []*storev1.Condition{{Key: s.key, Expect: &storev1.Condition_Version{Version: s.version}}},
-				Puts:       []*storev1.Put{put},
-			}))
-			if err == nil {
-				if items := res.Msg.GetItems(); len(items) == 1 {
-					s.version = items[0].GetVersion()
-				}
-				s.LastSeen = time.Unix(now.Unix(), 0)
+	var err error
+	reread := false
+	for try := 1; try <= saveTries && (try == 1 || ctx.Err() == nil); try++ {
+		if reread {
+			var fresh *Session
+			fresh, err = c.loadKey(ctx, s.key)
+			if errors.Is(err, ErrNotFound) {
+				return errSessionEnded
 			}
-			again = aborted(err) || storeUnavailable(err)
+			if err != nil {
+				continue
+			}
+			apply(&fresh.Record)
+			*s = *fresh
 		}
-		cancel()
-		if err == nil || !again || try >= saveTries {
-			return err
+		if err = c.saveOnce(ctx, s); err == nil {
+			return nil
 		}
-		fresh, err := c.loadKey(ctx, s.key)
-		if errors.Is(err, ErrNotFound) {
-			return errSessionEnded
-		}
-		if err != nil {
-			return err
-		}
-		apply(&fresh.Record)
-		*s = *fresh
+		reread = true
 	}
+	return err
+}
+
+// saveOnce is one write of saveTokens.
+func (c *Core) saveOnce(ctx context.Context, s *Session) error {
+	ctx, cancel := c.bound(ctx)
+	defer cancel()
+	now := c.now()
+	put, err := c.sessionPut(ctx, s.key, s.Created, now, s.Expires, &s.Record)
+	if err != nil {
+		return err
+	}
+	res, err := c.items.Transact(ctx, connect.NewRequest(&storev1.TransactRequest{
+		Conditions: []*storev1.Condition{{Key: s.key, Expect: &storev1.Condition_Version{Version: s.version}}},
+		Puts:       []*storev1.Put{put},
+	}))
+	if err != nil {
+		return err
+	}
+	if items := res.Msg.GetItems(); len(items) == 1 {
+		s.version = items[0].GetVersion()
+	}
+	s.LastSeen = time.Unix(now.Unix(), 0)
+	return nil
 }
