@@ -25,6 +25,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
+	"sort"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -198,7 +201,92 @@ func Compile(doc []byte) (*atpolicy.Set, error) {
 	if err != nil {
 		return nil, err
 	}
-	return atpolicy.Compile(b)
+	set, err := atpolicy.Compile(b)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkFields(b); err != nil {
+		return nil, err
+	}
+	return set, nil
+}
+
+// fields are the attributes Request gives each variable of a policy. A document's schema may declare more; a policy may not read them
+// (decision 0060).
+var fields = map[string][]string{
+	"principal": {"issuer", "email", "name", "groups"},
+	"resource":  {"site", "mode"},
+	"context":   {"path", "method"},
+}
+
+// checkFields refuses a policy that reads, or tests with `has`, anything but a field of fields, directly on its variable.
+func checkFields(b *atpolicy.Bundle) error {
+	ids := make([]string, 0, len(b.Policies))
+	for id := range b.Policies {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		var p cedar.Policy
+		if err := p.UnmarshalCedar([]byte(b.Policies[id])); err != nil {
+			return fmt.Errorf("policy: %s: %w", id, err)
+		}
+		raw, err := p.MarshalJSON()
+		if err != nil {
+			return fmt.Errorf("policy: %s: %w", id, err)
+		}
+		var tree any
+		if err := json.Unmarshal(raw, &tree); err != nil {
+			return fmt.Errorf("policy: %s: %w", id, err)
+		}
+		if field := unprovided(tree); field != "" {
+			return &atpolicy.Fault{Class: atpolicy.ClassValidation, ID: id, Rule: "reads " + field + ", a field that session does not provide"}
+		}
+	}
+	return nil
+}
+
+// unprovided walks a policy in Cedar's JSON form and names the first field it reads that Request does not give, or "". An access is
+// {".": {"left": ..., "attr": ...}} and a test is {"has": {...}} of the same shape.
+func unprovided(node any) string {
+	switch n := node.(type) {
+	case []any:
+		for _, v := range n {
+			if f := unprovided(v); f != "" {
+				return f
+			}
+		}
+	case map[string]any:
+		keys := make([]string, 0, len(n))
+		for k := range n {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			if k == "." || k == "has" {
+				if op, ok := n[k].(map[string]any); ok {
+					if attr, ok := op["attr"].(string); ok {
+						left, _ := op["left"].(map[string]any)
+						v, _ := left["Var"].(string)
+						if v == "" {
+							return "the field " + strconv.Quote(attr) + " of something other than principal, resource or context"
+						}
+						if !slices.Contains(fields[v], attr) {
+							return v + "." + attr
+						}
+					}
+				}
+			}
+			// No entity of a request has tags.
+			if k == "hasTag" || k == "getTag" {
+				return "a tag"
+			}
+			if f := unprovided(n[k]); f != "" {
+				return f
+			}
+		}
+	}
+	return ""
 }
 
 // looksSigned says whether doc is a signed document of atoom's format (a JSON object with payload and signatures). It decides only
