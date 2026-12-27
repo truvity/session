@@ -69,6 +69,16 @@ func New(o Options) (*Core, error) {
 	if needIssuer && len(o.Issuers) == 0 {
 		return nil, errors.New("session core: a route of mode exchange needs the issuer client")
 	}
+	if o.Rules.RefreshEveryRoute {
+		for _, iss := range o.Rules.Issuers {
+			if !iss.VerifyOnly && o.Issuers[iss.Identifier] == nil {
+				return nil, fmt.Errorf("session core: a refresh on every route needs the client of the issuer %s", iss.ID)
+			}
+		}
+		if len(o.Issuers) == 0 {
+			return nil, errors.New("session core: a refresh on every route needs the issuer client")
+		}
+	}
 	if needIssuer {
 		for _, iss := range o.Rules.Issuers {
 			if !iss.VerifyOnly && o.Issuers[iss.Identifier] == nil {

@@ -43,6 +43,8 @@ issuers:                       # one or more (decision 0034); with several, /_se
 session:
   idle: 30m
   max: 8h
+  # refresh_every_route: true  # optional (decision 0061): refresh the sign-in token when it ends, on every route with a session, so
+  #   # that a person the issuer no longer accepts loses access then, not at max. The issuer must give a refresh token and expires_in.
 policy:
   document: policy-bundle      # the plain Cedar bundle document policy-bundle (the file driver reads policy-bundle.jws) next to site.jws: nothing is signed (docs/policy.md)
 # error_page: error-page       # optional: the page (error-page.jws, HTML) a navigation gets when an exchange is refused

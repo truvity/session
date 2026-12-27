@@ -5,6 +5,8 @@ What changed in session, newest first. Each entry names the pull request's step 
 
 ## Unreleased
 
+- A site may set `session.refresh_every_route: true`: the sign-in token is refreshed when it ends on every route with a session, so a person the issuer no longer accepts loses access then, not when the session ends. Off by default ([decision 0061](docs/decisions/0061-a-site-may-refresh-the-sign-in-on-every-route.md)). An earlier release refuses a site file with the key.
+- One refresh of the sign-in at a time for each session. Before, two exchanges for two audiences could refresh at once, which ends the session at an issuer that rotates refresh tokens.
 - **Breaking:** a policy document is refused at loading when a rule reads a field that session does not provide. The error names the field. The same holds for a tag ([decision 0060](docs/decisions/0060-a-policy-reads-only-the-fields-a-decision-is-given.md)). A site whose document is refused does not start on it; a running one keeps its last good set. Before the upgrade, check that the rules of each policy document read only the fields of [docs/policy.md](docs/policy.md).
 - atoom v0.27.1 (before: v0.25.0). It fixes an atoom server that repeated an unreadable value of a JSON request, such as a PIN or a token, in its error. session serves no atoom handler on the network: it mounts them in the process and calls them in binary Protobuf, which was never affected. The off-node proof runs atoom's 0.27.1 store and key drivers, now published under `ghcr.io/opwerm/`.
 - Not breaking. A deployment that runs atoom's drivers as processes of their own over a socket moves them to 0.27.1 to get the fix there.
