@@ -3,7 +3,7 @@
 What changed in session, newest first. Each entry names the pull request's step of the
 [plan](docs/design.md#16-status-and-next-steps).
 
-## Unreleased
+## v0.8.0 - 2026-12-28
 
 - A site may set `session.persistent_cookie: true`: the session cookie then has `Max-Age`, the site's `session.max`, so a browser keeps it after its window closes. Off by default, and the server's idle and maximum lifetimes are unchanged ([decision 0062](docs/decisions/0062-a-site-may-give-the-session-cookie-an-end-date.md)). Not breaking; an earlier release refuses a site file with the key.
 - A new counter, `session_login_required_total{site,cause}`: `no_cookie` or `no_session` (a cookie that names no live session). `session_checks_total` is unchanged.
