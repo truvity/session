@@ -517,14 +517,14 @@ func TestThroughNginx(t *testing.T) {
 	// Fail closed: a store that is down is a 503 (decision 0018: not nginx's 500).
 	p.site.mem.Down.Store(true)
 	res, b = call(t, "GET", base, "/app/x", "Cookie", ck)
-	if res.StatusCode != http.StatusServiceUnavailable || string(b) != `{"error":"unavailable","status":503,"title":"Service Unavailable","type":"about:blank"}` {
+	if res.StatusCode != http.StatusServiceUnavailable || string(b) != `{"error":"unavailable","status":503,"title":"Service Unavailable","type":"about:blank"}` || res.Header.Get("Retry-After") != "5" {
 		t.Fatalf("store down: %d %s", res.StatusCode, b)
 	}
 	p.site.mem.Down.Store(false)
 	// A check that cannot be reached is a 503 too, never an allow; the site's own 500 passes as it is.
 	_ = p.check.Close()
 	res, b = call(t, "GET", base, "/app/x", "Cookie", ck)
-	if res.StatusCode != http.StatusServiceUnavailable || string(b) != `{"error":"unavailable","status":503,"title":"Service Unavailable","type":"about:blank"}` {
+	if res.StatusCode != http.StatusServiceUnavailable || string(b) != `{"error":"unavailable","status":503,"title":"Service Unavailable","type":"about:blank"}` || res.Header.Get("Retry-After") != "5" {
 		t.Fatalf("check unreachable: %d %s", res.StatusCode, b)
 	}
 	res, _ = call(t, "GET", base, "/assets/app.js")

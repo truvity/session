@@ -165,16 +165,34 @@ func (t *Table) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case !ok:
 		t.noSite.Add(1)
-		http.Error(w, "not found", http.StatusNotFound)
+		refuse(w, r, http.StatusNotFound, "no_site", "not found")
 	case !s.Served():
 		s.answered.Add(1)
 		w.Header().Set("Cache-Control", "no-store")
-		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		refuse(w, r, http.StatusServiceUnavailable, "unavailable", "service unavailable")
 	case s.Handler == nil:
 		http.NotFound(w, r)
 	default:
 		s.Handler.ServeHTTP(w, r)
 	}
+}
+
+// refuse answers a sign-in path of a host with no served site: a problem on the paths a site's own pages call (decision
+// 0063), text on the others.
+func refuse(w http.ResponseWriter, r *http.Request, status int, word, text string) {
+	switch r.URL.Path {
+	case core.PathWhoami, core.PathLogout, core.PathJWKS:
+	default:
+		http.Error(w, text, status)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", core.ProblemType)
+	if status == http.StatusServiceUnavailable {
+		w.Header().Set("Retry-After", core.RetryAfter)
+	}
+	w.WriteHeader(status)
+	_, _ = w.Write(core.Problem(status, map[string]string{"error": word}))
 }
 
 // ErrorPage is the error page of the site of a host, for nginx's request of it. ok is false for a host no site serves.

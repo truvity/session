@@ -577,6 +577,10 @@ func TestThroughEnvoy(t *testing.T) {
 		if res.StatusCode != http.StatusServiceUnavailable {
 			t.Fatalf("%s, store down: %d", mode, res.StatusCode)
 		}
+		// Envoy in HTTP mode answers a 503 of the check itself; gRPC mode passes the check's headers (decision 0063).
+		if mode == "grpc" && (res.Header.Get("Retry-After") != "5" || res.Header.Get("Content-Type") != core.ProblemType) {
+			t.Fatalf("%s, store down: %v", mode, res.Header)
+		}
 	}
 	p.site.mem.Down.Store(false)
 	// A check that cannot be reached is Envoy's status_on_error, 503, never an allow.

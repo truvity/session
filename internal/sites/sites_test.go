@@ -72,6 +72,11 @@ func TestTheHostMatchIsExact(t *testing.T) {
 		t.Fatalf("the sign-in paths of a host no site has: %d", w.Code)
 	}
 	w = httptest.NewRecorder()
+	tab.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "https://stranger.example.test/_session/whoami", nil))
+	if w.Code != http.StatusNotFound || w.Header().Get("Content-Type") != core.ProblemType {
+		t.Fatalf("whoami of a host no site has: %d %v", w.Code, w.Header())
+	}
+	w = httptest.NewRecorder()
 	tab.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "https://DOCS.example.test/_session/login", nil))
 	if w.Code != http.StatusOK || w.Body.String() != "site docs" {
 		t.Fatalf("the sign-in paths of a site: %d %q", w.Code, w.Body.String())

@@ -194,12 +194,12 @@ func runAgents(t *testing.T, st *stand, a *agents) {
 
 	// A client the route does not list: its token is good, and it is refused with one word.
 	other := a.signIn(t, meta, a.unknown, resource)
-	if r := call(http.MethodPost, "/mcp", bearer(other)...); r.status != http.StatusForbidden || r.body != `{"error":"client_not_allowed"}` {
+	if r := call(http.MethodPost, "/mcp", bearer(other)...); r.status != http.StatusForbidden || r.body != `{"error":"client_not_allowed","status":403,"title":"Forbidden","type":"about:blank"}` {
 		t.Fatalf("a client that is not listed: %d %s", r.status, r.body)
 	}
 	// A token for the site's origin is for another resource than the endpoint's.
 	wide := a.signIn(t, meta, a.listed, st.origin)
-	if r := call(http.MethodPost, "/mcp", bearer(wide)...); r.status != http.StatusUnauthorized || r.body != `{"error":"invalid_token"}` {
+	if r := call(http.MethodPost, "/mcp", bearer(wide)...); r.status != http.StatusUnauthorized || r.body != `{"error":"invalid_token","status":401,"title":"Unauthorized","type":"about:blank"}` {
 		t.Fatalf("a token of another audience: %d %s", r.status, r.body)
 	}
 }

@@ -41,9 +41,9 @@ type badPath struct {
 }
 
 const (
-	loginRequiredBody = `{"error":"login_required","login_url":"/_session/login?return_to=%2Fapp%2Fx"}`
-	badPathBody       = `{"error":"bad_path"}`
-	unavailableBody   = `{"error":"unavailable"}`
+	loginRequiredBody = `{"error":"login_required","login_url":"/_session/login?return_to=%2Fapp%2Fx","status":401,"title":"Unauthorized","type":"about:blank"}`
+	badPathBody       = `{"error":"bad_path","status":400,"title":"Bad Request","type":"about:blank"}`
+	unavailableBody   = `{"error":"unavailable","status":503,"title":"Service Unavailable","type":"about:blank"}`
 )
 
 // envoyPaths are the bad paths through the Envoy example: normalize_path, merge_slashes and
@@ -208,7 +208,7 @@ var scenarios = []scenario{
 			t.Fatalf("public route: %d %s", s, b.text(t))
 		}
 		r := b.fetch(t, "GET", "/app/x", nil)
-		if r.Status != http.StatusUnauthorized || r.Type != "application/json" || r.Body != loginRequiredBody {
+		if r.Status != http.StatusUnauthorized || r.Type != core.ProblemType || r.Body != loginRequiredBody {
 			t.Fatalf("401: %+v", r)
 		}
 	}},
@@ -278,7 +278,7 @@ var scenarios = []scenario{
 			t.Fatalf("POST with the CSRF header: %+v", r)
 		}
 		r = b.fetch(t, "POST", "/app/x", map[string]string{"Accept": "application/json"})
-		if r.Status != http.StatusForbidden || r.Body != `{"error":"csrf"}` {
+		if r.Status != http.StatusForbidden || r.Body != `{"error":"csrf","status":403,"title":"Forbidden","type":"about:blank"}` {
 			t.Fatalf("POST without the CSRF header: %+v", r)
 		}
 	}},
@@ -336,7 +336,7 @@ var scenarios = []scenario{
 
 		// A refused exchange: JSON to a fetch, the site's error page to a navigation; both 403, and the session stays.
 		r = b.fetch(t, "GET", "/api/nowhere/x", nil)
-		if r.Status != http.StatusForbidden || r.Body != `{"error":"exchange_refused"}` {
+		if r.Status != http.StatusForbidden || r.Body != `{"error":"exchange_refused","status":403,"title":"Forbidden","type":"about:blank"}` {
 			t.Fatalf("refused exchange, fetch: %+v", r)
 		}
 		if s := b.open(t, x.origin+"/api/nowhere/x"); s != http.StatusForbidden || !strings.Contains(b.text(t), "Access refused") {
