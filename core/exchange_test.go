@@ -376,6 +376,10 @@ func TestAFailedRefreshEndsTheSession(t *testing.T) {
 		if _, err := e.core.Load(ctx, id); !errors.Is(err, core.ErrNotFound) {
 			t.Fatalf("the session stayed: %v", err)
 		}
+		var m strings.Builder
+		if err := e.core.Metrics().WritePrometheus(&m, "docs"); err != nil || !strings.Contains(m.String(), `cause="no_session"} 1`) {
+			t.Fatalf("the ended session is not counted: %v\n%s", err, m.String())
+		}
 		if iss.exchanges.Load() != 0 {
 			t.Fatal("exchanged with an old token")
 		}

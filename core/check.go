@@ -311,6 +311,7 @@ func (c *Core) check(ctx context.Context, r Request) Decision {
 		tok, err := c.tokenFor(ctx, s, route.Audience)
 		switch {
 		case errors.Is(err, errSessionEnded):
+			c.metrics.loginNoSession.Add(1)
 			d := unauthenticated()
 			d.SetCookies = append(d.SetCookies, c.ClearSessionCookie())
 			return d
