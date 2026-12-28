@@ -137,7 +137,7 @@ These are the rules every host gets. They do not depend on the proxy ([0004](dec
 
 | Id | Rule |
 | --- | --- |
-| S1 | Cookie `__Host-<site>`: opaque id, `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/`, no `Domain` |
+| S1 | Cookie `__Host-<site>`: opaque id, `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/`, no `Domain`; no `Max-Age` unless the site sets `session.persistent_cookie` ([0062](decisions/0062-a-site-may-give-the-session-cookie-an-end-date.md)) |
 | S2 | Sessions live on the server, sealed, in an atoom store driver. Each site has an idle and a maximum lifetime |
 | S3 | Sign-in uses authorisation code with PKCE, always. PAR and `private_key_jwt` are used |
 | S4 | Page without session: redirect to sign-in. API call: JSON 401. The API Gateway authorizer cannot redirect, so it returns the error `Unauthorized` (401, never a deny policy) and the browser helper starts sign-in. nginx makes the redirect and the 401 from the markers of the check's 401, with the check's own body. Browser path only: a request with a bearer has no redirect (section 5.4) |
@@ -440,7 +440,7 @@ routes:
 | --- | --- |
 | `issuers` | One issuer or more ([0034](decisions/0034-several-issuers-per-site.md)). Each has an `id` (1 to 32 lower-case letters, digits and `-`, unique: `?issuer=<id>`), a `label` (the sign-in page's "Sign in with \<label\>"), the issuer identifier `issuer` (an `https` URL, unique; its discovery is read at start and must offer PAR, unless the client's `par` is `unavailable`), its `client` (`id`, and `auth: private_key_jwt`; the key is the key port's purpose `client-assertion`, one key for every issuer, held by a start-up key driver; `par`: `required`, the default, or `unavailable` for an issuer with no PAR endpoint such as sluis v1, which sends the authorization request on the browser's URL and is refused at start when the issuer's discovery offers PAR, [0033](decisions/0033-sluis-v1-as-an-issuer.md)) and its `scopes` (with `openid`). Optional, from decision 0043: `resources`, up to 8 `https` URLs sent as `resource=` (RFC 8707) on the authorization request and on the redeeming of the code, and `endpoints` (`authorization`, `token`, `end_session`), which replace the endpoints of the discovery document, still read at start. With one issuer there is no sign-in page. The top-level `issuer`, `client` and `scopes` of before are refused. An issuer may say `login: false` and is then verify-only (see below) |
 | `signin` | `remember_choice`: a duration, off when unset. When set on a site of several issuers, the issuer a person signed in with is kept in the cookie `__Host-<site>-issuer` for that long, and a login that names no issuer goes to it without the page. `post_logout_redirect` (decision 0043): where the issuer sends the browser after its end-session, a path of the site, an `https` URL, or `none` for no `post_logout_redirect_uri`; unset is the site's root |
-| `session` | The idle and the maximum lifetime |
+| `session` | The idle and the maximum lifetime, and `persistent_cookie` (off by default, [0062](decisions/0062-a-site-may-give-the-session-cookie-an-end-date.md)) |
 | `policy` | `document`: the name of the plain Cedar bundle document of the source port, a JSON object of a schema and the policies, with no signature and no key ([0051](decisions/0051-no-configuration-is-signed.md)). `bundle` and `verify_key`, the keys of the signed bundle, are refused. Without a policy, the route table decides alone |
 | `routes` | The route table |
 

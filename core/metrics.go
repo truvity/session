@@ -14,7 +14,11 @@ type Metrics struct {
 	mu           sync.Mutex
 	checks       map[string]*atomic.Int64 // by outcome and reason, "allow", "deny/login_required", "unavailable/store", ...
 	auditDropped atomic.Int64
-	touchFailed  atomic.Int64
+	// loginNoCookie and loginNoSession split the browser requests answered login_required by their cause (decision 0062):
+	// no session cookie came, or one came and names no live session.
+	loginNoCookie  atomic.Int64
+	loginNoSession atomic.Int64
+	touchFailed    atomic.Int64
 	// cacheWriteFailed counts tokens that were exchanged but could not be cached: the check used them, the next one exchanges again.
 	cacheWriteFailed atomic.Int64
 	// revocationFailed counts refresh tokens a logout could not revoke at the issuer (decision 0031): the logout went on.
@@ -119,6 +123,19 @@ func WriteSites(w io.Writer, sites []SiteMetrics) error {
 				}
 			}
 			if _, err := fmt.Fprintf(w, "session_checks_total{site=%q,outcome=%q,reason=%q} %d\n", c.site, outcome, reason, c.vals[i]); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := fmt.Fprintf(w, "# TYPE session_login_required_total counter\n"); err != nil {
+		return err
+	}
+	for _, s := range sites {
+		for _, v := range []struct {
+			cause string
+			n     int64
+		}{{"no_cookie", s.Metrics.loginNoCookie.Load()}, {"no_session", s.Metrics.loginNoSession.Load()}} {
+			if _, err := fmt.Fprintf(w, "session_login_required_total{site=%q,cause=%q} %d\n", s.Site, v.cause, v.n); err != nil {
 				return err
 			}
 		}

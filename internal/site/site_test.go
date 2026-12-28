@@ -277,3 +277,24 @@ func TestAFileWithoutBearerKeysIsUnchanged(t *testing.T) {
 		t.Fatal("a route takes a bearer")
 	}
 }
+
+// Decision 0062: persistent_cookie is off unless the site file sets it.
+func TestAPersistentCookieSetting(t *testing.T) {
+	for _, want := range []bool{false, true} {
+		b := good
+		if want {
+			b = strings.Replace(good, "  max: 4h\n", "  max: 4h\n  persistent_cookie: true\n", 1)
+		}
+		f, err := site.Parse([]byte(b))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := f.Rules()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.PersistentCookie != want {
+			t.Fatalf("persistent cookie %v, want %v", r.PersistentCookie, want)
+		}
+	}
+}

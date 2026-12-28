@@ -105,6 +105,9 @@ type Rules struct {
 	Host string
 	// Idle and Max are the idle and the absolute lifetime of a session.
 	Idle, Max time.Duration
+	// PersistentCookie gives the session cookie a Max-Age of Max, so that a browser keeps it after its window closes (decision
+	// 0062). Off, the default, sends none. The server's idle and absolute lifetimes are the same either way.
+	PersistentCookie bool
 	// TouchEvery is how often the idle time is refreshed at most.
 	TouchEvery time.Duration
 	// StoreTimeout bounds every store call. It must be shorter than the proxy's timeout for the check (decision 0011).
