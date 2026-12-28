@@ -113,7 +113,7 @@ Each field of `oidc` and `jwt`, and what the generator does with it. "Built" mea
 | `cookieNames`, `cookieDomain`, `cookieConfig.sameSite: None`, `disableTokenEncryption: true` | see the level 2 table above | **refused** |
 | `cookieConfig.sameSite: Lax` | session's cookie is `Lax` | carried |
 | `defaultTokenTTL` | a default lifetime for an exchange when the issuer omits `expires_in` | open (not built) |
-| `refreshToken`, `defaultRefreshTokenTTL` | session refreshes under the exchange lock when a route needs a token; the session's life is `session.idle` and `session.max` | carried with a difference, or not carried |
+| `refreshToken`, `defaultRefreshTokenTTL` | session refreshes when an exchange route needs a token, and on every route with a session if the site sets `session.refresh_every_route: true`; the session's life is `session.idle` and `session.max` | carried with a difference, or not carried |
 | `csrfTokenTTL`, `codeVerifierTTL` | the sign-in transaction lives 10 minutes, fixed | not carried |
 | `passThroughAuthHeader` | with `jwt`: `callers: both`. Without: `callers: browser` | carried with a difference |
 | (the redirect of every unauthenticated request) | `unauthenticated: redirect` on every route | carried with a difference |
