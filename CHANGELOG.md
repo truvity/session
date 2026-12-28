@@ -3,6 +3,10 @@
 What changed in session, newest first. Each entry names the pull request's step of the
 [plan](docs/design.md#16-status-and-next-steps).
 
+## Unreleased
+
+- The socket-driver test (`just test-socket-drivers`) takes atoom's store and key driver images from `ghcr.io/truvity/`, release 0.26.0. Test only: no change of the service or of its images.
+
 ## v0.8.0 - 2026-12-28
 
 - A site may set `session.persistent_cookie: true`: the session cookie then has `Max-Age`, the site's `session.max`, so a browser keeps it after its window closes. Off by default, and the server's idle and maximum lifetimes are unchanged ([decision 0062](docs/decisions/0062-a-site-may-give-the-session-cookie-an-end-date.md)). Not breaking; an earlier release refuses a site file with the key.
