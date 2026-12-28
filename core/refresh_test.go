@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"sync"
 	"sync/atomic"
+	"strings"
 	"testing"
 	"time"
 
@@ -83,6 +84,10 @@ func TestARefusedRefreshOnAnyRouteEndsTheSession(t *testing.T) {
 			}
 			if _, err := e.core.Load(context.Background(), id); err == nil {
 				t.Fatal("the session is still there")
+			}
+			var m strings.Builder
+			if err := e.core.Metrics().WritePrometheus(&m, "docs"); err != nil || !strings.Contains(m.String(), `cause="no_session"} 1`) {
+				t.Fatalf("the ended session is not counted: %v\n%s", err, m.String())
 			}
 		})
 	}
