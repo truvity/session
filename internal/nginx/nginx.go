@@ -44,6 +44,8 @@ const (
 	// HeaderChallenge carries the WWW-Authenticate value of a bearer route's 401 (decision 0040), the only header of the
 	// decision's Headers that nginx's configuration sets from a marker; @session_answer sets WWW-Authenticate from it.
 	HeaderChallenge = "X-Session-WWW-Authenticate"
+	// HeaderRetryAfter carries the Retry-After of a 503 (decision 0063).
+	HeaderRetryAfter = "X-Session-Retry-After"
 )
 
 // The values of X-Session-Action.
@@ -125,15 +127,18 @@ func (h *Handler) check(w http.ResponseWriter, r *http.Request) {
 	if v := d.Headers["www-authenticate"]; len(v) > 0 {
 		w.Header().Set(HeaderChallenge, strings.Join(v, ", "))
 	}
+	if v := d.Headers["retry-after"]; len(v) > 0 {
+		w.Header().Set(HeaderRetryAfter, v[0])
+	}
 	switch {
 	case d.Outcome == core.Redirect:
 		w.Header().Set(HeaderAction, ActionRedirect)
 		w.Header().Set(HeaderLocation, d.Location)
-	case d.ContentType == "application/json":
+	case d.ContentType == core.ProblemType:
 		w.Header().Set(HeaderAction, ActionDeny)
 		body := string(d.Body)
 		if len(body) > maxBody {
-			body = `{"error":` + strconv.Quote(d.Reason) + `}`
+			body = string(core.Problem(d.Status, map[string]string{"error": d.Reason}))
 		}
 		w.Header().Set(HeaderBody, body)
 	default:

@@ -148,10 +148,10 @@ func (k *bearerKit) refused(t *testing.T, r core.Request, reason string) core.Ev
 	t.Helper()
 	before := len(k.audit.Events())
 	d := k.core.Check(context.Background(), r)
-	if d.Outcome != core.Deny || d.Status != 401 || d.Reason != "invalid_token" || d.ContentType != "application/json" {
+	if d.Outcome != core.Deny || d.Status != 401 || d.Reason != "invalid_token" || d.ContentType != core.ProblemType {
 		t.Fatalf("got %+v", d)
 	}
-	if b := body(t, d); len(b) != 1 || b["error"] != "invalid_token" {
+	if string(d.Body) != string(core.Problem(401, map[string]string{"error": "invalid_token"})) {
 		t.Fatalf("the body says more than invalid_token: %s", d.Body)
 	}
 	if got := d.Headers["www-authenticate"]; len(got) != 1 || got[0] != invalidToken {
@@ -481,7 +481,7 @@ func TestAnIssuerWhoseKeysAreUnavailableIsA503(t *testing.T) {
 	k := newBearerKit(t)
 	k.verifier.unavailable.Store(true)
 	d := k.core.Check(context.Background(), req("GET", "/api/x", "Authorization", bearerHeader(k.good(t))))
-	if d.Outcome != core.Unavailable || d.Status != 503 || body(t, d)["error"] != "unavailable" || len(d.Headers) != 0 {
+	if d.Outcome != core.Unavailable || d.Status != 503 || body(t, d)["error"] != "unavailable" || d.Headers["www-authenticate"] != nil {
 		t.Fatalf("got %+v", d)
 	}
 	if len(k.audit.Events()) != 0 {

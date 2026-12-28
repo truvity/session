@@ -257,6 +257,18 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// writeProblem is an error answer to the site's own pages (decision 0063). The back-channel logout keeps the answers of its
+// protocol, in writeJSON.
+func writeProblem(w http.ResponseWriter, status int, members map[string]string) {
+	noStore(w)
+	w.Header().Set("Content-Type", core.ProblemType)
+	if status == http.StatusServiceUnavailable {
+		w.Header().Set("Retry-After", core.RetryAfter)
+	}
+	w.WriteHeader(status)
+	_, _ = w.Write(core.Problem(status, members))
+}
+
 // fail answers the browser with a short page that names no internal detail, and logs the step and the reason word.
 func (h *Handler) fail(w http.ResponseWriter, status int, step, reason string) {
 	h.log.Info("sign-in path refused", "step", step, "reason", reason, "status", status)
@@ -607,7 +619,7 @@ func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if !h.core.CSRFOK(r.Method, r.Header) {
 		h.core.Emit(ctx, core.Event{Kind: core.EventDenied, Route: core.PathLogout, Reason: "csrf"})
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "csrf"})
+		writeProblem(w, http.StatusForbidden, map[string]string{"error": "csrf"})
 		return
 	}
 	id, _ := h.core.SplitCookies(r.Header)
@@ -620,7 +632,7 @@ func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case err == nil:
 			if err := h.core.Delete(ctx, id); err != nil {
-				writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "unavailable"})
+				writeProblem(w, http.StatusServiceUnavailable, map[string]string{"error": "unavailable"})
 				return
 			}
 			h.core.Emit(ctx, core.Event{Kind: core.EventLogout, Subject: s.Subject, Issuer: s.Issuer})
@@ -629,7 +641,7 @@ func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 			}
 		case errors.Is(err, core.ErrNotFound):
 		default:
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "unavailable"})
+			writeProblem(w, http.StatusServiceUnavailable, map[string]string{"error": "unavailable"})
 			return
 		}
 	}
@@ -842,11 +854,11 @@ func (h *Handler) Whoami(w http.ResponseWriter, r *http.Request) {
 	id, _ := h.core.SplitCookies(r.Header)
 	s, err := h.core.Load(r.Context(), id)
 	if errors.Is(err, core.ErrNotFound) {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "login_required", "login_url": core.LoginURL("/")})
+		writeProblem(w, http.StatusUnauthorized, map[string]string{"error": "login_required", "login_url": core.LoginURL("/")})
 		return
 	}
 	if err != nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "unavailable"})
+		writeProblem(w, http.StatusServiceUnavailable, map[string]string{"error": "unavailable"})
 		return
 	}
 	ends := s.Expires
@@ -873,7 +885,7 @@ func (h *Handler) Whoami(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) JWKS(w http.ResponseWriter, r *http.Request) {
 	body, err := h.keySet(r.Context())
 	if err != nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "unavailable"})
+		writeProblem(w, http.StatusServiceUnavailable, map[string]string{"error": "unavailable"})
 		return
 	}
 	w.Header().Set("Cache-Control", "max-age="+strconv.Itoa(int(JWKSMaxAge/time.Second)))

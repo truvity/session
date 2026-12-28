@@ -62,7 +62,7 @@ func TestTheHostMatchIsExact(t *testing.T) {
 			t.Errorf("%q found the site %s", host, s.Name)
 		}
 		d := tab.Check(context.Background(), req(host, "/assets/x"))
-		if d.Outcome != core.Deny || d.Status != http.StatusNotFound || d.Reason != "no_site" || string(d.Body) != `{"error":"no_site"}` {
+		if d.Outcome != core.Deny || d.Status != http.StatusNotFound || d.Reason != "no_site" || string(d.Body) != `{"error":"no_site","status":404,"title":"Not Found","type":"about:blank"}` {
 			t.Errorf("%q: %+v", host, d)
 		}
 	}

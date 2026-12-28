@@ -116,7 +116,7 @@ func TestARouteTakesOnlyItsListedClients(t *testing.T) {
 			continue
 		}
 		// A 403 with one word: no challenge, no header of the upstream's, nothing of the token or the list.
-		if d.Outcome != core.Deny || d.Status != 403 || string(d.Body) != `{"error":"client_not_allowed"}` || d.Reason != "client_not_allowed" ||
+		if d.Outcome != core.Deny || d.Status != 403 || string(d.Body) != `{"error":"client_not_allowed","status":403,"title":"Forbidden","type":"about:blank"}` || d.Reason != "client_not_allowed" ||
 			len(d.Headers) != 0 || len(d.Set) != 0 {
 			t.Errorf("%s: %+v %s", name, d, d.Body)
 		}

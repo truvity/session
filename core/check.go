@@ -146,15 +146,15 @@ func jsonBody(v any) []byte {
 	return b
 }
 
-func (c *Core) deny(status int, reason string, body any) Decision {
-	return Decision{Outcome: Deny, Status: status, Reason: reason, ContentType: "application/json", Body: jsonBody(body)}
+func (c *Core) deny(status int, reason string, members map[string]string) Decision {
+	return Decision{Outcome: Deny, Status: status, Reason: reason, ContentType: ProblemType, Body: Problem(status, members)}
 }
 
 // NoSite is the answer to a request whose host no site of the installation has (decision 0039, D2): a 404 that fails closed, as
 // no_route does. It is the installation's answer, not a site's, so no site counts it.
 func NoSite() Decision {
-	return Decision{Outcome: Deny, Status: http.StatusNotFound, Reason: "no_site", ContentType: "application/json",
-		Body: jsonBody(map[string]string{"error": "no_site"})}
+	return Decision{Outcome: Deny, Status: http.StatusNotFound, Reason: "no_site", ContentType: ProblemType,
+		Body: Problem(http.StatusNotFound, map[string]string{"error": "no_site"})}
 }
 
 // SiteUnavailable is the answer to a request for a site that is named but not served (decision 0039, D4): a bad site file or
@@ -164,7 +164,8 @@ func SiteUnavailable(reason string) Decision { return unavailable(reason) }
 
 func unavailable(reason string) Decision {
 	return Decision{Outcome: Unavailable, Status: http.StatusServiceUnavailable, Reason: reason,
-		ContentType: "application/json", Body: jsonBody(map[string]string{"error": "unavailable"})}
+		ContentType: ProblemType, Body: Problem(http.StatusServiceUnavailable, map[string]string{"error": "unavailable"}),
+		Headers: map[string][]string{"retry-after": {RetryAfter}}}
 }
 
 // defaultErrorPage is the page a navigation gets when the issuer refuses the exchange of its route and the site file names
