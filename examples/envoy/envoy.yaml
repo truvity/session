@@ -154,7 +154,6 @@ static_resources:
                     patterns:
                     - { exact: location }
                     - { exact: www-authenticate }   # the challenge of a bearer route's 401 (decision 0040)
-                    - { exact: retry-after }        # of a 503 (decision 0063)
                     - { exact: content-type }
                     - { exact: cache-control }
                     - { exact: set-cookie }

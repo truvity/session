@@ -15,7 +15,9 @@ session answered an error with `{"error": "<word>"}` as `application/json`, and 
 ## Consequences
 
 - A client that reads `error` or `login_url` keeps working. A client that requires the content type `application/json`, or that decodes the body into a map of strings only (`status` is a number), has to change.
-- Envoy in HTTP mode passes `retry-after` only when `allowed_client_headers` names it; the examples do. The nginx example reads it from the check's `X-Session-Retry-After`.
+- The nginx example reads `Retry-After` from the check's `X-Session-Retry-After`.
+- Envoy in HTTP mode treats a 503 of the check as its own error and drops the headers and body: a client behind it gets neither. gRPC mode passes both.
+- A host no site serves, or a site not served, answers `whoami`, `logout` and `jwks` the same way; its other sign-in paths stay text.
 
 ## Roads not taken
 

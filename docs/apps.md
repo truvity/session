@@ -15,10 +15,12 @@ The app holds no token and no session. The proxy asks session about every reques
 | Status | Meaning |
 | --- | --- |
 | `200` | Signed in. `expires_at` is when the session ends if nothing else happens: the earlier of its idle and its absolute end |
-| `401` `{"error":"login_required","login_url":"…"}` | Nobody is signed in |
-| `503` `{"error":"unavailable"}` | session cannot tell. It is not "signed out" |
+| `401`, `error` `login_required`, with `login_url` | Nobody is signed in |
+| `503`, `error` `unavailable`, with `Retry-After` | session cannot tell. It is not "signed out" |
 
 Calling `whoami` does not extend the idle time; a request the proxy checks does.
+
+An error is `application/problem+json` (RFC 9457): `type`, `title`, `status` (a number) and `error`, such as `{"error":"login_required","login_url":"…","status":401,"title":"Unauthorized","type":"about:blank"}`. Behind Envoy in HTTP mode a `503` of the check arrives without a body.
 
 A person is `idp` and `sub` together: a subject is unique only within its issuer. Use this answer to draw the page. Decide access in the back end, with the identity header.
 
@@ -50,7 +52,7 @@ export async function signOut() {
 
 ### The sign-out contract
 
-- `POST /_session/logout`, same origin, with `X-Requested-With: XMLHttpRequest`. The browser adds `Origin`. Without these the answer is `403` `{"error":"csrf"}`.
+- `POST /_session/logout`, same origin, with `X-Requested-With: XMLHttpRequest`. The browser adds `Origin`. Without these the answer is `403` with `error` `csrf`.
 - With `Accept: application/json` the answer is `200` `{"logout_url":"…"}`: **navigate to it**. Without that header the answer is a `303` to the issuer, which a `fetch` cannot follow across origins.
 - The session ends before the answer. Skipping the navigation leaves the person signed in at the issuer, and the next sign-in asks no password.
 - There is no `GET` sign-out. An app with no script of its own links to the page `/_session/signout`, whose button makes the same `POST`.

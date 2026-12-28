@@ -154,7 +154,7 @@ func runBearer(t *testing.T, st *stand) {
 	t.Run("MCP client: the 401, the metadata it names, a token from the issuer, the retry", func(t *testing.T) {
 		// 1. A request without credentials to a route for callers without a browser: a 401 with the challenge, never a redirect.
 		a := get("/api/robots/x")
-		if a.status != http.StatusUnauthorized || a.body != `{"error":"login_required"}` || a.header.Get("Content-Type") != "application/json" ||
+		if a.status != http.StatusUnauthorized || a.body != `{"error":"login_required","status":401,"title":"Unauthorized","type":"about:blank"}` || a.header.Get("Content-Type") != core.ProblemType ||
 			a.header.Get("Location") != "" {
 			t.Fatalf("the 401: %d %v %s", a.status, a.header, a.body)
 		}
@@ -223,7 +223,7 @@ func runBearer(t *testing.T, st *stand) {
 		for name, token := range map[string]string{"another audience": stranger, "another typ": plain, "not a token": "forged", "not a JWS": "a.b.c"} {
 			for _, path := range []string{"/api/robots/x", "/api/either/x"} {
 				a := get(path, bearer(token)...)
-				if a.status != http.StatusUnauthorized || a.body != `{"error":"invalid_token"}` || a.header.Get("Content-Type") != "application/json" ||
+				if a.status != http.StatusUnauthorized || a.body != `{"error":"invalid_token","status":401,"title":"Unauthorized","type":"about:blank"}` || a.header.Get("Content-Type") != core.ProblemType ||
 					a.header.Get("WWW-Authenticate") != `Bearer resource_metadata="`+prm+`", error="invalid_token"` {
 					t.Errorf("%s at %s: %d %v %s", name, path, a.status, a.header, a.body)
 				}

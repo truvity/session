@@ -5,7 +5,7 @@ What changed in session, newest first. Each entry names the pull request's step 
 
 ## Unreleased
 
-- **Breaking** for a client that requires `application/json` or decodes an error into strings only: an error answer of the check and of `whoami`, `logout` and `jwks` is `application/problem+json` (RFC 9457) with `type`, `title`, `status` (a number) and the members of before, `error` and `login_url`. A 503 carries `Retry-After: 5`; behind Envoy in HTTP mode add `retry-after` to `allowed_client_headers`, and with nginx take the new lines of the example ([decision 0063](docs/decisions/0063-error-answers-are-problem-json.md)).
+- **Breaking** for a client that requires `application/json` or decodes an error into strings only: an error answer of the check and of `whoami`, `logout` and `jwks` is `application/problem+json` (RFC 9457) with `type`, `title`, `status` (a number) and the members of before, `error` and `login_url`. A 503 carries `Retry-After: 5`; with nginx take the new lines of the example to pass it. Envoy in HTTP mode drops a 503's headers and body, so there is neither the problem body nor `Retry-After` behind it ([decision 0063](docs/decisions/0063-error-answers-are-problem-json.md)).
 
 ## v0.9.0 - 2026-12-28
 

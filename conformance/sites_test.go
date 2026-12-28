@@ -258,7 +258,7 @@ func runSites(t *testing.T, docs, wiki *stand) {
 		}
 		stranger := wiki.robotToken(t, wiki.issuer, strangerClient)
 		a = get(wiki.host, "/api/robots/x", "Authorization", "Bearer "+stranger)
-		if a.status != http.StatusUnauthorized || a.body != `{"error":"invalid_token"}` {
+		if a.status != http.StatusUnauthorized || a.body != `{"error":"invalid_token","status":401,"title":"Unauthorized","type":"about:blank"}` {
 			t.Fatalf("another audience: %d %s", a.status, a.body)
 		}
 	})
