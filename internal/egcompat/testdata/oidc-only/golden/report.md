@@ -17,7 +17,7 @@ Every field of the policy has a line. Records are cited by number: they are in d
 ## Carried with a difference
 
 - `oidc.forwardIDToken`: route mode identity-header: the upstream gets X-Session-Identity, a JWS signed by session with sub, idp and groups, in place of the ID token in "x-id-token". The app verifies it against /_session/jwks (record 0016, record 0035)
-- `oidc.refreshToken`: session refreshes the sign-in token when a route of mode exchange needs a token, and ends the session on invalid_grant; a route of mode session notices that the access token ended only with session.refresh_every_route: true (record 0061) (record 0016)
+- `oidc.refreshToken`: session refreshes the sign-in token when a route of mode exchange needs a token, and ends the session on invalid_grant; a route of mode session notices that the access token ended only with session.refresh_every_route: true (record 0016)
 - `oidc (unauthenticated requests)`: Envoy Gateway redirects every unauthenticated request, so the routes are written with unauthenticated: redirect; a request a denyRedirect matcher matches gets the 401 and the login address instead (record 0041)
 
 ## Carried
