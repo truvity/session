@@ -128,7 +128,7 @@ func TestGRPCAdapter(t *testing.T) {
 
 	res, _ = g.Check(ctx, checkRequest("GET", "/api/x", nil))
 	den = res.GetDeniedResponse()
-	if v, _ := headerValue(den.GetHeaders(), "content-type"); den.GetStatus().GetCode() != 401 || v != "application/json" || !strings.Contains(den.GetBody(), "login_required") {
+	if v, _ := headerValue(den.GetHeaders(), "content-type"); den.GetStatus().GetCode() != 401 || v != core.ProblemType || !strings.Contains(den.GetBody(), "login_required") {
 		t.Fatalf("401: %v", res)
 	}
 
@@ -227,7 +227,7 @@ func TestGRPCAdapterBearer(t *testing.T) {
 		if v, _ := headerValue(den.GetHeaders(), "www-authenticate"); v != wantInvalidTok {
 			t.Errorf("%s: WWW-Authenticate %q", name, v)
 		}
-		if v, _ := headerValue(den.GetHeaders(), "content-type"); v != "application/json" || den.GetBody() != `{"error":"invalid_token"}` {
+		if v, _ := headerValue(den.GetHeaders(), "content-type"); v != core.ProblemType || den.GetBody() != `{"error":"invalid_token","status":401,"title":"Unauthorized","type":"about:blank"}` {
 			t.Errorf("%s: %q %s", name, v, den.GetBody())
 		}
 		if _, has := headerValue(den.GetHeaders(), "location"); has {
@@ -239,7 +239,7 @@ func TestGRPCAdapterBearer(t *testing.T) {
 	// same, with its login address; and a both route asked by a navigation redirects, with no challenge.
 	res, _ = g.Check(ctx, checkRequest("GET", "/robots/x", nil))
 	den := res.GetDeniedResponse()
-	if v, _ := headerValue(den.GetHeaders(), "www-authenticate"); den.GetStatus().GetCode() != 401 || v != wantChallenge || den.GetBody() != `{"error":"login_required"}` {
+	if v, _ := headerValue(den.GetHeaders(), "www-authenticate"); den.GetStatus().GetCode() != 401 || v != wantChallenge || den.GetBody() != `{"error":"login_required","status":401,"title":"Unauthorized","type":"about:blank"}` {
 		t.Fatalf("no credentials, bearer only: %v", res)
 	}
 	res, _ = g.Check(ctx, checkRequest("GET", "/both/x", nil))
@@ -492,7 +492,7 @@ func TestThroughEnvoy(t *testing.T) {
 				t.Fatalf("redirect: %d %q", res.StatusCode, res.Header.Get("Location"))
 			}
 			res, b = call(t, "GET", base+"/api/x", "Accept", "application/json")
-			if res.StatusCode != http.StatusUnauthorized || res.Header.Get("Content-Type") != "application/json" || !strings.Contains(string(b), `"login_required"`) {
+			if res.StatusCode != http.StatusUnauthorized || res.Header.Get("Content-Type") != core.ProblemType || !strings.Contains(string(b), `"login_required"`) {
 				t.Fatalf("401: %d %q %s", res.StatusCode, res.Header.Get("Content-Type"), b)
 			}
 			// CSRF: the custom header reaches the check (allowed_headers), and its absence is refused.
@@ -529,7 +529,7 @@ func TestThroughEnvoy(t *testing.T) {
 			}
 			res, b = call(t, "GET", base+"/robots/x", "Authorization", "Bearer forged")
 			if res.StatusCode != http.StatusUnauthorized || res.Header.Get("WWW-Authenticate") != wantInvalidTok ||
-				string(b) != `{"error":"invalid_token"}` || res.Header.Get("Content-Type") != "application/json" {
+				string(b) != `{"error":"invalid_token","status":401,"title":"Unauthorized","type":"about:blank"}` || res.Header.Get("Content-Type") != core.ProblemType {
 				t.Fatalf("a bad bearer: %d %q %q %s", res.StatusCode, res.Header.Get("WWW-Authenticate"), res.Header.Get("Content-Type"), b)
 			}
 			res, _ = call(t, "GET", base+"/robots/x")

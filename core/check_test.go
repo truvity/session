@@ -15,9 +15,15 @@ import (
 
 func body(t *testing.T, d core.Decision) map[string]string {
 	t.Helper()
-	var m map[string]string
-	if err := json.Unmarshal(d.Body, &m); err != nil {
+	var raw map[string]any
+	if err := json.Unmarshal(d.Body, &raw); err != nil {
 		t.Fatalf("body %q: %v", d.Body, err)
+	}
+	m := map[string]string{}
+	for k, v := range raw {
+		if s, ok := v.(string); ok {
+			m[k] = s
+		}
 	}
 	return m
 }
@@ -55,7 +61,7 @@ func TestNoSessionRedirectsANavigationAndAnswers401Otherwise(t *testing.T) {
 			}
 			if tc.outcome == core.Deny {
 				b := body(t, d)
-				if b["error"] != "login_required" || !strings.HasPrefix(b["login_url"], "/_session/login?return_to=") || d.ContentType != "application/json" {
+				if b["error"] != "login_required" || !strings.HasPrefix(b["login_url"], "/_session/login?return_to=") || d.ContentType != core.ProblemType {
 					t.Fatalf("body %v content type %q", b, d.ContentType)
 				}
 			}

@@ -112,7 +112,7 @@ func TestADelegatedExchangeFailsClosed(t *testing.T) {
 		status int
 		body   string
 	}{
-		"refused":             {func(d *delegator) { d.err = &core.RefusedError{Code: "invalid_grant"} }, 403, `{"error":"exchange_refused"}`},
+		"refused":             {func(d *delegator) { d.err = &core.RefusedError{Code: "invalid_grant"} }, 403, `{"error":"exchange_refused","status":403,"title":"Forbidden","type":"about:blank"}`},
 		"down":                {func(d *delegator) { d.err = errors.New("no route") }, 503, ""},
 		"outlives the caller": {func(d *delegator) { d.expiresIn = time.Hour }, 503, ""},
 		"no lifetime":         {func(d *delegator) { d.expiresIn = 0 }, 503, ""},

@@ -64,6 +64,7 @@ Each record stands alone: status and date, context, decision, consequences and r
 | [0060](0060-a-policy-reads-only-the-fields-a-decision-is-given.md) | A policy reads only the fields a decision is given; another field or a tag refuses the document (proposed) |
 | [0061](0061-a-site-may-refresh-the-sign-in-on-every-route.md) | A site may refresh the sign-in on every route, `session.refresh_every_route`, off by default; one refresh lock for each session (proposed) |
 | [0062](0062-a-site-may-give-the-session-cookie-an-end-date.md) | A site may give the session cookie an end date, `session.persistent_cookie`, off by default; the login-required answers are counted by cause (proposed) |
+| [0063](0063-error-answers-are-problem-json.md) | Error answers are `application/problem+json` with the members of before; a 503 carries `Retry-After` (proposed) |
 
 ## How the records are kept
 

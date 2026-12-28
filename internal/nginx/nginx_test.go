@@ -132,7 +132,7 @@ func TestHandler(t *testing.T) {
 	// The method is X-Original-Method's, not the subrequest's: a POST without the CSRF header is refused.
 	res = check("POST", "/app", "Cookie", ck)
 	if res.StatusCode != http.StatusUnauthorized || res.Header.Get(nginx.HeaderStatus) != "403" ||
-		res.Header.Get(nginx.HeaderAction) != nginx.ActionDeny || res.Header.Get(nginx.HeaderBody) != `{"error":"csrf"}` {
+		res.Header.Get(nginx.HeaderAction) != nginx.ActionDeny || res.Header.Get(nginx.HeaderBody) != `{"error":"csrf","status":403,"title":"Forbidden","type":"about:blank"}` {
 		t.Fatalf("csrf: %d %v", res.StatusCode, res.Header)
 	}
 	res = check("GET", "/app?x=1", "Sec-Fetch-Mode", "navigate", "Accept", "text/html")
@@ -167,7 +167,7 @@ func TestHandler(t *testing.T) {
 	}
 	res = check("GET", "/robots/x", "Authorization", "Bearer forged")
 	if res.StatusCode != http.StatusUnauthorized || res.Header.Get(nginx.HeaderStatus) != "401" || res.Header.Get(nginx.HeaderAction) != nginx.ActionDeny ||
-		res.Header.Get(nginx.HeaderBody) != `{"error":"invalid_token"}` ||
+		res.Header.Get(nginx.HeaderBody) != `{"error":"invalid_token","status":401,"title":"Unauthorized","type":"about:blank"}` ||
 		res.Header.Get(nginx.HeaderChallenge) != `Bearer resource_metadata="https://docs.example.test/.well-known/oauth-protected-resource", error="invalid_token"` {
 		t.Fatalf("a bad bearer: %d %v", res.StatusCode, res.Header)
 	}
@@ -406,8 +406,8 @@ func TestThroughNginx(t *testing.T) {
 		t.Fatalf("redirect: %d %v", res.StatusCode, res.Header)
 	}
 	res, b = call(t, "GET", base, "/api/x", "Accept", "application/json")
-	if res.StatusCode != http.StatusUnauthorized || res.Header.Get("Content-Type") != "application/json" ||
-		string(b) != `{"error":"login_required","login_url":"/_session/login?return_to=%2Fapi%2Fx"}` {
+	if res.StatusCode != http.StatusUnauthorized || res.Header.Get("Content-Type") != core.ProblemType ||
+		string(b) != `{"error":"login_required","login_url":"/_session/login?return_to=%2Fapi%2Fx","status":401,"title":"Unauthorized","type":"about:blank"}` {
 		t.Fatalf("401: %d %q %s", res.StatusCode, res.Header.Get("Content-Type"), b)
 	}
 	// CSRF: the method and the custom header reach the check, and the header's absence is refused.
@@ -416,7 +416,7 @@ func TestThroughNginx(t *testing.T) {
 		t.Fatalf("POST with CSRF headers: %d %s", res.StatusCode, b)
 	}
 	res, b = call(t, "POST", base, "/api/x", "Cookie", ck, "Origin", "https://docs.example.test")
-	if res.StatusCode != http.StatusForbidden || string(b) != `{"error":"csrf"}` {
+	if res.StatusCode != http.StatusForbidden || string(b) != `{"error":"csrf","status":403,"title":"Forbidden","type":"about:blank"}` {
 		t.Fatalf("POST without the CSRF header: %d %s", res.StatusCode, b)
 	}
 	// A refused exchange: the site's error page to a navigation, JSON to a fetch; both 403.
@@ -426,7 +426,7 @@ func TestThroughNginx(t *testing.T) {
 		t.Fatalf("refused exchange, navigation: %d %v %s", res.StatusCode, res.Header, b)
 	}
 	res, b = call(t, "GET", base, "/api/refused/x", "Cookie", ck)
-	if res.StatusCode != http.StatusForbidden || string(b) != `{"error":"exchange_refused"}` {
+	if res.StatusCode != http.StatusForbidden || string(b) != `{"error":"exchange_refused","status":403,"title":"Forbidden","type":"about:blank"}` {
 		t.Fatalf("refused exchange, fetch: %d %s", res.StatusCode, b)
 	}
 	// A session that ends at its exchange: the browser gets the 401 and the cleared cookie.
@@ -454,12 +454,12 @@ func TestThroughNginx(t *testing.T) {
 	}
 	const prm = "https://docs.example.test/.well-known/oauth-protected-resource"
 	res, b = call(t, "GET", base, "/robots/x", "Authorization", "Bearer forged")
-	if res.StatusCode != http.StatusUnauthorized || string(b) != `{"error":"invalid_token"}` || res.Header.Get("Cache-Control") != "no-store" ||
+	if res.StatusCode != http.StatusUnauthorized || string(b) != `{"error":"invalid_token","status":401,"title":"Unauthorized","type":"about:blank"}` || res.Header.Get("Cache-Control") != "no-store" ||
 		res.Header.Get("WWW-Authenticate") != `Bearer resource_metadata="`+prm+`", error="invalid_token"` {
 		t.Fatalf("a bad bearer: %d %v %s", res.StatusCode, res.Header, b)
 	}
 	res, b = call(t, "GET", base, "/robots/x")
-	if res.StatusCode != http.StatusUnauthorized || string(b) != `{"error":"login_required"}` || res.Header.Get("WWW-Authenticate") != `Bearer resource_metadata="`+prm+`"` {
+	if res.StatusCode != http.StatusUnauthorized || string(b) != `{"error":"login_required","status":401,"title":"Unauthorized","type":"about:blank"}` || res.Header.Get("WWW-Authenticate") != `Bearer resource_metadata="`+prm+`"` {
 		t.Fatalf("a bearer route with no credentials: %d %v %s", res.StatusCode, res.Header, b)
 	}
 	res, _ = call(t, "GET", base, "/both/x", "Sec-Fetch-Mode", "navigate", "Accept", "text/html")
@@ -502,7 +502,7 @@ func TestThroughNginx(t *testing.T) {
 	for _, path := range []string{"/assets/../app/x", "/app/../assets/x", "/assets/%2e%2e/app/x", "/assets/%2E%2E/app/x",
 		"/assets%2F..%2Fapp/x", "/assets/.%2e/app/x", "/./app/x", "/app/x/..", "/assets/%5c../app/x"} {
 		res, b = call(t, "GET", base, path, "Cookie", ck)
-		if res.StatusCode != http.StatusBadRequest || string(b) != `{"error":"bad_path"}` {
+		if res.StatusCode != http.StatusBadRequest || string(b) != `{"error":"bad_path","status":400,"title":"Bad Request","type":"about:blank"}` {
 			t.Fatalf("%s: %d %s", path, res.StatusCode, b)
 		}
 	}
@@ -517,14 +517,14 @@ func TestThroughNginx(t *testing.T) {
 	// Fail closed: a store that is down is a 503 (decision 0018: not nginx's 500).
 	p.site.mem.Down.Store(true)
 	res, b = call(t, "GET", base, "/app/x", "Cookie", ck)
-	if res.StatusCode != http.StatusServiceUnavailable || string(b) != `{"error":"unavailable"}` {
+	if res.StatusCode != http.StatusServiceUnavailable || string(b) != `{"error":"unavailable","status":503,"title":"Service Unavailable","type":"about:blank"}` {
 		t.Fatalf("store down: %d %s", res.StatusCode, b)
 	}
 	p.site.mem.Down.Store(false)
 	// A check that cannot be reached is a 503 too, never an allow; the site's own 500 passes as it is.
 	_ = p.check.Close()
 	res, b = call(t, "GET", base, "/app/x", "Cookie", ck)
-	if res.StatusCode != http.StatusServiceUnavailable || string(b) != `{"error":"unavailable"}` {
+	if res.StatusCode != http.StatusServiceUnavailable || string(b) != `{"error":"unavailable","status":503,"title":"Service Unavailable","type":"about:blank"}` {
 		t.Fatalf("check unreachable: %d %s", res.StatusCode, b)
 	}
 	res, _ = call(t, "GET", base, "/assets/app.js")

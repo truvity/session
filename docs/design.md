@@ -145,7 +145,7 @@ These are the rules every host gets. They do not depend on the proxy ([0004](dec
 | S6 | Logout is a POST with CSRF, then the issuer's end-session. Back-channel logout deletes the session on all replicas |
 | S8 | The browser's `Authorization`, cookies and identity headers are stripped. In external authorisation the host strips and the allow answer sets them (section 4). On a route that takes a bearer the check reads `Authorization` first, as a credential, and strips it after (section 5.4) |
 
-There is no S7. The ids are the ones the conformance suite cites. S1 to S3 and S6 are rules of the browser path; a bearer caller has no session ([0040](decisions/0040-bearer-callers-beside-browsers.md), section 5.4).
+There is no S7. An error answer is `application/problem+json` and keeps its `error` and `login_url` members ([0063](decisions/0063-error-answers-are-problem-json.md)). The ids are the ones the conformance suite cites. S1 to S3 and S6 are rules of the browser path; a bearer caller has no session ([0040](decisions/0040-bearer-callers-beside-browsers.md), section 5.4).
 
 ### 5.1 Session record
 

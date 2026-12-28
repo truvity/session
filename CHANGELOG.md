@@ -3,6 +3,10 @@
 What changed in session, newest first. Each entry names the pull request's step of the
 [plan](docs/design.md#16-status-and-next-steps).
 
+## Unreleased
+
+- **Breaking** for a client that requires `application/json` or decodes an error into strings only: an error answer of the check and of `whoami`, `logout` and `jwks` is `application/problem+json` (RFC 9457) with `type`, `title`, `status` (a number) and the members of before, `error` and `login_url`. A 503 carries `Retry-After: 5`; behind Envoy in HTTP mode add `retry-after` to `allowed_client_headers`, and with nginx take the new lines of the example ([decision 0063](docs/decisions/0063-error-answers-are-problem-json.md)).
+
 ## v0.9.0 - 2026-12-28
 
 - `just test-socket-drivers` runs the real binary (`session mint`, then `session serve`) again, on atoom's `key/software` with its lab root (`--lab-root`, development and tests only), and also on PostgreSQL through atoom's `store-postgres` driver: a sign-in, a protected request, and the database stopped and started. The `--root-key` help and refusal no longer name atoom 0.20. Not breaking.

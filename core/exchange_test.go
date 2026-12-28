@@ -263,7 +263,7 @@ func TestARefusedExchangeIs403AndTheSessionStays(t *testing.T) {
 	id := e.signInWith(t, time.Time{}, "")
 	ctx := context.Background()
 	d := e.core.Check(ctx, req("GET", "/api/billing/x", "Cookie", e.cookie(id), "Accept", "application/json"))
-	if d.Outcome != core.Deny || d.Status != http.StatusForbidden || d.ContentType != "application/json" || body(t, d)["error"] != "exchange_refused" {
+	if d.Outcome != core.Deny || d.Status != http.StatusForbidden || d.ContentType != core.ProblemType || body(t, d)["error"] != "exchange_refused" {
 		t.Fatalf("fetch: %+v", d)
 	}
 	d = e.core.Check(ctx, nav("/api/billing/x", "Cookie", e.cookie(id)))
