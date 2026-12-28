@@ -536,7 +536,7 @@ func (p *plan) oidc(oidc, jwt *obj, rep *Report, o Options) (forwardID bool) {
 		rep.add(Open, "oidc.defaultTokenTTL", "a default lifetime for an exchanged token when the issuer sends no expires_in is a small setting of record 0041 that is not built yet; session reads expires_in and has no default", rec0041)
 	}
 	if v, set := oidc.flag("refreshToken"); set && v {
-		rep.add(Mapped, "oidc.refreshToken", "session refreshes the sign-in token when a route of mode exchange needs a token, and ends the session on invalid_grant; a route of mode session notices that the access token ended only with session.refresh_every_route: true (record 0061)", rec0016)
+		rep.add(Mapped, "oidc.refreshToken", "session refreshes the sign-in token when a route of mode exchange needs a token, and ends the session on invalid_grant; a route of mode session notices that the access token ended only with session.refresh_every_route: true", rec0016)
 	} else if set {
 		rep.add(NotCarried, "oidc.refreshToken", "false cannot be said: session refreshes the sign-in token when a route of mode exchange needs a token (with session.refresh_every_route, on every route with a session), and ends the session on invalid_grant", rec0016)
 	}
