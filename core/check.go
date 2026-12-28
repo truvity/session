@@ -275,6 +275,7 @@ func (c *Core) check(ctx context.Context, r Request) Decision {
 		}
 	}
 	if id == "" {
+		c.metrics.loginNoCookie.Add(1)
 		return unauthenticated()
 	}
 	if !c.routeCSRFOK(route, r.Method, r.Header) {
@@ -283,6 +284,7 @@ func (c *Core) check(ctx context.Context, r Request) Decision {
 	}
 	s, err := c.Load(ctx, id)
 	if errors.Is(err, ErrNotFound) {
+		c.metrics.loginNoSession.Add(1)
 		return unauthenticated()
 	}
 	if err != nil {

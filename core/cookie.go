@@ -69,10 +69,15 @@ func (c *Core) SplitCookies(h http.Header) (id, rest string) {
 	return id, strings.Join(kept, "; ")
 }
 
-// SessionCookie is the Set-Cookie value of a session (S1): Secure, HttpOnly, SameSite=Lax, Path=/, no Domain, no Max-Age
-// (the server decides the lifetime).
+// SessionCookie is the Set-Cookie value of a session (S1): Secure, HttpOnly, SameSite=Lax, Path=/, no Domain, and by
+// default no Max-Age. The server decides the lifetime. A site with PersistentCookie sends the session's absolute lifetime as
+// Max-Age (decision 0062), so it is called when the session is created and at no other time.
 func (c *Core) SessionCookie(id string) string {
-	return (&http.Cookie{Name: c.CookieName(), Value: id, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode}).String()
+	ck := &http.Cookie{Name: c.CookieName(), Value: id, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode}
+	if c.rules.PersistentCookie {
+		ck.MaxAge = int(c.rules.Max / time.Second)
+	}
+	return ck.String()
 }
 
 // BindingCookie is the Set-Cookie value of a sign-in binding.
