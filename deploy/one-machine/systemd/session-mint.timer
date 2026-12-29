@@ -3,9 +3,10 @@
 Description=session mint, hourly
 
 [Timer]
+# No random delay: it would delay the run at boot too, while serve waits for it. One machine needs no spreading.
 OnBootSec=30s
 OnCalendar=hourly
-RandomizedDelaySec=5min
+AccuracySec=1s
 Persistent=true
 
 [Install]
