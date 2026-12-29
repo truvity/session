@@ -5,22 +5,22 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
-	atoom.id/blocks/seal v0.27.1
-	atoom.id/blocks/token v0.27.1
-	atoom.id/common v0.27.1
-	atoom.id/key v0.27.1
-	atoom.id/key/awskms v0.27.1
-	atoom.id/key/software v0.27.1
-	atoom.id/policy v0.27.1
-	atoom.id/socket v0.27.1
-	atoom.id/source v0.27.1
-	atoom.id/source/appconfig v0.27.1
-	atoom.id/source/file v0.27.1
-	atoom.id/store v0.27.1
-	atoom.id/store/dynamodb v0.27.1
-	atoom.id/transport v0.27.1
-	atoom.id/transport/nats v0.27.1
-	atoom.id/transport/sqs v0.27.1
+	atoom.id/blocks/seal v0.37.0
+	atoom.id/blocks/token v0.37.0
+	atoom.id/common v0.37.0
+	atoom.id/key v0.37.0
+	atoom.id/key/awskms v0.37.0
+	atoom.id/key/software v0.37.0
+	atoom.id/policy v0.37.0
+	atoom.id/socket v0.37.0
+	atoom.id/source v0.37.0
+	atoom.id/source/appconfig v0.37.0
+	atoom.id/source/file v0.37.0
+	atoom.id/store v0.37.0
+	atoom.id/store/dynamodb v0.37.0
+	atoom.id/transport v0.37.0
+	atoom.id/transport/nats v0.37.0
+	atoom.id/transport/sqs v0.37.0
 	connectrpc.com/connect v1.21.1
 	github.com/aws/aws-lambda-go v1.55.1
 	github.com/aws/aws-sdk-go-v2 v1.48.0
@@ -31,7 +31,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/kms v1.63.0
 	github.com/aws/aws-sdk-go-v2/service/sqs v1.53.0
 	github.com/aws/smithy-go v1.28.9
-	github.com/cedar-policy/cedar-go v1.9.3
+	github.com/cedar-policy/cedar-go v1.9.5
 	github.com/chromedp/cdproto v0.159.0
 	github.com/chromedp/chromedp v0.22.0
 	github.com/coreos/go-oidc/v3 v3.21.0
@@ -47,8 +47,8 @@ require (
 )
 
 require (
-	atoom.id/driver v0.27.1 // indirect
-	atoom.id/strictjson v0.27.1 // indirect
+	atoom.id/driver v0.37.0 // indirect
+	atoom.id/strictjson v0.37.0 // indirect
 	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.9 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.12 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.12 // indirect
