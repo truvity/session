@@ -60,13 +60,18 @@ snapshot:
     hack/snapshot.sh
 
 # The atoom images that the tests run are of the atoom version that session is built with (go.mod): before atoom 1.0 a library
-# and a driver of different versions are not promised to work together.
+# and a driver of different versions are not promised to work together. The chart's default driver images are the pins
+# here, tag and digest, so what the tests run is what the chart runs.
 check-atoom-images:
     #!/usr/bin/env bash
     set -euo pipefail
     want=$(awk '$1 == "atoom.id/common" { sub(/^v/, "", $2); print $2; exit }' go.mod)
-    got=$(grep -oE 'atoom-[a-z-]+:[0-9]+\.[0-9]+\.[0-9]+' Justfile | awk -F: '{ print $2 }' | sort -u)
-    [ -n "$want" ] && [ "$got" = "$want" ] || { echo "check-atoom-images: the Justfile runs atoom images of [$(echo $got)], go.mod has [$want]" >&2; exit 1; }
+    refs() { grep -ohE 'ghcr\.io/[a-z0-9-]+/atoom-[a-z-]+:[^" ]+' "$@" | sort -u; }
+    got=$(refs Justfile charts/session/values.yaml | sed -E 's/^[^:]+:([^@]+).*/\1/' | sort -u)
+    [ -n "$want" ] && [ "$got" = "$want" ] || { echo "check-atoom-images: the Justfile and the chart name atoom images of [$(echo $got)], go.mod has [$want]" >&2; exit 1; }
+    chart=$(refs charts/session/values.yaml)
+    other=$(comm -23 <(printf '%s\n' "$chart") <(refs Justfile))
+    [ -n "$chart" ] && [ -z "$other" ] || { echo "check-atoom-images: charts/session/values.yaml must name the Justfile's pins, tag and digest; not among them: [$(echo $other)]" >&2; exit 1; }
 
 # The rule that holds the automatic release back (hack/release-hold.sh).
 release-hold-test:
