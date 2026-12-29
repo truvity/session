@@ -41,8 +41,9 @@ store:
   socket:
     path: /run/session/store/store.sock   # the file name may change; the directory is shared with the sidecar
     # The store driver, a whole container spec (image, args, env, resources, volumeMounts). The chart adds the name, the
-    # restart policy, the socket volume and the restricted security context. It runs in the server and in the mint pods.
-    # Used only with store.type: socket. You give the args; the image defaults to atoom's rqlite store driver. Another driver:
+    # restart policy, the socket volume and the restricted security context; what you set in securityContext is laid over
+    # that one, field by field. It runs in the server and in the mint pods.
+    # Used only with store.type: socket. args are required; the image defaults to atoom's rqlite store driver. Another driver:
     # set image, by digest, of the atoom version of session (go.mod). The pod runs as uid 65532; a driver that runs as
     # another user needs --allow-uid 65532 or --socket-gid in its args.
     sidecar:
@@ -60,20 +61,20 @@ keys:
   anchorClientAssertion: []   # --anchor-client-assertion
   overlapKeys: []             # --overlap-key
   software:
-    # wrapping: software keeps the key in files. All replicas must see the SAME files: a claim they can all mount. The claim
-    # must be writable by uid 65532, and not setgid: the driver wants its directory with mode 0700 exactly.
+    # wrapping: software keeps the key in files. All replicas must see the SAME files: with more than one replica, or on a
+    # rolling update across nodes, a ReadWriteMany claim. Prepare it before the install: writable by uid 65532 and not
+    # setgid (the driver wants its directory with mode 0700 exactly), so fsGroup cannot be set with it.
     existingClaim: ""
   socket:
     path: /run/session/key/key.sock
     # Key drivers as sidecars, whole container specs as above. The two differ: the server's declares the root with
     # decrypt, the minter's with encrypt only (`session purposes --root-for serve|mint`).
-    # Used only when a key is on a socket. You give the args; the image defaults to atoom's software (file) key driver.
-    # Another driver: set image, by digest, of the atoom version of session. A file key driver refuses a state directory
-    # that is setgid (see fsGroup).
-    serveSidecar:
-      image: ghcr.io/opwerm/atoom-key-software:0.37.0@sha256:9bea1521d7c851fe6103817b98e8a6d9126ef9ed0b0b934649417e5cf99915ba
-    mintSidecar:
-      image: ghcr.io/opwerm/atoom-key-software:0.37.0@sha256:9bea1521d7c851fe6103817b98e8a6d9126ef9ed0b0b934649417e5cf99915ba
+    # Used only when a key is on a socket. image (by digest, of the atoom version of session) and args are required: there is
+    # no default, because which driver holds the root is your decision. atoom's software (file) key driver holding a root is
+    # atoom's lab mode, for development only. A driver that keeps keys in files needs a state volume that all replicas share,
+    # which you give in extraVolumes and mint.extraVolumes, and it refuses a state directory that is setgid (see fsGroup).
+    serveSidecar: {}
+    mintSidecar: {}
 
 audit:
   transport: ""          # nats | sqs | socket | stdout (stdout reaches no audit writer: development only)
@@ -133,6 +134,9 @@ mint:
     requests: {cpu: 20m, memory: 64Mi}
     limits: {memory: 256Mi}
   activeDeadlineSeconds: 600
+  extraEnv: []           # the mint pods only, after the top-level extraEnv
+  extraVolumes: []       # the mint pods only
+  extraVolumeMounts: []  # the mint container only
 
 service:
   type: ClusterIP

@@ -24,8 +24,8 @@ spec:
       labels:
         {{- include "session.selector" . | nindent 8 }}
         app.kubernetes.io/component: mint
-    # One attempt: the next hour is the retry.
-    spec: {{- include "session.mintJobSpec" (dict "root" . "backoff" 0) | nindent 6 }}
+    # A few attempts: a driver sidecar may not listen yet when the first one asks. After them, the next hour is the retry.
+    spec: {{- include "session.mintJobSpec" (dict "root" . "backoff" 3) | nindent 6 }}
 {{- if .Values.mint.firstRun }}
 {{- $spec := include "session.mintJobSpec" (dict "root" . "backoff" 6) }}
 ---

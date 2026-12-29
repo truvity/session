@@ -212,7 +212,7 @@ spec:
           - serve
           - --socket
           - /run/session/key/key.sock
-          image: ghcr.io/opwerm/atoom-key-software:0.37.0@sha256:9bea1521d7c851fe6103817b98e8a6d9126ef9ed0b0b934649417e5cf99915ba
+          image: example.com/key-driver:1@sha256:0000000000000000000000000000000000000000000000000000000000000000
           name: key
           restartPolicy: Always
           securityContext:
@@ -310,7 +310,7 @@ spec:
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: session-mint-first-fd9645f0
+  name: session-mint-first-99b6c7e5
   labels:
     app.kubernetes.io/name: session
     app.kubernetes.io/instance: session
@@ -363,7 +363,7 @@ spec:
           - serve
           - --socket
           - /run/session/key/key.sock
-          image: ghcr.io/opwerm/atoom-key-software:0.37.0@sha256:9bea1521d7c851fe6103817b98e8a6d9126ef9ed0b0b934649417e5cf99915ba
+          image: example.com/key-driver:1@sha256:0000000000000000000000000000000000000000000000000000000000000000
           name: key
           restartPolicy: Always
           securityContext:
@@ -439,9 +439,9 @@ spec:
         app.kubernetes.io/name: session
         app.kubernetes.io/instance: session
         app.kubernetes.io/component: mint
-    # One attempt: the next hour is the retry.
+    # A few attempts: a driver sidecar may not listen yet when the first one asks. After them, the next hour is the retry.
     spec:
-      backoffLimit: 0
+      backoffLimit: 3
       activeDeadlineSeconds: 600
       template:
         metadata:
@@ -485,7 +485,7 @@ spec:
               - serve
               - --socket
               - /run/session/key/key.sock
-              image: ghcr.io/opwerm/atoom-key-software:0.37.0@sha256:9bea1521d7c851fe6103817b98e8a6d9126ef9ed0b0b934649417e5cf99915ba
+              image: example.com/key-driver:1@sha256:0000000000000000000000000000000000000000000000000000000000000000
               name: key
               restartPolicy: Always
               securityContext:

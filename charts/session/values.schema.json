@@ -61,7 +61,11 @@
       "additionalProperties": false,
       "properties": {
         "documents": {
-          "type": "object"
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
         },
         "existingConfigMap": {
           "type": "string"
@@ -364,6 +368,15 @@
         "activeDeadlineSeconds": {
           "type": "integer",
           "minimum": 0
+        },
+        "extraEnv": {
+          "type": "array"
+        },
+        "extraVolumes": {
+          "type": "array"
+        },
+        "extraVolumeMounts": {
+          "type": "array"
         }
       }
     },

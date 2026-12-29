@@ -97,6 +97,112 @@ func TestTheDriverImages(t *testing.T) {
 	}
 }
 
+// What must fail the install, and with which words.
+func TestWhatIsRefused(t *testing.T) {
+	software := []string{"--set", "keys.wrapping=software", "--set", "keys.software.existingClaim=keys"}
+	for name, c := range map[string]struct {
+		values string
+		args   []string
+		want   string
+	}{
+		"a key sidecar has no default image": {"socket", []string{"--set", "keys.socket.serveSidecar.image=null"}, "keys.socket.serveSidecar.image is required"},
+		"the server's driver without args":   {"socket", []string{"--set", "keys.socket.serveSidecar.args=null"}, "keys.socket.serveSidecar.args is required"},
+		"the minter's driver without args":   {"socket", []string{"--set", "keys.socket.mintSidecar.args=null"}, "keys.socket.mintSidecar.args is required"},
+		"the store driver without args":      {"socket", []string{"--set", "store.socket.sidecar.args=null"}, "store.socket.sidecar.args is required"},
+		"one account for both": {
+			"dynamodb",
+			[]string{"--set", "serviceAccount.name=one", "--set", "mint.serviceAccount.name=one"},
+			"need identities of their own",
+		},
+		"one existing account for both": {
+			"dynamodb",
+			[]string{"--set", "serviceAccount.create=false,serviceAccount.name=one", "--set", "mint.serviceAccount.create=false,mint.serviceAccount.name=one"},
+			"need identities of their own",
+		},
+		"key files with an fsGroup":   {"dynamodb", append([]string{"--set", "fsGroup=65532"}, software...), "cannot have an fsGroup"},
+		"credentials in the NATS URL": {"dynamodb", []string{"--set", "audit.transport=nats,audit.nats.url=nats://u:p@nats:4222,audit.nats.stream=s,audit.nats.subject=a"}, "must not hold credentials"},
+		"an empty site document":      {"dynamodb", []string{"--set-string", "config.documents.site="}, "/config/documents/site"},
+		"a null site document":        {"dynamodb", []string{"--set-json", `config.documents={"site":null}`}, "site"},
+		"a document that is no text":  {"dynamodb", []string{"--set-json", `config.documents={"site":{"a":"b"}}`}, "/config/documents/site"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, err := render(t, c.values, append([]string{"--set", "images.session.digest=" + digest}, c.args...)...)
+			if err == nil || !strings.Contains(out, c.want) {
+				t.Errorf("want a refusal with %q: %v\n%s", c.want, err, out)
+			}
+		})
+	}
+}
+
+// What an installer adds reaches the pods it is meant for, and does not undo the hardening.
+func TestWhatTheInstallerAdds(t *testing.T) {
+	out, err := render(t, "socket",
+		"--set", "images.session.digest="+digest,
+		"--set", "store.socket.sidecar.securityContext.capabilities.add[0]=IPC_LOCK",
+		"--set", "store.socket.sidecar.securityContext.readOnlyRootFilesystem=false",
+		"--set", "mint.extraEnv[0].name=ONLY_THE_MINTER,mint.extraEnv[0].value=x",
+		"--set", "affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution[0].weight=1")
+	if err != nil {
+		t.Fatalf("the chart does not render: %v\n%s", err, out)
+	}
+	found := 0
+	for _, doc := range strings.Split(out, "\n---\n") {
+		var o map[string]any
+		if err := yaml.Unmarshal([]byte(doc), &o); err != nil {
+			t.Fatal(err)
+		}
+		pod := podSpec(o)
+		if pod == nil {
+			continue
+		}
+		found++
+		mint := o["kind"] != "Deployment"
+		if pod["affinity"] == nil {
+			t.Errorf("%v: no affinity", o["kind"])
+		}
+		if got := strings.Contains(doc, "ONLY_THE_MINTER"); got != mint {
+			t.Errorf("%v: the minter's variable is there: %v", o["kind"], got)
+		}
+		store := at(pod, "initContainers", 0)
+		sc, _ := yaml.Marshal(store["securityContext"])
+		for _, want := range []string{"allowPrivilegeEscalation: false", "runAsNonRoot: true", "readOnlyRootFilesystem: false", "ALL", "IPC_LOCK"} {
+			if !strings.Contains(string(sc), want) {
+				t.Errorf("%v: the store driver's securityContext lacks %q:\n%s", o["kind"], want, sc)
+			}
+		}
+	}
+	if found != 3 {
+		t.Errorf("want the pods of the Deployment, the CronJob and the first Job, got %d", found)
+	}
+}
+
+func podSpec(o map[string]any) map[string]any {
+	var path []string
+	switch o["kind"] {
+	case "Deployment", "Job":
+		path = []string{"spec", "template", "spec"}
+	case "CronJob":
+		path = []string{"spec", "jobTemplate", "spec", "template", "spec"}
+	default:
+		return nil
+	}
+	for _, k := range path {
+		o, _ = o[k].(map[string]any)
+	}
+
+	return o
+}
+
+func at(o map[string]any, list string, i int) map[string]any {
+	l, _ := o[list].([]any)
+	if i >= len(l) {
+		return nil
+	}
+	m, _ := l[i].(map[string]any)
+
+	return m
+}
+
 // The schema and values.yaml name the same keys, at every object the schema closes.
 func TestTheSchemaNamesTheValues(t *testing.T) {
 	var values map[string]any
