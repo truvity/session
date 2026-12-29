@@ -361,6 +361,8 @@ func TestUnexpectedArgumentsAreNotRepeated(t *testing.T) {
 	// An unquoted connection string: the flag takes its first word and the rest are arguments.
 	args := []string{"--postgres-dsn-env", "host=db.example.test", "user=u", "password=hunter2"}
 	for name, err := range map[string]error{
+		"serve":      serve(args),
+		"authorizer": authorizer(args),
 		"mint":       mint(args, io.Discard),
 		"ring":       ring(append([]string{"show"}, args...), io.Discard),
 		"site erase": siteErase(args, io.Discard, io.Discard),

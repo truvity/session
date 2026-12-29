@@ -115,18 +115,20 @@ test-stack:
     echo "test-stack: $summary"
     if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then echo "Sign-in stack: $summary" >>"$GITHUB_STEP_SUMMARY"; fi
 
-# The zips of the Lambda functions (docs/lambda.md), for each architecture in dist/lambda/<arch>: session.zip, the function
+# The zips of the Lambda functions (docs/lambda.md), for each architecture in OUT/<arch> (OUT is dist/lambda): session.zip, the function
 # (the binary and lambda/bootstrap), and web-adapter.zip, the layer of the sign-in function (the Lambda Web Adapter from the
 # image that lambda/web-adapter.image pins). The third zip, the configuration layer, is build-lambda-config.
-build-lambda version arches="arm64 amd64":
+build-lambda version arches="arm64 amd64" out="dist/lambda":
     #!/usr/bin/env bash
     set -euo pipefail
     [[ "{{ version }}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "build-lambda: {{ version }} is not a semantic version" >&2; exit 1; }
-    adapter=$(cat lambda/web-adapter.image)
+    root=$(cd "{{ invocation_directory() }}" && realpath -m "{{ out }}")
     work=$(mktemp -d)
     trap 'rm -rf "$work"' EXIT
     for arch in {{ arches }}; do
-        out="$PWD/dist/lambda/$arch"
+        out="$root/$arch"
+        adapter=$(awk -v arch="$arch" '$1 == arch { print $2 }' lambda/web-adapter.image)
+        [ -n "$adapter" ] || { echo "build-lambda: lambda/web-adapter.image has no image for $arch" >&2; exit 1; }
         task="$work/$arch/task" layer="$work/$arch/layer"
         mkdir -p "$out" "$task" "$layer/extensions"
         rm -f "$out/session.zip" "$out/web-adapter.zip"
@@ -186,7 +188,7 @@ test-lambda:
     signin=$((base + 5)) signinapi=$((base + 6)) authz=$((base + 7)) authzapi=$((base + 8)) app=$((base + 9)) admin=$((base + 10))
     just_() { {{ just_executable() }} --justfile "{{ justfile() }}" "$@"; }
 
-    just_ build-lambda 0.0.0-dev "$arch"
+    just_ build-lambda 0.0.0-dev "$arch" "$work/zips"
     mkdir -p "$work/config" "$work/task" "$work/opt-signin" "$work/opt-authz"
     cat > "$work/config/site.jws" <<EOF
     site: app
@@ -208,12 +210,17 @@ test-lambda:
     EOF
     cp examples/stack/config/session/policy-bundle.jws "$work/config/"
     just_ build-lambda-config "$work/config" "$work/config.zip"
-    unzip -q "dist/lambda/$arch/session.zip" -d "$work/task"
+    # What each function is, from lambda/functions.json: its runtime, handler, zip, layers and environment.
+    def() { jq -er --arg f "$1" ".functions[\$f].$2" lambda/functions.json; }
+    runtime=$(jq -er .runtime lambda/functions.json)
+    [[ "{{ lambda_image }}" == *"/provided:${runtime#provided.}@"* ]] || { echo "test-lambda: the emulator image is not of the runtime $runtime" >&2; exit 1; }
+    [ "$(def signin zip)" = "$(def authorizer zip)" ] || { echo "test-lambda: the functions are of one zip" >&2; exit 1; }
+    unzip -q "$work/zips/$arch/$(def signin zip)" -d "$work/task"
     # A function's layers, one over the other in /opt, in the order of lambda/functions.json.
     for f in signin authorizer; do
         dir="$work/opt-signin"; [ "$f" = signin ] || dir="$work/opt-authz"
         for l in $(jq -r --arg f "$f" '.functions[$f].layers[]' lambda/functions.json); do
-            zip="dist/lambda/$arch/$l"; [ "$l" != config.zip ] || zip="$work/config.zip"
+            zip="$work/zips/$arch/$l"; [ "$l" != config.zip ] || zip="$work/config.zip"
             unzip -q "$zip" -d "$dir"
         done
     done
@@ -256,11 +263,11 @@ test-lambda:
       -e SESSION_FLAGS="$(flags signin) $endpoints --listen 127.0.0.1:$app --admin 127.0.0.1:$admin" \
       -v "$work/task:/var/task:ro" -v "$work/opt-signin:/opt:ro" --entrypoint /usr/local/bin/aws-lambda-rie {{ lambda_image }} \
       --runtime-interface-emulator-address "127.0.0.1:$signin" --runtime-api-address "127.0.0.1:$signinapi" \
-      /var/task/bootstrap serve)")
+      /var/task/bootstrap "$(def signin handler)")")
     ids+=("$(docker run -d "${like_lambda[@]}" "${aws_env[@]}" -e SESSION_FLAGS="$(flags authorizer) $endpoints" \
       -v "$work/task:/var/task:ro" -v "$work/opt-authz:/opt:ro" --entrypoint /usr/local/bin/aws-lambda-rie {{ lambda_image }} \
       --runtime-interface-emulator-address "127.0.0.1:$authz" --runtime-api-address "127.0.0.1:$authzapi" \
-      /var/task/bootstrap authorizer)")
+      /var/task/bootstrap "$(def authorizer handler)")")
 
     SESSION_TEST_KEYCLOAK="http://127.0.0.1:$kc" SESSION_TEST_KEYCLOAK_ADMIN_PASSWORD="$password" \
     SESSION_TEST_LAMBDA_SIGNIN="http://127.0.0.1:$signin/2015-03-31/functions/function/invocations" \
@@ -271,7 +278,7 @@ test-lambda:
     # The emulator accepts every step of the hardening, PR_SET_DUMPABLE included, which AWS Lambda refuses (docs/lambda.md). This
     # line is here so that the difference stays visible.
     for c in "${ids[@]: -2}"; do
-        line=$(docker logs "$c" 2>&1 | grep '"process hardened"') ||{ echo "no hardening line in $c" >&2; exit 1; }
+        line=$(docker logs "$c" 2>&1 | grep '"process hardened"') || { echo "no hardening line in $c" >&2; exit 1; }
         echo "$line"
         grep -q 'PR_SET_DUMPABLE 0' <<<"$line" || { echo "the emulator no longer accepts PR_SET_DUMPABLE: update docs/lambda.md" >&2; exit 1; }
     done

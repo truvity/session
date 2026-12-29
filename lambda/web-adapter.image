@@ -1,1 +1,5 @@
-public.ecr.aws/awsguru/aws-lambda-adapter:1.1.0@sha256:17cfd08eff1dfea3f6a9a1e9c65fdac80aa4919b6085e746615530f43f57d2f1
+# The Lambda Web Adapter 1.1.0, one manifest for each architecture: the arm64 and amd64 entries of the index
+# sha256:17cfd08eff1dfea3f6a9a1e9c65fdac80aa4919b6085e746615530f43f57d2f1. Not the index itself: Docker's classic image store
+# cannot pull a second platform of one index digest ("cannot overwrite digest"). A new version changes both lines.
+arm64 public.ecr.aws/awsguru/aws-lambda-adapter@sha256:98d6d1dc9ad3f18c6af7baaa397fb033a57d82f5bffb58ff33bef1c2e1f4f0fe
+amd64 public.ecr.aws/awsguru/aws-lambda-adapter@sha256:9d6b29a45b14a4a70f88d53c68b6d5bab1b22d75baca733958fee59308c509b8
