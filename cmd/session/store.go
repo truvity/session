@@ -74,6 +74,10 @@ func (f serveFlags) refuseMemoryStore(command string) error {
 		"cannot see that store", command)
 }
 
+// realEnvironment are the variables that a platform sets in what it runs: Lambda, Kubernetes, and Amazon ECS with Fargate.
+var realEnvironment = []string{"AWS_LAMBDA_FUNCTION_NAME", "AWS_LAMBDA_RUNTIME_API", "KUBERNETES_SERVICE_HOST", "AWS_EXECUTION_ENV",
+	"ECS_CONTAINER_METADATA_URI", "ECS_CONTAINER_METADATA_URI_V4"}
+
 // checkMemoryStore refuses the store in memory wherever something says that this is a real installation (decision 0064). Every
 // condition has to hold for a developer's local run: nothing marks an installation as a development one, so what is left is to refuse
 // each mark of a real one.
@@ -84,9 +88,9 @@ func (f serveFlags) checkMemoryStore() error {
 	refuse := func(why string) error {
 		return errors.New("--memory-store-loses-everything is for a developer's local run only and is refused " + why)
 	}
-	for _, v := range []string{"AWS_LAMBDA_FUNCTION_NAME", "AWS_LAMBDA_RUNTIME_API", "KUBERNETES_SERVICE_HOST"} {
+	for _, v := range realEnvironment {
 		if os.Getenv(v) != "" {
-			return refuse("here: " + v + " is set (a Lambda function or a Kubernetes pod)")
+			return refuse("here: " + v + " is set (a Lambda function, a Kubernetes pod or an AWS container)")
 		}
 	}
 	if f.sourceAppConfig != "" {
@@ -117,10 +121,8 @@ func (f serveFlags) checkMemoryStore() error {
 	return nil
 }
 
+// loopback takes a literal loopback address only: a name, localhost included, is what the resolver says it is.
 func loopback(host string) bool {
-	if host == "localhost" {
-		return true
-	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
 }
@@ -190,9 +192,10 @@ func startMemoryStore(ctx context.Context, f *serveFlags) (func(), error) {
 	}
 	f.sharedStore = st
 	minter := *f
+	// A site that fails is not the end of the start (decision 0039, D4): the service loads each site on its own, serves those it can,
+	// and does not start when one of them has no generation to sign with.
 	if err := runMint(ctx, minter, io.Discard); err != nil {
-		st.Stop()
-		return nil, fmt.Errorf("the signing generations cannot be made: %w", err)
+		slog.Error("mint failed", "error", err.Error())
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup

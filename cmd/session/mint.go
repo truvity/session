@@ -47,7 +47,8 @@ func mint(args []string, w io.Writer) error {
 		return err
 	}
 	if fs.NArg() != 0 {
-		return fmt.Errorf("mint: unexpected arguments %q", fs.Args())
+		// The values are not repeated: one may be a part of a connection string that was not quoted.
+		return fmt.Errorf("mint: %d unexpected arguments after the flags (their values are not shown)", fs.NArg())
 	}
 	if err := f.required(); err != nil {
 		return err
