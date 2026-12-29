@@ -24,7 +24,14 @@ The connection string is a libpq connection string, keyword/value or URL, in a f
 - Use `sslmode=verify-full` with `sslrootcert`: without an `sslmode` the client also connects without TLS.
 - `pool_max_conns` in the string sets the size of the connection pool.
 - `--postgres-schema` names the schema of the tables, `atoom_store` when unset. **One schema for each installation.**
-- The start makes the tables when they are absent. A role without the right to make them needs them made before, with the SQL that atoom's `store-postgres schema` prints.
+- The start makes the tables when they are absent. `session ring` and `session site erase` never make them.
+- A role without the right to make them needs them made before by another role, with the SQL that atoom's `store-postgres schema --schema NAME` prints. That SQL has no grants, so add them:
+
+  ```sql
+  GRANT USAGE ON SCHEMA atoom_store TO session;
+  GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA atoom_store TO session;
+  ```
+- The start gives the server one minute to answer and to have its tables, and one connection 10 seconds unless the string has a `connect_timeout`.
 - The server must be a primary with `fsync` on.
 - session's lines name a failure by its SQLSTATE and leave the server's text out, which may name the user, the database or the host; the server's own log has it.
 
@@ -32,9 +39,17 @@ Give `session mint`, `session ring` and `session site erase` the same flags.
 
 ### A developer's local run
 
-`session serve --memory-store-loses-everything` needs no database and no `session mint`: it keeps everything in its memory, makes its signing generations itself, and **loses every session and key when it stops**. It starts only when nothing shows a real installation: `--config-dir`, `--audit-stdout`, `--root-key awskms` with `--kms-endpoint` on the loopback (a KMS emulator that holds the root key), every listener (`--listen`, `--check-grpc`, `--check-http`, `--check-nginx`, `--admin`) on a loopback address, and no Lambda or Kubernetes variable in the environment ([decision 0064](decisions/0064-postgresql-and-a-memory-store-in-the-process.md)). `--listen` and `--check-grpc` listen on every address by default, so give both.
+`session serve --memory-store-loses-everything` needs no database and no `session mint`: it keeps everything in its memory, makes its signing generations itself, and **loses every session and key when it stops**. It starts only when nothing shows a real installation: `--config-dir`, `--audit-stdout`, `--root-key awskms` with `--kms-endpoint` on the loopback (a KMS emulator that holds the root key), every listener (`--listen`, `--check-grpc`, `--check-http`, `--check-nginx`, `--admin`) on a loopback address, and no Lambda, Kubernetes or ECS variable in the environment (`AWS_LAMBDA_FUNCTION_NAME`, `AWS_LAMBDA_RUNTIME_API`, `KUBERNETES_SERVICE_HOST`, `AWS_EXECUTION_ENV`, `ECS_CONTAINER_METADATA_URI`, `ECS_CONTAINER_METADATA_URI_V4`). An address is a literal one, such as `127.0.0.1` or `[::1]`: a name, `localhost` included, is refused ([decision 0064](decisions/0064-postgresql-and-a-memory-store-in-the-process.md)). `--listen` and `--check-grpc` listen on every address by default, so give both.
+
+What it needs:
+
+- A directory for `--config-dir` with the site file as `site.jws`, and its policy document if it names one. The issuer of the site file has to answer at the start.
+- A KMS emulator on the loopback that holds a symmetric key under the alias `alias/session/NAME/root`, `NAME` being `--installation`, or the site's name without it. The emulator of [examples/stack](../examples/stack/README.md) takes the key and the alias from a seed file ([kms-seed.yaml](../examples/stack/config/kms-seed.yaml)); name the alias there, or give the one you have with `--root-key awskms:alias/...`.
+- A region and credentials for the KMS client, any values for an emulator.
 
 ```
+export AWS_REGION=eu-west-1 AWS_ACCESS_KEY_ID=local AWS_SECRET_ACCESS_KEY=local
+mkdir -m 700 keys
 session serve --memory-store-loses-everything --config-dir ./config --key-dir ./keys \
   --root-installation local/session --root-key awskms --kms-endpoint http://127.0.0.1:4599 \
   --audit-stdout --listen 127.0.0.1:8080 --check-grpc 127.0.0.1:9001

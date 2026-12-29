@@ -66,7 +66,8 @@ func siteErase(args []string, w, auditOut io.Writer) error {
 		return err
 	}
 	if fs.NArg() != 0 {
-		return fmt.Errorf("site erase: unexpected arguments %q", fs.Args())
+		// The values are not repeated: one may be a part of a connection string that was not quoted.
+		return fmt.Errorf("site erase: %d unexpected arguments after the flags (their values are not shown)", fs.NArg())
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

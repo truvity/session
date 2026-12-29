@@ -1,6 +1,7 @@
 package atoomx
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"atoom.id/common/call"
 	"atoom.id/store/gen/atoom/store/v1alpha1/storev1alpha1connect"
@@ -21,8 +23,16 @@ import (
 // The stores linked into the process beside DynamoDB (decision 0064): atoom's store/postgres and, for a developer's local run only,
 // its store/memory.
 
-// postgresWait is how long the start waits for a PostgreSQL server that is not ready, as atoom's own thin main does.
-const postgresWait = time.Minute
+const (
+	// postgresWait bounds the whole of the start's work on the server: waiting for one that is not ready, as atoom's own thin main
+	// does, and making or checking the tables.
+	postgresWait = time.Minute
+	// postgresConnectTimeout bounds one connection when the connection string has no connect_timeout: without one, a server that
+	// accepts and never answers holds a place of the pool for ever.
+	postgresConnectTimeout = 10 * time.Second
+	// postgresCloseWait is how long a stop waits for the pool's connections to close.
+	postgresCloseWait = 5 * time.Second
+)
 
 // PostgresOptions say how to reach PostgreSQL.
 type PostgresOptions struct {
@@ -32,6 +42,8 @@ type PostgresOptions struct {
 	Schema string
 	// CheckOnly makes no tables: the start fails when they are not there.
 	CheckOnly bool
+	// Wait bounds the start's work on the server, the tables checked or made; 0 is a minute.
+	Wait time.Duration
 	// Client are options of the port's generated client (a test puts an interceptor on it).
 	Client []connect.ClientOption
 }
@@ -44,32 +56,62 @@ func Postgres(ctx context.Context, o PostgresOptions) (*Store, error) {
 	if schema == "" {
 		schema = postgres.DefaultSchema
 	}
-	pool, err := postgres.Open(ctx, postgres.Settings{DSN: o.DSN})
+	pool, err := openPool(ctx, o.DSN)
 	if err != nil {
 		// The message of a parse failure may quote the connection string: none of it is passed on.
 		return nil, errors.New("postgres: the connection string does not parse, or names a setting or a file the driver cannot use")
 	}
+	wait := cmp.Or(o.Wait, postgresWait)
+	// The driver's own wait is looked at between attempts only, so the context is what ends an attempt that gets no answer.
+	sctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
 	if o.CheckOnly {
-		err = postgres.CheckSchema(ctx, pool, schema)
+		err = postgres.CheckSchema(sctx, pool, schema)
 	} else {
-		err = postgres.EnsureSchemaWithin(ctx, pool, schema, postgresWait, func(err error) {
+		err = postgres.EnsureSchemaWithin(sctx, pool, schema, wait, func(err error) {
 			slog.Warn("postgres is not ready, trying again", "reason", redactPostgres(err).Error())
 		})
 	}
 	if err != nil {
-		pool.Close()
+		closePool(pool)
 		return nil, redactPostgres(err)
 	}
 	svc, err := postgres.New(postgres.Options{Pool: pool, Schema: schema, Logger: slog.New(withoutErrorText{slog.Default().Handler()})})
 	if err != nil {
-		pool.Close()
+		closePool(pool)
 		return nil, err
 	}
 	path, h := svc.Handler()
 	st := mountStore(path, h, func(ctx context.Context) { svc.RunSweeper(ctx, postgres.SweepOptions{}) }, o.Client...)
 	stop := st.Stop
-	st.Stop = func() { stop(); pool.Close() }
+	st.Stop = func() { stop(); closePool(pool) }
 	return st, nil
+}
+
+// openPool is atoom's postgres.Open with a bound on each connection.
+func openPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
+	cfg, err := postgres.Settings{DSN: dsn}.PoolConfig()
+	if err != nil {
+		return nil, err
+	}
+	if cfg.ConnConfig.ConnectTimeout == 0 {
+		cfg.ConnConfig.ConnectTimeout = postgresConnectTimeout
+	}
+	return pgxpool.NewWithConfig(ctx, cfg)
+}
+
+// closePool closes the pool, but does not wait long for it: closing a connection to a server that does not answer takes a while, and
+// nothing here depends on its end.
+func closePool(pool *pgxpool.Pool) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		pool.Close()
+	}()
+	select {
+	case <-done:
+	case <-time.After(postgresCloseWait):
+	}
 }
 
 // Memory mounts atoom's store/memory driver: a map in this process, which keeps nothing when the process stops. It is for a

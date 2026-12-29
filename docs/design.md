@@ -366,7 +366,7 @@ Sessions can live in any atoom store driver that passes the kit. A driver declar
 Rules:
 
 - The check reads the session item for each request, and nothing else: one strongly consistent read, which is 1 read unit on DynamoDB for an item under 4 KB. Reading tombstones on each request was tested and rejected: it costs 3 read units instead of 1. A route of mode `exchange` reads the cached token as well.
-- Exactly one store is chosen. The memory store keeps nothing and is for a developer's local run: there is no production mode, so `session serve` refuses it on each mark of a real installation (a Lambda function or a Kubernetes pod, `--source-appconfig`, an audit writer, a root that is not on a KMS emulator on the loopback, a listener beyond the loopback), and every other command refuses it ([0064](decisions/0064-postgresql-and-a-memory-store-in-the-process.md)).
+- Exactly one store is chosen. The memory store keeps nothing and is for a developer's local run: there is no production mode, so `session serve` refuses it on each mark of a real installation (a Lambda function, a Kubernetes pod or an ECS task, `--source-appconfig`, an audit writer, a root that is not on a KMS emulator on the loopback, a listener beyond the loopback), and every other command refuses it ([0064](decisions/0064-postgresql-and-a-memory-store-in-the-process.md)).
 - The connection string of PostgreSQL comes from a file or the environment, never a flag value, and no log line or error holds a part of it. One schema for each installation (`--postgres-schema`).
 - The Helm chart takes the store and key driver settings and a cloud identity. It does not run a store.
 

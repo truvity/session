@@ -90,7 +90,8 @@ func ring(args []string, w io.Writer) error {
 	}
 	_ = fs.Parse(args[1:])
 	if fs.NArg() != 0 {
-		return fmt.Errorf("ring %s: unexpected arguments %q", op, fs.Args())
+		// The values are not repeated: one may be a part of a connection string that was not quoted.
+		return fmt.Errorf("ring %s: %d unexpected arguments after the flags (their values are not shown)", op, fs.NArg())
 	}
 	if op == "revoke" && (purposeName == "" || kid == "") {
 		return errors.New("ring revoke: --purpose and --kid are required")
@@ -106,6 +107,8 @@ func ring(args []string, w io.Writer) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	// `session ring` makes no tables: a mistyped --postgres-schema is an error, not a new empty store.
+	f.storeCheckOnly = true
 	a := &app{f: f}
 	defer a.close()
 	if err := a.openInstallation(ctx); err != nil {
