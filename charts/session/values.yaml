@@ -1,5 +1,5 @@
 # Required, with no default: store.type, keys.rootInstallation, keys.wrapping, keys.root.driver, audit.transport, a source
-# of configuration (config.*) and networkPolicy.proxyFrom. ci/*.yaml are complete examples.
+# of configuration (config.*) and networkPolicy.proxyFrom. charts/testdata/*.yaml are complete examples.
 
 # The image, always by digest. A published chart carries the digest of its release; a chart taken from git carries none, and
 # you set one. For a build of master: tag master-<12 of the commit> and the digest of that image.
@@ -42,10 +42,11 @@ store:
     path: /run/session/store/store.sock   # the file name may change; the directory is shared with the sidecar
     # The store driver, a whole container spec (image, args, env, resources, volumeMounts). The chart adds the name, the
     # restart policy, the socket volume and the restricted security context. It runs in the server and in the mint pods.
-    # image, required, by digest: the image of atoom's store driver, see atoom.id. Its atoom version must be the one of
-    # session (go.mod). The pod runs as uid 65532; a driver that runs as another user needs --allow-uid 65532 or
-    # --socket-gid in its args.
-    sidecar: {}
+    # Used only with store.type: socket. You give the args; the image defaults to atoom's rqlite store driver. Another driver:
+    # set image, by digest, of the atoom version of session (go.mod). The pod runs as uid 65532; a driver that runs as
+    # another user needs --allow-uid 65532 or --socket-gid in its args.
+    sidecar:
+      image: ghcr.io/opwerm/atoom-store-rqlite:0.37.0@sha256:a593e87d83833251e165a2a38572f5561431e5957a2855280a39600c9039b0c9
 
 keys:
   rootInstallation: ""   # --root-installation, verbatim, as the root key's policy pins it
@@ -66,10 +67,13 @@ keys:
     path: /run/session/key/key.sock
     # Key drivers as sidecars, whole container specs as above. The two differ: the server's declares the root with
     # decrypt, the minter's with encrypt only (`session purposes --root-for serve|mint`).
-    # image, required, by digest: the image of atoom's key driver, see atoom.id, of the atoom version of session. A file key
-    # driver refuses a state directory that is setgid (see fsGroup).
-    serveSidecar: {}
-    mintSidecar: {}
+    # Used only when a key is on a socket. You give the args; the image defaults to atoom's software (file) key driver.
+    # Another driver: set image, by digest, of the atoom version of session. A file key driver refuses a state directory
+    # that is setgid (see fsGroup).
+    serveSidecar:
+      image: ghcr.io/opwerm/atoom-key-software:0.37.0@sha256:9bea1521d7c851fe6103817b98e8a6d9126ef9ed0b0b934649417e5cf99915ba
+    mintSidecar:
+      image: ghcr.io/opwerm/atoom-key-software:0.37.0@sha256:9bea1521d7c851fe6103817b98e8a6d9126ef9ed0b0b934649417e5cf99915ba
 
 audit:
   transport: ""          # nats | sqs | socket | stdout (stdout reaches no audit writer: development only)

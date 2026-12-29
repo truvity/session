@@ -1,13 +1,13 @@
 store:
   type: socket
-  socket: {sidecar: {image: "example.com/store-driver:1@sha256:0000000000000000000000000000000000000000000000000000000000000000", args: [serve, --socket, /run/session/store/store.sock]}}
+  socket: {sidecar: {args: [serve, --socket, /run/session/store/store.sock]}}
 keys:
   rootInstallation: devel/example-session-internal
   wrapping: socket
   root: {driver: socket}
   socket:
-    serveSidecar: {image: "example.com/key-driver:1@sha256:0000000000000000000000000000000000000000000000000000000000000000", args: [serve, --socket, /run/session/key/key.sock]}
-    mintSidecar: {image: "example.com/key-driver:1@sha256:0000000000000000000000000000000000000000000000000000000000000000", args: [serve, --socket, /run/session/key/key.sock]}
+    serveSidecar: {args: [serve, --socket, /run/session/key/key.sock]}
+    mintSidecar: {args: [serve, --socket, /run/session/key/key.sock]}
 audit: {transport: socket, socket: {sidecar: {image: "example.com/audit-spool:1@sha256:0000000000000000000000000000000000000000000000000000000000000000"}}}
 extraEnv: [{name: AWS_REGION, value: eu-example-1}]
 serviceAccount: {annotations: {eks.amazonaws.com/role-arn: "arn:aws:iam::000000000000:role/session-serve"}}

@@ -85,6 +85,18 @@ func TestAnUnknownValueIsRefused(t *testing.T) {
 	}
 }
 
+// A driver sidecar is taken by digest too, and the default driver images are used only when a driver is chosen.
+func TestTheDriverImages(t *testing.T) {
+	out, err := render(t, "socket", "--set", "images.session.digest="+digest, "--set", "keys.socket.serveSidecar.image=example.com/key-driver:1")
+	if err == nil || !strings.Contains(out, "keys.socket.serveSidecar.image is required, by digest") {
+		t.Errorf("a sidecar by tag was accepted: %v\n%s", err, out)
+	}
+	out, err = render(t, "dynamodb", "--set", "images.session.digest="+digest)
+	if err != nil || strings.Contains(out, "atoom-") {
+		t.Errorf("a driver image without a driver sidecar: %v\n%s", err, out)
+	}
+}
+
 // The schema and values.yaml name the same keys, at every object the schema closes.
 func TestTheSchemaNamesTheValues(t *testing.T) {
 	var values map[string]any
