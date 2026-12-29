@@ -171,8 +171,8 @@ build-lambda-config dir out="dist/lambda/config.zip":
 # The Lambda functions in AWS's runtime interface emulator (docs/lambda.md): the zips of this tree, unpacked as Lambda lays
 # them out, with their settings from lambda/functions.json, on DynamoDB Local, a test Keycloak and session's KMS double. The
 # test signs a person in through the sign-in function, asks the authorizer in both API Gateway shapes, and signs out. All
-# containers on the host network, listening on the loopback, removed at the end. No AWS account: it does not prove that the
-# functions run on AWS Lambda.
+# containers on the host network, listening on the loopback, removed at the end. The functions run under the refusal of
+# PR_SET_DUMPABLE that AWS Lambda gives. No AWS account: it does not prove that the functions run on AWS Lambda.
 test-lambda:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -227,7 +227,12 @@ test-lambda:
             unzip -q "$zip" -d "$dir"
         done
     done
+    # The emulator alone accepts PR_SET_DUMPABLE, which AWS Lambda refuses (decision 0065). Both functions are started through
+    # lambda/testdata/refusedumpable, a seccomp filter that makes the kernel refuse it with the same EPERM.
+    CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -o "$work/refusedumpable" ./lambda/testdata/refusedumpable
     chmod -R go+rX "$work"
+    allow=--allow-memory-read-by-same-user
+    ! grep -q -- "$allow" lambda/functions.json || { echo "test-lambda: lambda/functions.json must not turn $allow on" >&2; exit 1; }
 
     password=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')
     docker pull -q {{ lambda_image }} >/dev/null
@@ -259,16 +264,28 @@ test-lambda:
       "$(printf '%q ' "${like_lambda[@]}" "${aws_env[@]}")" "$work/task" "$work/opt-authz" "{{ lambda_image }}" "$mintflags" > "$work/mint.sh"
     chmod +x "$work/mint.sh"
 
-    # The sign-in function, then the authorizer. The adapter's ports are moved: every container shares the host's network.
+    refused=(-v "$work/refusedumpable:/refusedumpable:ro" --entrypoint /refusedumpable)
+    # Without the flag neither function starts, and says which flag accepts it. No emulator: the bootstrap ends before the runtime.
+    for f in signin authorizer; do
+        if out=$(timeout 60 docker run --rm "${like_lambda[@]}" "${aws_env[@]}" "${refused[@]}" \
+            -e AWS_LAMBDA_RUNTIME_API=127.0.0.1:1 -e _HANDLER="$(def $f handler)" -e SESSION_FLAGS="$(flags $f) $endpoints" \
+            -v "$work/task:/var/task:ro" -v "$work/opt-signin:/opt:ro" {{ lambda_image }} /var/task/bootstrap 2>&1); then
+            echo "test-lambda: the $f function started without $allow: $out" >&2; exit 1
+        fi
+        grep -q -- "harden: dumpable: .*$allow accepts that" <<<"$out" || { echo "test-lambda: $f without $allow: $out" >&2; exit 1; }
+    done
+
+    # The sign-in function, then the authorizer, both with the flag, which a deployment adds to SESSION_FLAGS (docs/lambda.md).
+    # The adapter's ports are moved: every container shares the host's network.
     mapfile -t signin_env < <(function_env signin)
     ids+=("$(docker run -d "${like_lambda[@]}" "${aws_env[@]}" "${signin_env[@]}" \
       -e AWS_LWA_PORT="$app" -e AWS_LWA_READINESS_CHECK_PORT="$admin" \
-      -e SESSION_FLAGS="$(flags signin) $endpoints --listen 127.0.0.1:$app --admin 127.0.0.1:$admin" \
-      -v "$work/task:/var/task:ro" -v "$work/opt-signin:/opt:ro" --entrypoint /usr/local/bin/aws-lambda-rie {{ lambda_image }} \
+      -e SESSION_FLAGS="$(flags signin) $endpoints $allow --listen 127.0.0.1:$app --admin 127.0.0.1:$admin" \
+      -v "$work/task:/var/task:ro" -v "$work/opt-signin:/opt:ro" "${refused[@]}" {{ lambda_image }} /usr/local/bin/aws-lambda-rie \
       --runtime-interface-emulator-address "127.0.0.1:$signin" --runtime-api-address "127.0.0.1:$signinapi" \
       /var/task/bootstrap "$(def signin handler)")")
-    ids+=("$(docker run -d "${like_lambda[@]}" "${aws_env[@]}" -e SESSION_FLAGS="$(flags authorizer) $endpoints" \
-      -v "$work/task:/var/task:ro" -v "$work/opt-authz:/opt:ro" --entrypoint /usr/local/bin/aws-lambda-rie {{ lambda_image }} \
+    ids+=("$(docker run -d "${like_lambda[@]}" "${aws_env[@]}" -e SESSION_FLAGS="$(flags authorizer) $endpoints $allow" \
+      -v "$work/task:/var/task:ro" -v "$work/opt-authz:/opt:ro" "${refused[@]}" {{ lambda_image }} /usr/local/bin/aws-lambda-rie \
       --runtime-interface-emulator-address "127.0.0.1:$authz" --runtime-api-address "127.0.0.1:$authzapi" \
       /var/task/bootstrap "$(def authorizer handler)")")
 
@@ -278,12 +295,11 @@ test-lambda:
     SESSION_TEST_LAMBDA_MINT="$work/mint.sh" SESSION_TEST_LAMBDA_GATEWAY="127.0.0.1:$gw" SESSION_TEST_LAMBDA_KMS="127.0.0.1:$kms" \
       go test -count=1 -v ./lambda/ 2>&1 \
       | awk '!/^=== (RUN|PAUSE|CONT|NAME)/ && !/^[[:space:]]*--- PASS/ && !/^PASS$/' ; test "${PIPESTATUS[0]}" -eq 0
-    # The emulator accepts every step of the hardening, PR_SET_DUMPABLE included, which AWS Lambda refuses (docs/lambda.md). This
-    # line is here so that the difference stays visible.
+    # Both started without the one step, and their start line says so.
     for c in "${ids[@]: -2}"; do
         line=$(docker logs "$c" 2>&1 | grep '"process hardened"') || { echo "no hardening line in $c" >&2; exit 1; }
         echo "$line"
-        grep -q 'PR_SET_DUMPABLE 0' <<<"$line" || { echo "the emulator no longer accepts PR_SET_DUMPABLE: update docs/lambda.md" >&2; exit 1; }
+        grep -q '"missing":\["dumpable"\]' <<<"$line" || { echo "test-lambda: $c does not report the missing step" >&2; exit 1; }
     done
 
 # The unit tests: no container, no network. The store is the in-process test double. Verbose, so that a skip shows its reason.

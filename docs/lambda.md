@@ -2,13 +2,38 @@
 
 The packaging of the two functions behind an API Gateway: the zips, their settings and a test in AWS's runtime interface emulator. The design is in decisions [0012](decisions/0012-lambda.md), [0014](decisions/0014-authorizer-native-go-handler.md) and [0030](decisions/0030-lambda-handlers-step-5-choices.md).
 
-## Not proven on AWS Lambda: it is expected not to start there
+## Not proven on AWS Lambda
 
-**This packaging has not run in an AWS account, and as it is, `session serve` and `session authorizer` are expected to refuse to start on AWS Lambda.** Both harden their process before they read anything (atoom's `common/harden`, [0052](decisions/0052-session-moves-to-wrapped-signing-rings-under-one-root-key-per-installation.md)), and a failed step ends the start. atoom's documentation of the package records a measurement on Lambda (arm64, `provided.al2023`): `prctl(PR_SET_DUMPABLE)` is refused with `EPERM`. `session` accepts no missing step.
+**`session` has not been run on real AWS Lambda.** It is packaged and tested in AWS's runtime interface emulator only.
 
-The emulator does not show this: it is an ordinary container, where the step works. `just test-lambda` prints the start line of both functions, so that the difference stays visible. A green run says that the zips, the settings, the Web Adapter and the handlers fit together, and nothing about the hardening on Lambda.
+## The hardening, and the flag it needs on Lambda
 
-Whether `session` may run on Lambda without that step is a security decision that has not been taken. Until it is, do not deploy these functions.
+`session serve` and `session authorizer` harden their process before they read anything (atoom's `common/harden`, [0052](decisions/0052-session-moves-to-wrapped-signing-rings-under-one-root-key-per-installation.md)), and a failed step ends the start. atoom's documentation of the package records a measurement on Lambda (arm64, `provided.al2023`): `prctl(PR_SET_DUMPABLE)` is refused with `EPERM`. Without a setting, both functions therefore refuse to start there.
+
+`--allow-memory-read-by-same-user` accepts that one refusal ([0065](decisions/0065-on-lambda-the-one-refused-hardening-step-may-be-accepted.md)). It is off by default, and `lambda/functions.json` does not set it. To turn it on, add it to `SESSION_FLAGS` of both functions:
+
+```json
+"SESSION_FLAGS": "--config-dir /opt/session ... --allow-memory-read-by-same-user"
+```
+
+Every step is still tried. The flag accepts only the step `dumpable`, only with `EPERM`, and only on Lambda; the core limit, the debug endpoints and the memory out of swap stay required. The start line is then a warning with `"missing":["dumpable"]`.
+
+**What you accept with it: every other process in the function, every extension included, can read the opened keys** — and the rest of what `session` has in memory while it serves, the tokens and cookies of requests among it. So:
+
+- **The function carries only the extensions `session` itself names.** That is one: the Lambda Web Adapter 1.1.0, in the sign-in function, taken from the image that [`lambda/web-adapter.image`](../lambda/web-adapter.image) pins by digest (its checksum):
+
+  | Architecture | Image digest (`public.ecr.aws/awsguru/aws-lambda-adapter`) |
+  | --- | --- |
+  | `arm64` | `sha256:98d6d1dc9ad3f18c6af7baaa397fb033a57d82f5bffb58ff33bef1c2e1f4f0fe` |
+  | `amd64` | `sha256:9d6b29a45b14a4a70f88d53c68b6d5bab1b22d75baca733958fee59308c509b8` |
+
+  The authorizer has no extension.
+- **No monitoring agent, tracing layer or other extension is added later**, by hand or by account-wide tooling. `session` cannot see or prevent one: control the functions' layers where you control the account.
+- **The flag is meant for short-lived keys that are made again**, such as the daily signing pairs that `session mint` makes. Keep the root and the wrapping key on KMS (`--root-key awskms`, `--key wrapping=awskms`), where they never enter the process; do not use a software key.
+
+## What the emulator shows
+
+The emulator is an ordinary container, where `PR_SET_DUMPABLE` works. `just test-lambda` therefore starts both functions under a seccomp filter that makes the kernel refuse it with `EPERM` (`lambda/testdata/refusedumpable`): without the flag neither starts, with it both serve, and their start lines name the missing step. A green run says that the zips, the settings, the Web Adapter, the handlers and this one refusal fit together. It does not say what else Lambda refuses.
 
 ## The zips
 
@@ -56,4 +81,4 @@ Behind the API (the HTTP API is the default, [0030](decisions/0030-lambda-handle
 
 `just test-lambda` builds the zips, unpacks them into two containers of AWS's `provided:al2023` image as Lambda lays them out, and runs them as a user that is not root on a read-only file system. Beside them: DynamoDB Local, a test Keycloak, and in the test itself session's KMS double over HTTP and a small HTTP API. It runs `session mint`, signs a person in through the sign-in function behind the Web Adapter, asks the authorizer for the HTTP API's and the REST API's event, signs out and asks again. It needs `zip`, `unzip` and a container runtime.
 
-What differs from Lambda: the hardening (above); the memory lock, which the containers may take and a Lambda function may not (there the process needs the host to have no swap); no API Gateway, so no parameter mapping and no authorizer cache; no IAM; audit on stdout in place of SQS. The real-account checks are `spike/scripts/aws-check.sh` and the open points of [0030](decisions/0030-lambda-handlers-step-5-choices.md).
+What differs from Lambda: whatever else its sandbox refuses (only `PR_SET_DUMPABLE` is imitated, above); the memory lock, which the containers may take and a Lambda function may not (there the process needs the host to have no swap); no API Gateway, so no parameter mapping and no authorizer cache; no IAM; audit on stdout in place of SQS. The real-account checks are `spike/scripts/aws-check.sh` and the open points of [0030](decisions/0030-lambda-handlers-step-5-choices.md).

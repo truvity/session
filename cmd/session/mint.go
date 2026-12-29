@@ -16,6 +16,7 @@ import (
 
 	"atoom.id/blocks/token"
 	tokenv1 "atoom.id/blocks/token/gen/atoom/token/v1alpha1"
+	"atoom.id/common/harden"
 
 	"github.com/truvity/session/internal/sealer"
 	"github.com/truvity/session/internal/signin"
@@ -63,7 +64,7 @@ func mint(args []string, w io.Writer) error {
 	defer stop()
 	// The flags are parsed and checked and nothing is read yet: the process is hardened now, before the site file, the root or the
 	// store is opened. A minter opens no pair, but it holds the one credential that makes them, so it takes the same steps.
-	if err := hardenStart("mint", func(reason error) {
+	if err := hardenStart("mint", harden.Options{}, func(reason error) {
 		slog.Error("swap found while running without a memory lock, stopping", "reason", reason.Error())
 		stop()
 	}); err != nil {
