@@ -48,7 +48,7 @@ store:
     # set image, by digest, of the atoom version of session (go.mod). The pod runs as uid 65532; a driver that runs as
     # another user needs --allow-uid 65532 or --socket-gid in its args.
     sidecar:
-      image: ghcr.io/opwerm/atoom-store-rqlite:0.37.0@sha256:a593e87d83833251e165a2a38572f5561431e5957a2855280a39600c9039b0c9
+      image: ghcr.io/opwerm/atoom-store-rqlite:0.38.0@sha256:e706ebaa4dcb26245bf2e73fb24ba4a5e0ff1f23202fee16a2a3bb0a17ba0f8c
 
 keys:
   rootInstallation: ""   # --root-installation, verbatim, as the root key's policy pins it
@@ -61,6 +61,11 @@ keys:
   extra: []              # further --key values, [SITE/]SLOT=DRIVER[:KEY]
   anchorClientAssertion: []   # --anchor-client-assertion
   overlapKeys: []             # --overlap-key
+  # The defaults are for a new installation. One that holds data of an earlier release moves in three stages, both pods
+  # together: docs/key-rotation.md, "Moving to proven wraps and entries".
+  wraps: proven               # --wraps: proven | first-form
+  entries: proven             # --entries: proven | unproven
+  revokedKids: []             # --revoked-kid: kids that are always refused
   software:
     # wrapping: software keeps the key in files. All replicas must see the SAME files: with more than one replica, or on a
     # rolling update across nodes, a ReadWriteMany claim. Prepare it before the install: writable by uid 65532 and not
@@ -104,8 +109,8 @@ storeTimeout: ""
 exchangeTimeout: ""
 siteMaxInflight: 0
 
-# Unset on purpose. With an fsGroup, Kubernetes makes mounted volumes setgid, and a file key driver of atoom 0.37.0 refuses a
-# setgid state directory (fixed only in a later atoom release). Set it only when no key files are on a volume.
+# Unset on purpose. With an fsGroup, Kubernetes makes mounted volumes setgid, and atoom 0.38.0's file key driver refuses a
+# setgid state directory. Set it only when no key files are on a volume.
 fsGroup: null
 
 # A projected ServiceAccount token for delegated exchanges (--actor-token-file).

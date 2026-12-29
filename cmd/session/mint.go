@@ -138,7 +138,7 @@ func (a *app) mintRing(ctx context.Context, name string, p token.Purpose, w io.W
 		}
 	}
 	m, err := sealer.OpenMinter(ctx, sealer.MinterOptions{Keys: a.routed, Items: a.store.Items, Site: name, Installation: a.f.rootInstallation,
-		Purposes: []token.Purpose{p}, Observe: observe})
+		Purposes: []token.Purpose{p}, Observe: ringFacts(name, nil, observe), Entries: a.f.ringEntries(), Revoked: a.f.revokedKids, Clock: a.f.clock})
 	if err != nil {
 		a.mintFailed(name, p.Name, w, err)
 		return err

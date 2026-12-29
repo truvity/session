@@ -11,7 +11,8 @@
 //
 // session declares its purposes to the block (Purposes) and hands it its rules (Rules): session's own code is the block's one
 // caller, and it may seal, open and hash under its own purposes in the site's scope and no other (the audit emitter's pseudonyms
-// among the hashes, decision 0023), sign and read the public key under its token purposes, and nothing else.
+// among the hashes, decision 0023), sign and read the public key under its token purposes, hash the proofs of its token rings in
+// the scopes of those rings (decision 0068), and nothing else.
 package sealer
 
 import (
@@ -33,6 +34,7 @@ import (
 	"atoom.id/common/call"
 	"atoom.id/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
 	"atoom.id/key/purpose"
+	storev1 "atoom.id/store/gen/atoom/store/v1alpha1"
 	"atoom.id/store/gen/atoom/store/v1alpha1/storev1alpha1connect"
 
 	"github.com/truvity/session/core"
@@ -90,12 +92,33 @@ func KeySlots(installation string) []atoomx.KeySlot {
 	return out
 }
 
+// ProofScopes are the seal scopes in which the token block asks for the proofs of the rings of the purposes (atoom's
+// token.Options.ProofScope), one for each purpose with a ring. installation, entryScope and ringPrefix are what the token block
+// is given.
+func ProofScopes(installation, entryScope, ringPrefix string, purposes []token.Purpose) []string {
+	o := token.Options{Installation: installation, EntryScope: entryScope, RingPrefix: ringPrefix, Purposes: purposes}
+	var out []string
+	for _, p := range purposes {
+		if p.Ring != nil {
+			out = append(out, o.ProofScope(p.Name))
+		}
+	}
+	return out
+}
+
 // Rules are session's rules for the block of one site: Seal, Open and Mac in the scope of the site and in no other, making a
-// missing data key on first need; Sign and PublicKey under the signing purposes named (the slots of the token purposes' rings),
-// which only the token block calls and which take no scope. Rotate, Erase, Rewrap and MarkCompromised are not session's, and are
-// refused on its client (decision 0039, D6: `session site erase` is the one that calls Erase, through EraseRules).
-func Rules(site string, signing ...string) seal.Rules {
+// missing data key on first need; Mac of the proofs of the rings in the rings' own scopes (ProofScopes) and in no other; Sign and
+// PublicKey under the signing purposes named (the slots of the token purposes' rings), which only the token block calls and which
+// take no scope. Rotate, Erase, Rewrap and MarkCompromised are not session's, and are refused on its client (decision 0039, D6:
+// `session site erase` is the one that calls Erase, through EraseRules).
+func Rules(site string, proofScopes []string, signing ...string) seal.Rules {
 	return seal.RulesFunc(func(_ context.Context, r seal.Request) (seal.Decision, error) {
+		if r.Op == seal.OpMac && r.Purpose == token.DefaultEntryPurpose {
+			if slices.Contains(proofScopes, r.Scope) {
+				return seal.Decision{MayCreate: true}, nil
+			}
+			return seal.Decision{}, fmt.Errorf("sealer: the scope %q is not a ring's of the site", r.Scope)
+		}
 		switch r.Op {
 		case seal.OpSeal, seal.OpOpen, seal.OpMac:
 			if r.Scope != site {
@@ -135,6 +158,8 @@ type EraseOptions struct {
 	Items        storev1alpha1connect.ItemServiceClient
 	Installation string
 	Site         string
+	// Wraps is the form of wrap the sites' blocks use (atoom's seal.Options.Wraps); required. Erase deletes both forms.
+	Wraps seal.WrapForm
 }
 
 // Erase deletes every wrap of the site's seal scope, every purpose, generation and recipient (the seal block's Erase): what the site
@@ -150,7 +175,7 @@ func Erase(ctx context.Context, o EraseOptions) (int, error) {
 		return 0, err
 	}
 	b, err := seal.New(ctx, seal.Options{Keys: o.Keys, Items: o.Items, Purposes: purposes, Rules: EraseRules(o.Site), Installation: o.Installation,
-		WrappingPurpose: WrappingPurpose(strings.TrimPrefix(o.Installation, InstallationPrefix)), KeyPrefix: SealPrefix(o.Site)})
+		WrappingPurpose: WrappingPurpose(strings.TrimPrefix(o.Installation, InstallationPrefix)), KeyPrefix: SealPrefix(o.Site), Wraps: o.Wraps})
 	if err != nil {
 		return 0, err
 	}
@@ -168,6 +193,24 @@ func Erase(ctx context.Context, o EraseOptions) (int, error) {
 
 // SealPrefix is the start of every item the seal block of a site writes: <site>/seal/ (decision 0039, D6).
 func SealPrefix(site string) string { return site + "/" + "seal/" }
+
+// HoldsOnlyFirstFormData says whether the site's block has data keys under wraps of the first form (<site>/seal/wrap/) and none
+// under proven wraps (<site>/seal/wrap2/): the data of an earlier release, or of the first stage of the move (decision 0068).
+func HoldsOnlyFirstFormData(ctx context.Context, items storev1alpha1connect.ItemServiceClient, site string) (bool, error) {
+	has := func(prefix string) (bool, error) {
+		res, err := items.Query(ctx, connect.NewRequest(&storev1.QueryRequest{Prefix: []byte(prefix), PageSize: 1, Linearizable: true}))
+		if err != nil {
+			return false, fmt.Errorf("sealer: list %s: %w", prefix, err)
+		}
+		return len(res.Msg.GetItems()) > 0, nil
+	}
+	old, err := has(SealPrefix(site) + "wrap/")
+	if err != nil || !old {
+		return false, err
+	}
+	moved, err := has(SealPrefix(site) + "wrap2/")
+	return !moved, err
+}
 
 // RingPrefix is the prefix of a site's rings in session's store: <site>/token-ring/ (decisions 0038 and 0039).
 func RingPrefix(site string) string { return site + "/" + token.DefaultRingPrefix }
@@ -202,6 +245,14 @@ type Options struct {
 	Observe func(context.Context, token.Event)
 	// Clock is the token block's time; nil is time.Now. For tests.
 	Clock func() time.Time
+	// Wraps is the form of wrap the seal block writes and uses (--wraps); required.
+	Wraps seal.WrapForm
+	// Entries says which entries of the rings the token block accepts (--entries); required with token purposes.
+	Entries token.Entries
+	// Revoked are kids that are always refused (--revoked-kid).
+	Revoked []string
+	// SealObserve receives the seal block's facts; nil observes nothing.
+	SealObserve func(context.Context, seal.Event)
 }
 
 // Block is the mounted seal block and the core.Sealer over its client, and, with token purposes, the client of the token block
@@ -232,10 +283,14 @@ func Open(ctx context.Context, o Options) (*Block, error) {
 	}
 	signing := make([]string, 0, len(sp))
 	for _, p := range sp {
-		signing = append(signing, p.Name)
+		if p.Use == seal.UseSign {
+			signing = append(signing, p.Name)
+		}
 	}
-	b, err := seal.New(ctx, seal.Options{Keys: o.Keys, Items: o.Items, Purposes: purposes, Rules: Rules(o.Site, signing...), Installation: o.Installation,
-		WrappingPurpose: WrappingPurpose(strings.TrimPrefix(o.Installation, InstallationPrefix)), KeyPrefix: SealPrefix(o.Site)})
+	proofs := ProofScopes(o.Installation, o.Site, RingPrefix(o.Site), o.Tokens)
+	b, err := seal.New(ctx, seal.Options{Keys: o.Keys, Items: o.Items, Purposes: purposes, Rules: Rules(o.Site, proofs, signing...), Installation: o.Installation,
+		WrappingPurpose: WrappingPurpose(strings.TrimPrefix(o.Installation, InstallationPrefix)), KeyPrefix: SealPrefix(o.Site), Wraps: o.Wraps,
+		Observe: o.SealObserve})
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +306,8 @@ func Open(ctx context.Context, o Options) (*Block, error) {
 	// The rings are items of session's own store, under <site>/token-ring/, and this instance is the node session/<site>: every
 	// replica of a site shares its keys, so the replicas are one node (decision 0038).
 	tb, err := token.New(ctx, token.Options{Seal: out.C, Purposes: o.Tokens, Rules: token.AllowAll(), Items: o.Items,
-		RingPrefix: RingPrefix(o.Site), Node: Node(o.Site), Observe: o.Observe, Clock: o.Clock})
+		RingPrefix: RingPrefix(o.Site), Node: Node(o.Site), Observe: o.Observe, Clock: o.Clock,
+		Installation: o.Installation, EntryScope: o.Site, Entries: o.Entries, Revoked: o.Revoked})
 	if err != nil {
 		out.Stop()
 		return nil, err

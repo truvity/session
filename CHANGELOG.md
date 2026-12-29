@@ -3,6 +3,16 @@
 What changed in session, newest first. Each entry names the pull request's step of the
 [plan](docs/design.md#16-status-and-next-steps).
 
+## Unreleased
+
+- **Breaking**: atoom 0.38.0 (before: v0.37.0), a security fix: please update ([decision 0068](docs/decisions/0068-atoom-0.38.0-and-the-stages-of-the-move.md), proposed). What a deployment must change:
+  - **An installation that holds data of an earlier release moves in three stages** ([the move](docs/key-rotation.md#moving-to-proven-wraps-and-entries)): upgrade with `--wraps first-form --entries unproven`; then `--wraps proven --entries unproven`, with a short stop, after which everybody signs in once more and pseudonyms in audit records are new; then, at least 10 minutes later, the defaults. Started on the defaults over such data, `serve`, `authorizer` and `ring` do not start and say so (`mint` has no such check). Every start in an earlier stage logs a warning. Until the move is complete the update is not fully in effect.
+  - A new installation changes nothing: the defaults are `proven` and `proven`. Start `serve` on the day of the first `mint`.
+  - New flags of every command that opens a site: `--wraps`, `--entries`, `--revoked-kid` (repeatable); in the chart `keys.wraps`, `keys.entries`, `keys.revokedKids`. The chart now always passes `--wraps` and `--entries`.
+  - The roles of `serve` and of the authorizer must be able to write `<site>/seal-wrapped/*` and `<site>/token-ring-wrapped/*`. KMS is called more often (`DeriveSharedSecret`, and `Decrypt` of the root). No new key and no new IAM action.
+  - The driver images of atoom, where a deployment runs them as processes of their own, move to 0.38.0.
+  - `/metrics` has `session_move_unfinished`, 1 until the move is complete, and `session_items_skipped_total{site,kind}`; after the move it counts the dropped entries of past days ([what to expect](docs/key-rotation.md#moving-to-proven-wraps-and-entries)). `session site erase` counts the new items as `seal`, and the wrapped rings as `token-rings` (before: `other`).
+
 ## v0.11.0 - 2026-12-29
 
 - **Breaking** for a deployment that runs the images in its own way: the images are built by GoReleaser with ko, and there is a Helm chart, `charts/session` ([decision 0067](docs/decisions/0067-goreleaser-ko-and-a-chart.md), proposed; [install](docs/install.md#kubernetes-with-the-chart)). The names and tags are unchanged: `ghcr.io/truvity/session` and `session-echo` as `X.Y.Z` and `master-<commit>`, `session-signin` as `X.Y.Z`; both architectures, the same distroless base by digest, user 65532, no `RUN`. **Check before moving a pin to an image built this way:**

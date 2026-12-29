@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"atoom.id/blocks/seal"
 	"atoom.id/blocks/token"
 	"atoom.id/blocks/token/gen/atoom/token/v1alpha1/tokenv1alpha1connect"
 	"atoom.id/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
@@ -42,7 +43,8 @@ func New(t testing.TB) core.Sealer {
 // On returns a sealer over a fresh wrapping key, with its wraps in the given store, as a deployment keeps them.
 func On(t testing.TB, items storev1alpha1connect.ItemServiceClient) core.Sealer {
 	t.Helper()
-	b, err := sealer.Open(context.Background(), sealer.Options{Keys: wrapping(t), Items: items, Installation: sealer.InstallationPrefix + Installation, Site: Site})
+	b, err := sealer.Open(context.Background(), sealer.Options{Keys: wrapping(t), Items: items, Installation: sealer.InstallationPrefix + Installation, Site: Site,
+		Wraps: seal.WrapsProven})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +132,7 @@ func (r *Root) Mint(t testing.TB, site string, items storev1alpha1connect.ItemSe
 		t.Fatal(err)
 	}
 	m, err := sealer.OpenMinter(context.Background(), sealer.MinterOptions{Keys: keys, Items: items, Site: site, Installation: RootInstallation, Purposes: purposes,
-		Clock: clock})
+		Clock: clock, Entries: token.EntriesProven})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,6 +172,10 @@ type Options struct {
 	// Site is the site of the blocks: the seal scope and the start of the rings' keys in the store. Site (the constant) when empty;
 	// a test of an installation of several sites gives each its own over one store.
 	Site string
+	// Wraps, Entries and Revoked are the stage (--wraps, --entries, --revoked-kid); the zero values are the defaults, proven.
+	Wraps   seal.WrapForm
+	Entries token.Entries
+	Revoked []string
 }
 
 // Wrapping is a fresh wrapping key on key/software in a temporary directory, for TokensOn.
@@ -222,14 +228,22 @@ func Both(t testing.TB, o Options) (*sealer.Block, tokenv1alpha1connect.TokenSer
 		return nil, nil, err
 	}
 	for _, p := range sp {
-		byPurpose[p.Name] = o.Keys.For(p.Name)
+		if p.Use == seal.UseSign {
+			byPurpose[p.Name] = o.Keys.For(p.Name)
+		}
 	}
 	routed, err := route.New(byPurpose)
 	if err != nil {
 		return nil, nil, err
 	}
+	if o.Wraps == 0 {
+		o.Wraps = seal.WrapsProven
+	}
+	if o.Entries == "" {
+		o.Entries = token.EntriesProven
+	}
 	b, err := sealer.Open(context.Background(), sealer.Options{Keys: routed, Items: o.Items, Installation: sealer.InstallationPrefix + Installation, Site: site,
-		Tokens: anchors, Observe: o.Observe, Clock: o.Clock})
+		Tokens: anchors, Observe: o.Observe, Clock: o.Clock, Wraps: o.Wraps, Entries: o.Entries, Revoked: o.Revoked})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -245,7 +259,7 @@ func Both(t testing.TB, o Options) (*sealer.Block, tokenv1alpha1connect.TokenSer
 		return nil, nil, err
 	}
 	wb, err := sealer.OpenWrapped(context.Background(), sealer.WrappedOptions{Keys: serve, Items: o.Items, Site: site, LocalInstallation: Installation,
-		Installation: RootInstallation, Purposes: wrapped, Observe: o.Observe, Clock: o.Clock})
+		Installation: RootInstallation, Purposes: wrapped, Observe: o.Observe, Clock: o.Clock, Entries: o.Entries, Revoked: o.Revoked})
 	if err != nil {
 		return nil, nil, err
 	}

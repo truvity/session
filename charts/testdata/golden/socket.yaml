@@ -251,6 +251,8 @@ spec:
             - --root-key=socket
             - --key=wrapping=socket
             - --key-socket=/run/session/key/key.sock
+            - --wraps=proven
+            - --entries=proven
             
             - --audit-socket=/run/session/audit/emit.sock
             - --listen=:8080
@@ -310,7 +312,7 @@ spec:
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: session-mint-first-8d26b613
+  name: session-mint-first-67dfe2b4
   labels:
     app.kubernetes.io/name: session
     app.kubernetes.io/instance: session
@@ -389,6 +391,8 @@ spec:
             - --root-key=socket
             - --key=wrapping=socket
             - --key-socket=/run/session/key/key.sock
+            - --wraps=proven
+            - --entries=proven
           env:
             - name: AWS_REGION
               value: eu-example-1
@@ -511,6 +515,8 @@ spec:
                 - --root-key=socket
                 - --key=wrapping=socket
                 - --key-socket=/run/session/key/key.sock
+                - --wraps=proven
+                - --entries=proven
               env:
                 - name: AWS_REGION
                   value: eu-example-1

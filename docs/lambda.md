@@ -73,6 +73,7 @@ Behind the API (the HTTP API is the default, [0030](decisions/0030-lambda-handle
 
 ## What a deployment still has to supply
 
+- **The stages of the move**, when the installation holds data of an earlier release ([key-rotation.md](key-rotation.md#moving-to-proven-wraps-and-entries)): `--wraps` and `--entries` go into `SESSION_FLAGS` of both functions and into the flags of `mint`. The authorizer's role writes to the store as `serve`'s does, under `<site>/seal-wrapped/` and `<site>/token-ring-wrapped/`.
 - **`session mint` on a schedule.** The signing keys are made by `session mint` ([key-rotation.md](key-rotation.md)). It is a command that runs once and ends, not a Lambda handler, and no zip here runs it: run the binary on a scheduler of your own, with its own role.
 - **The table, the keys, the queue, the roles and the API.** There is no CloudFormation or other template here.
 - **The sign-in function between invocations.** Lambda freezes an execution environment, so the timers of `session serve` (the policy refresh and the rings' reconcile, every 60 seconds) run only while a request is served. The authorizer runs no reconcile. How a ring behaves in a function with no timer has not been tested.

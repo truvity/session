@@ -42,6 +42,19 @@ type Site struct {
 	refused  atomic.Int64
 	// answered counts what the site answered while it was not served.
 	answered atomic.Int64
+	// wraps and ringEntries count the items that a block of the site skipped (decision 0068).
+	wraps, ringEntries atomic.Int64
+}
+
+// ItemSkipped counts an item that a block of the site skipped: kind is "wrap" or "ring-entry". Nil counts nothing.
+func (s *Site) ItemSkipped(kind string) {
+	switch {
+	case s == nil:
+	case kind == "wrap":
+		s.wraps.Add(1)
+	default:
+		s.ringEntries.Add(1)
+	}
 }
 
 // Served says whether the site answers requests.
@@ -56,6 +69,8 @@ type Table struct {
 	byHost map[string]*Site
 	any    *Site
 	noSite atomic.Int64
+	// moveUnfinished is Options.MoveUnfinished.
+	moveUnfinished bool
 }
 
 // Options configure New.
@@ -63,6 +78,8 @@ type Options struct {
 	// AnyHost makes the table answer every host with its one site, as an installation of one site did before 0039. It needs
 	// exactly one site.
 	AnyHost bool
+	// MoveUnfinished says that the installation runs in a stage of the move (decision 0068): the gauge session_move_unfinished.
+	MoveUnfinished bool
 }
 
 // Host normalises a host for the match (D2): lower case, and a port 443 dropped.
@@ -74,7 +91,7 @@ func New(list []*Site, o Options) (*Table, error) {
 	if o.AnyHost && len(list) != 1 {
 		return nil, fmt.Errorf("sites: a table that answers any host has one site, not %d", len(list))
 	}
-	t := &Table{sites: list, byHost: map[string]*Site{}}
+	t := &Table{sites: list, byHost: map[string]*Site{}, moveUnfinished: o.MoveUnfinished}
 	names := map[string][]*Site{}
 	hosts := map[string][]*Site{}
 	for _, s := range list {
@@ -227,6 +244,22 @@ func (t *Table) WriteMetrics(w io.Writer) error {
 			up = 1
 		}
 		if _, err := fmt.Fprintf(w, "session_site_up{site=%q} %d\n", s.Name, up); err != nil {
+			return err
+		}
+	}
+	unfinished := 0
+	if t.moveUnfinished {
+		unfinished = 1
+	}
+	if _, err := fmt.Fprintf(w, "# TYPE session_move_unfinished gauge\nsession_move_unfinished %d\n", unfinished); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprint(w, "# TYPE session_items_skipped_total counter\n"); err != nil {
+		return err
+	}
+	for _, s := range byName {
+		if _, err := fmt.Fprintf(w, "session_items_skipped_total{site=%q,kind=\"wrap\"} %d\nsession_items_skipped_total{site=%q,kind=\"ring-entry\"} %d\n",
+			s.Name, s.wraps.Load(), s.Name, s.ringEntries.Load()); err != nil {
 			return err
 		}
 	}

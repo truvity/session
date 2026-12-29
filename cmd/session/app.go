@@ -135,6 +135,13 @@ func build(ctx context.Context, f serveFlags, serve bool) (*app, error) {
 	if err := a.openInstallation(ctx); err != nil {
 		return nil, err
 	}
+	// A site that the defaults must not open stops the whole start, not only that site (decision 0068). Any other failure of the
+	// look is the site's own: openSigning looks again.
+	for _, name := range a.names {
+		if err := a.refuseEarlierData(ctx, name); errors.Is(err, errEarlierData) {
+			return nil, err
+		}
+	}
 	var list []*sites.Site
 	for _, name := range a.names {
 		sa, st := a.loadSite(ctx, name, serve)
@@ -143,7 +150,7 @@ func build(ctx context.Context, f serveFlags, serve bool) (*app, error) {
 		}
 		list = append(list, st)
 	}
-	table, err := sites.New(list, sites.Options{AnyHost: len(f.sites) == 0})
+	table, err := sites.New(list, sites.Options{AnyHost: len(f.sites) == 0, MoveUnfinished: f.moveUnfinished()})
 	if err != nil {
 		return nil, err
 	}
@@ -535,16 +542,25 @@ func (a *app) openSigning(ctx context.Context, s *siteApp, bundle string) (*sign
 	// wrapped pairs have a seal block of their own, which holds the installation of the root's encryption context. The changes of the
 	// rings are audited once the emitter exists (audit.KeyRing).
 	kr := audit.NewKeyRing(s.name)
-	sb, err := sealer.Open(ctx, sealer.Options{Keys: a.routed, Items: a.store.Items, Installation: sealer.InstallationPrefix + a.installation, Site: s.name,
-		Tokens: anchorPurposes, Observe: kr.Observe})
-	if err != nil {
+	if err := a.refuseEarlierData(ctx, s.name); err != nil {
 		return nil, err
 	}
-	s.closers = append(s.closers, sb.Stop)
-	wb, err := sealer.OpenWrapped(ctx, sealer.WrappedOptions{Keys: a.routed, Items: a.store.Items, Site: s.name, LocalInstallation: a.installation,
-		Installation: a.f.rootInstallation, Purposes: wrappedPurposes, Observe: kr.Observe})
+	observe := ringFacts(s.name, s.site, kr.Observe)
+	sb, err := sealer.Open(ctx, sealer.Options{Keys: a.routed, Items: a.store.Items, Installation: sealer.InstallationPrefix + a.installation, Site: s.name,
+		Tokens: anchorPurposes, Observe: observe, Wraps: a.f.wrapForm(), Entries: a.f.ringEntries(), Revoked: a.f.revokedKids,
+		SealObserve: sealFacts(s.name, s.site), Clock: a.f.clock})
 	if err != nil {
+		return nil, a.ringHint(err)
+	}
+	s.closers = append(s.closers, sb.Stop)
+	if err := a.firstProvenKey(ctx, sb); err != nil {
 		return nil, err
+	}
+	wb, err := sealer.OpenWrapped(ctx, sealer.WrappedOptions{Keys: a.routed, Items: a.store.Items, Site: s.name, LocalInstallation: a.installation,
+		Installation: a.f.rootInstallation, Purposes: wrappedPurposes, Observe: observe, Entries: a.f.ringEntries(), Revoked: a.f.revokedKids,
+		SealObserve: sealFacts(s.name, s.site), Clock: a.f.clock})
+	if err != nil {
+		return nil, a.ringHint(err)
 	}
 	s.closers = append(s.closers, wb.Stop)
 	if err := a.openTransport(); err != nil {

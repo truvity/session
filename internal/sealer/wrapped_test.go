@@ -9,6 +9,7 @@ import (
 
 	"atoom.id/blocks/seal"
 	sealv1 "atoom.id/blocks/seal/gen/atoom/seal/v1alpha1"
+	"atoom.id/blocks/token"
 
 	"github.com/truvity/session/internal/kmstest"
 	"github.com/truvity/session/internal/sealer"
@@ -109,7 +110,7 @@ func TestTheRootIsDeclaredToEachProcessWithItsOneOperation(t *testing.T) {
 	items2, stop2 := storetest.New(nil).Client()
 	t.Cleanup(stop2)
 	_, err = sealer.OpenWrapped(ctx, sealer.WrappedOptions{Keys: root.MinterKeys(t), Items: items2, Site: "docs", LocalInstallation: sealertest.Installation,
-		Installation: sealertest.RootInstallation, Purposes: sealertest.Purposes("docs", true, false)})
+		Installation: sealertest.RootInstallation, Purposes: sealertest.Purposes("docs", true, false), Entries: token.EntriesProven})
 	if err == nil {
 		t.Fatal("a server started over a root it could encrypt under")
 	}
@@ -121,10 +122,10 @@ func TestTheRootIsDeclaredToEachProcessWithItsOneOperation(t *testing.T) {
 func TestOnlyTheTokenServerCanSignWithAWrappedPair(t *testing.T) {
 	ctx := context.Background()
 	for _, op := range []seal.Op{seal.OpSignWrapped, seal.OpRevokeWrapped} {
-		if _, err := sealer.Rules("docs", "client-assertion").Decide(ctx, seal.Request{Op: op, Purpose: "client-assertion", Scope: "docs"}); err == nil {
+		if _, err := sealer.Rules("docs", nil, "client-assertion").Decide(ctx, seal.Request{Op: op, Purpose: "client-assertion", Scope: "docs"}); err == nil {
 			t.Errorf("the data keys' block admitted %s", op)
 		}
-		r := sealer.WrappedRules("docs", "client-assertion", "identity-header")
+		r := sealer.WrappedRules("docs", nil, "client-assertion", "identity-header")
 		if _, err := r.Decide(ctx, seal.Request{Op: op, Purpose: "identity-header", Scope: "docs"}); err != nil {
 			t.Errorf("the wrapped block refused %s of a ring purpose: %v", op, err)
 		}
@@ -139,7 +140,7 @@ func TestOnlyTheTokenServerCanSignWithAWrappedPair(t *testing.T) {
 		}
 	}
 	for _, op := range []seal.Op{seal.OpSeal, seal.OpOpen, seal.OpMac, seal.OpSign, seal.OpPublicKey, seal.OpRotate, seal.OpErase} {
-		if _, err := sealer.WrappedRules("docs", "client-assertion").Decide(ctx, seal.Request{Op: op, Purpose: "client-assertion", Scope: "docs"}); err == nil {
+		if _, err := sealer.WrappedRules("docs", nil, "client-assertion").Decide(ctx, seal.Request{Op: op, Purpose: "client-assertion", Scope: "docs"}); err == nil {
 			t.Errorf("the wrapped block admitted %s", op)
 		}
 	}
@@ -149,7 +150,7 @@ func TestOnlyTheTokenServerCanSignWithAWrappedPair(t *testing.T) {
 	t.Cleanup(stop)
 	root.Mint(t, "docs", items, sealertest.Purposes("docs", true, false), nil)
 	w, err := sealer.OpenWrapped(ctx, sealer.WrappedOptions{Keys: root.ServerKeys(t), Items: items, Site: "docs", LocalInstallation: sealertest.Installation,
-		Installation: sealertest.RootInstallation, Purposes: sealertest.Purposes("docs", true, false)})
+		Installation: sealertest.RootInstallation, Purposes: sealertest.Purposes("docs", true, false), Entries: token.EntriesProven})
 	if err != nil {
 		t.Fatal(err)
 	}

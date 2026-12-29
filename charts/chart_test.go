@@ -119,11 +119,13 @@ func TestWhatIsRefused(t *testing.T) {
 			[]string{"--set", "serviceAccount.create=false,serviceAccount.name=one", "--set", "mint.serviceAccount.create=false,mint.serviceAccount.name=one"},
 			"need identities of their own",
 		},
-		"key files with an fsGroup":   {"dynamodb", append([]string{"--set", "fsGroup=65532"}, software...), "cannot have an fsGroup"},
-		"credentials in the NATS URL": {"dynamodb", []string{"--set", "audit.transport=nats,audit.nats.url=nats://u:p@nats:4222,audit.nats.stream=s,audit.nats.subject=a"}, "must not hold credentials"},
-		"an empty site document":      {"dynamodb", []string{"--set-string", "config.documents.site="}, "/config/documents/site"},
-		"a null site document":        {"dynamodb", []string{"--set-json", `config.documents={"site":null}`}, "site"},
-		"a document that is no text":  {"dynamodb", []string{"--set-json", `config.documents={"site":{"a":"b"}}`}, "/config/documents/site"},
+		"first-form wraps with proven entries": {"dynamodb", []string{"--set", "keys.wraps=first-form"}, "goes with keys.entries=unproven"},
+		"an unknown stage value":               {"dynamodb", []string{"--set", "keys.entries=other"}, "/keys/entries"},
+		"key files with an fsGroup":            {"dynamodb", append([]string{"--set", "fsGroup=65532"}, software...), "cannot have an fsGroup"},
+		"credentials in the NATS URL":          {"dynamodb", []string{"--set", "audit.transport=nats,audit.nats.url=nats://u:p@nats:4222,audit.nats.stream=s,audit.nats.subject=a"}, "must not hold credentials"},
+		"an empty site document":               {"dynamodb", []string{"--set-string", "config.documents.site="}, "/config/documents/site"},
+		"a null site document":                 {"dynamodb", []string{"--set-json", `config.documents={"site":null}`}, "site"},
+		"a document that is no text":           {"dynamodb", []string{"--set-json", `config.documents={"site":{"a":"b"}}`}, "/config/documents/site"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			out, err := render(t, c.values, append([]string{"--set", "images.session.digest=" + digest}, c.args...)...)
@@ -131,6 +133,39 @@ func TestWhatIsRefused(t *testing.T) {
 				t.Errorf("want a refusal with %q: %v\n%s", c.want, err, out)
 			}
 		})
+	}
+}
+
+// The stage of an installation (decision 0068) and the revoked kids reach every pod, and a stop with no replica renders.
+func TestTheStageReachesEveryPod(t *testing.T) {
+	out, err := render(t, "dynamodb",
+		"--set", "images.session.digest="+digest,
+		"--set", "keys.wraps=first-form,keys.entries=unproven,replicaCount=0",
+		"--set", "keys.revokedKids[0]=kid-one,keys.revokedKids[1]=kid-two")
+	if err != nil {
+		t.Fatalf("the chart does not render: %v\n%s", err, out)
+	}
+	found := 0
+	for _, doc := range strings.Split(out, "\n---\n") {
+		var o map[string]any
+		if err := yaml.Unmarshal([]byte(doc), &o); err != nil {
+			t.Fatal(err)
+		}
+		if podSpec(o) == nil {
+			continue
+		}
+		found++
+		for _, want := range []string{"--wraps=first-form", "--entries=unproven", "--revoked-kid=kid-one", "--revoked-kid=kid-two"} {
+			if !strings.Contains(doc, want) {
+				t.Errorf("%v: no %s", o["kind"], want)
+			}
+		}
+		if o["kind"] == "Deployment" && !strings.Contains(doc, "replicas: 0") {
+			t.Errorf("the Deployment has replicas")
+		}
+	}
+	if found != 3 {
+		t.Errorf("want the pods of the Deployment, the CronJob and the first Job, got %d", found)
 	}
 }
 

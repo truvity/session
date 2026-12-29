@@ -51,6 +51,7 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- include "session.withArgs" (dict "at" "store.socket.sidecar.args" "spec" $v.store.socket.sidecar) }}
 {{- end }}
 {{- if not $v.keys.rootInstallation }}{{ fail "keys.rootInstallation is required" }}{{ end }}
+{{- if and (eq (toString $v.keys.wraps) "first-form") (eq (toString $v.keys.entries) "proven") }}{{ fail "keys.wraps=first-form goes with keys.entries=unproven (docs/key-rotation.md)" }}{{ end }}
 {{- if not (has $v.keys.wrapping (list "awskms" "socket" "software")) }}{{ fail "keys.wrapping is required: awskms, socket or software" }}{{ end }}
 {{- if not (has $v.keys.root.driver (list "awskms" "socket")) }}{{ fail "keys.root.driver is required: awskms or socket" }}{{ end }}
 {{- if and (eq $v.keys.wrapping "software") (not $v.keys.software.existingClaim) }}{{ fail "keys.wrapping=software needs keys.software.existingClaim: every replica must use the same key files" }}{{ end }}
@@ -134,6 +135,11 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- end }}
 {{- range $v.keys.overlapKeys }}
 - --overlap-key={{ . }}
+{{- end }}
+- --wraps={{ $v.keys.wraps }}
+- --entries={{ $v.keys.entries }}
+{{- range $v.keys.revokedKids }}
+- --revoked-kid={{ . }}
 {{- end }}
 {{- with $v.keys.kmsAliasPrefix }}
 - --kms-alias-prefix={{ . }}

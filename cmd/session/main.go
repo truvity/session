@@ -184,6 +184,12 @@ type serveFlags struct {
 	anchorSites, overlapKeys  listFlag
 	// actorTokenFile is the workload's own token, the actor token of a delegated exchange (decision 0058).
 	actorTokenFile string
+	// wraps and entries are the stage of an installation (--wraps, --entries; decision 0068), "" being the default, proven;
+	// revokedKids are the kids that are always refused (--revoked-kid).
+	wraps, entries string
+	revokedKids    listFlag
+	// clock is the time of the token blocks; nil is time.Now. For tests.
+	clock func() time.Time
 	// makeLabRoot lets the local run of `session serve` make the lab root that --root-key lab names (decision 0065).
 	makeLabRoot bool
 	// harden is what `serve` and `authorizer` accept of the process hardening (--allow-memory-read-by-same-user, decision 0066);
@@ -235,6 +241,12 @@ func commonFlags(fs *flag.FlagSet, f *serveFlags) {
 		"accepted only with --memory-store-loses-everything, decision 0065); software is refused: the software driver inside session holds no root "+
 		"(a key/software driver of its own over --key-socket, with atoom's lab root, is for development and tests only). serve, authorizer and ring "+
 		"may only decrypt under it and mint may only make pairs under it, whatever the key policy says")
+	fs.StringVar(&f.wraps, "wraps", wrapsProven, "the form of wrap of the data keys: proven (the default, and what a new installation uses) or first-form "+
+		"(only while an installation that holds data of an earlier release moves, docs/key-rotation.md). The same on every process of the installation")
+	fs.StringVar(&f.entries, "entries", entriesProven, "which entries of the signing rings are accepted: proven (the default) or unproven "+
+		"(only while such an installation moves); proven needs --wraps proven. The same on every process of the installation")
+	fs.Var(&f.revokedKids, "revoked-kid", "a kid that is always refused: not published, not verified, not signed with; "+
+		"repeatable; give the same on every process of the installation")
 	fs.Var(&f.anchorSites, "anchor-client-assertion", "a site whose client assertion stays on one anchor key (client-assertion-a, a key of the key port that never "+
 		"rotates), because its issuer holds the key inline in a static registration and cannot follow a key set; repeatable. The named exception of "+
 		"decision 0052: it ends when the site's issuer can read a key set. A site not named has its client assertion on a daily wrapped ring")
@@ -312,6 +324,10 @@ func (f serveFlags) wrappedRequired() error {
 	if _, err := f.rootChoice(); err != nil {
 		return err
 	}
+	if err := f.stageChoice(); err != nil {
+		return err
+	}
+	f.warnUnfinished()
 	names, err := f.siteNames()
 	if err != nil {
 		return err

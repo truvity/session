@@ -90,6 +90,9 @@ func runSiteErase(ctx context.Context, f serveFlags, name, confirm string, w, au
 	if err := f.refuseMemoryStore("session site erase"); err != nil {
 		return err
 	}
+	if err := f.stageChoice(); err != nil {
+		return fmt.Errorf("site erase: %w", err)
+	}
 	// The offboarding reads no root, but it takes the service's flags: the lab root is refused before the store is opened.
 	if driver, _, _ := strings.Cut(f.rootKey, ":"); driver == atoomx.DriverLab {
 		_, err := f.rootChoice()
@@ -152,7 +155,8 @@ func runSiteErase(ctx context.Context, f serveFlags, name, confirm string, w, au
 		_, _ = fmt.Fprintf(w, "dry run: nothing was changed. To erase the site, give the same flags with --confirm %s\n", name)
 		return nil
 	}
-	wraps, err := sealer.Erase(ctx, sealer.EraseOptions{Keys: a.routed, Items: a.store.Items, Installation: "session/" + a.installation, Site: name})
+	wraps, err := sealer.Erase(ctx, sealer.EraseOptions{Keys: a.routed, Items: a.store.Items, Installation: "session/" + a.installation, Site: name,
+		Wraps: f.wrapForm()})
 	if err != nil {
 		return fmt.Errorf("site erase: the seal scope of %q: %w", name, err)
 	}
