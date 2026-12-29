@@ -210,12 +210,14 @@ func (a *app) openInstallation(ctx context.Context) error {
 	if err := signin.CheckKeyFlags(f.keys); err != nil {
 		return err
 	}
-	st, err := openStore(cfg, f)
-	if err != nil {
-		return err
+	if a.store = f.sharedStore; a.store == nil {
+		st, err := openStore(ctx, cfg, f)
+		if err != nil {
+			return err
+		}
+		a.store = st
+		a.closers = append(a.closers, st.Stop)
 	}
-	a.store = st
-	a.closers = append(a.closers, st.Stop)
 	// A site has a client assertion only when it has an issuer people sign in at (logins), and it is on an anchor key only when
 	// --anchor-client-assertion names it.
 	logins := a.logins(ctx, names)
@@ -413,15 +415,6 @@ var openKMS = func(cfg aws.Config, f serveFlags) awskms.API {
 			o.BaseEndpoint = aws.String(f.kmsEndpoint)
 		}
 	})
-}
-
-// openStore mounts the store driver. A test replaces it with the in-process store double.
-var openStore = func(cfg aws.Config, f serveFlags) (*atoomx.Store, error) {
-	if f.storeSocket != "" {
-		slog.Info("store", "driver", "socket", "socket", f.storeSocket)
-		return atoomx.StoreSocket(f.storeSocket), nil
-	}
-	return atoomx.DynamoDB(newDynamoDB(cfg, f.endpoint), f.table)
 }
 
 // read reads a document of the source port.

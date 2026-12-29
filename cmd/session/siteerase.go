@@ -81,6 +81,11 @@ func runSiteErase(ctx context.Context, f serveFlags, name, confirm string, w, au
 	if err := f.storeChoice(); err != nil {
 		return fmt.Errorf("site erase: %w", err)
 	}
+	if err := f.refuseMemoryStore("session site erase"); err != nil {
+		return err
+	}
+	// The offboarding makes no tables: a store without them holds nothing to erase.
+	f.storeCheckOnly = true
 	if _, err := f.siteNames(); err != nil {
 		return err
 	}
@@ -122,8 +127,11 @@ func runSiteErase(ctx context.Context, f serveFlags, name, confirm string, w, au
 		return err
 	}
 	where := "the table " + f.table
-	if f.storeSocket != "" {
+	switch {
+	case f.storeSocket != "":
 		where = "the store on the socket " + f.storeSocket
+	case f.postgresDSNFile != "" || f.postgresDSNEnv != "":
+		where = "PostgreSQL, schema " + f.schema()
 	}
 	_, _ = fmt.Fprintf(w, "site %s: %d items under %s in %s\n", name, tally.Total, offboard.Prefix(name), where)
 	for _, k := range tally.Kinds() {

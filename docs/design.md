@@ -66,13 +66,13 @@ A shape is the consumer's wiring of atoom's drivers, not an atoom feature: atoom
 
 | Shape | State | What `session` still needs | What atoom still needs |
 | --- | --- | --- | --- |
-| Cluster, drivers linked in the process | Built: DynamoDB (`--dynamodb-table`), KMS or software keys, file or AppConfig source, NATS or SQS audit | A selection layer for other stores and sources (PostgreSQL, SSM) | Driver registry (#96) |
+| Cluster, drivers linked in the process | Built: DynamoDB (`--dynamodb-table`) or PostgreSQL (`--postgres-dsn-file`, `--postgres-dsn-env`; [0064](decisions/0064-postgresql-and-a-memory-store-in-the-process.md)), KMS or software keys, file or AppConfig source, NATS or SQS audit | A selection layer for other sources (SSM) | Driver registry (#96) |
 | Cluster or host, drivers as processes of their own over a UNIX socket | Built for the store (`--store-socket`) and the keys (`--key-socket`, `--key SLOT=socket`), and proved off the nodes in CI (`just test-socket-drivers`); the audit spool is a socket as before ([0044](decisions/0044-store-and-keys-over-a-socket.md), which amends [0006](decisions/0006-built-on-atoom.md) by reference) | The source is not on a socket: `--config-dir` or `--source-appconfig` | #96 |
 | Lambda, drivers in the process | Code and unit tests; not run in a real account | A real-account run; one site; no bearer routes (the authorizer refuses them) | The token ring's rules on every call, for a function with no timer (no atoom issue yet) |
 | Lambda extension | Not needed: `session` is Go and links its drivers | Nothing | A real-Lambda test of atoom's zips |
 | **Tier-0 core node (test shape):** small arm64 board, key on a YubiKey, rqlite store, systemd | The two switches are built and proved off the nodes, with a software key driver in place of the card; not run on a node. The image already builds for arm64. An infrastructure check of 2026-12-08 found no hard blocker: the nodes already run a test installation of the sluis installation, with a three-voter rqlite cluster and atoom's card key driver | The run on a node; the audit spool sidecar; an unattended PIN; a slot plan for the card (two slots of each signing purpose for each site, and `wrapping-<installation>`, declared by `session purposes`); [record 0045](decisions/0045-keys-on-a-card-working-keys-sealed-to-every-nodes-card.md) proposes one key on the card instead, and the signing keys in software | #164, for how a Go host holds the PIN for unattended signing |
 | Network listener (a driver in another pod, TLS and a workload token) | Not wired in `session`; not needed unless a shared key or seal host is chosen. atoom's `socket` has had a TLS listener since 0.13.0 | A client over TLS | #96 |
-| Local or developer run | Software keys, file source, stdout audit; the store needs DynamoDB Local in a container, or a store driver over a socket | A memory store | Go `store/memory` and test fakes (#163) |
+| Local or developer run | Built: the memory store (`--memory-store-loses-everything`, [0064](decisions/0064-postgresql-and-a-memory-store-in-the-process.md)), a file source, stdout audit, the root on a KMS emulator on the loopback | A software root (where the root may live is open) | Test fakes (#163) |
 | systemd package of `session` | None; the image only ([0028](decisions/0028-the-image.md)) | A package or unit | Nothing |
 
 Notes on the core-node shape:
@@ -327,7 +327,7 @@ Design consequences ([0010](decisions/0010-logout-pointer-items.md), [0031](deci
 
 | Need | From atoom | First implementation |
 | --- | --- | --- |
-| Sessions and their index entries, tombstones, locks, the token cache | `store` port | `store/dynamodb` in the process, or atoom's rqlite store over a socket (`--store-socket`). Any driver that passes the store kit: PostgreSQL and Valkey when atoom builds them |
+| Sessions and their index entries, tombstones, locks, the token cache | `store` port | `store/dynamodb` or `store/postgres` in the process, or atoom's rqlite or PostgreSQL store over a socket (`--store-socket`); `store/memory` for a developer's local run. Any driver that passes the store kit: Valkey when atoom builds it |
 | The keys: signing, wrapping the data keys | `key` port, with `key/route` in front of the drivers | `key/awskms`, `key/software` (a key file), or a key driver over a socket (`--key-socket`: `key/software` or the card driver `key/yubikeypiv`) |
 | Sealing of records, keyed hashes of store keys, signatures by purpose | `seal` block (`blocks/seal`) | Over the key port's keys and session's own store |
 | The client assertion, the identity header, the JWKS | `token` block (`blocks/token`) | Over the seal block |
@@ -343,9 +343,10 @@ A driver runs in the session process, on an in-memory transport, or as a process
 
 | Shape | Store | Keys | Status |
 | --- | --- | --- | --- |
-| Cluster or Lambda, drivers in the process | `--dynamodb-table` (`store/dynamodb`) | `software` or `awskms` | Built. The Lambda functions are this shape only |
+| Cluster or Lambda, drivers in the process | `--dynamodb-table` (`store/dynamodb`), or `--postgres-dsn-file` or `--postgres-dsn-env` (`store/postgres`) | `software` or `awskms` | Built. The Lambda functions are this shape only; PostgreSQL has not run in a Lambda function |
 | Host or cluster, drivers as processes of their own | `--store-socket` (atoom's thin main of a store driver) | `--key-socket` (atoom's `key/software` or `key/yubikeypiv` thin main), per slot `--key SLOT=socket` | Built; proved off the nodes in CI (`just test-socket-drivers`) |
 | Tier-0 core node: small arm64 board, a card, rqlite, systemd | `--store-socket` on atoom's rqlite thin main | `--key-socket` on the card driver | A test shape, not run on a node yet. The off-node proof stands the software key driver in for the card |
+| A developer's local run | `--memory-store-loses-everything` (`store/memory`) | `software`, with the root on a KMS emulator on the loopback | Built; `session serve` only |
 
 The key driver holds the purposes its host declared and scopes nothing by caller, so session's purposes are declared to it by name: `session purposes [--installation NAME] --site NAME ...` writes the file the driver's `--purposes` takes (with `--slot PURPOSE=HH` for the card's PIV slots). session is one client of the driver beside any other, whose purposes have other names. The wrapping key's purpose is `wrapping-<installation>` ([0044](decisions/0044-store-and-keys-over-a-socket.md)), so two installations on one driver have a key each; without `--installation` it is the one site's name.
 
@@ -365,7 +366,8 @@ Sessions can live in any atoom store driver that passes the kit. A driver declar
 Rules:
 
 - The check reads the session item for each request, and nothing else: one strongly consistent read, which is 1 read unit on DynamoDB for an item under 4 KB. Reading tombstones on each request was tested and rejected: it costs 3 read units instead of 1. A route of mode `exchange` reads the cached token as well.
-- A memory store exists for tests only and refuses to start in production mode.
+- Exactly one store is chosen. The memory store keeps nothing and is for a developer's local run: there is no production mode, so `session serve` refuses it on each mark of a real installation (a Lambda function or a Kubernetes pod, `--source-appconfig`, an audit writer, a root that is not on a KMS emulator on the loopback, a listener beyond the loopback), and every other command refuses it ([0064](decisions/0064-postgresql-and-a-memory-store-in-the-process.md)).
+- The connection string of PostgreSQL comes from a file or the environment, never a flag value, and no log line or error holds a part of it. One schema for each installation (`--postgres-schema`).
 - The Helm chart takes the store and key driver settings and a cloud identity. It does not run a store.
 
 ### Keys and sealing

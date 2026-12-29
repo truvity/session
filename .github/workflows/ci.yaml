@@ -57,6 +57,18 @@ jobs:
       - uses: truvity/ci-actions/setup-devbox@82e404675ef3f826755e2939d1072cddcd07ed26 # v3.9.0
       - run: devbox run -- just test-dynamodb test-nats test-keycloak test-sluis-v1 test-envoy test-nginx
 
+  # The store PostgreSQL linked into the process (decision 0064): the core's store tests and the conformance suite on it.
+  postgres:
+    name: PostgreSQL store (in process)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: truvity/ci-actions/setup-devbox@82e404675ef3f826755e2939d1072cddcd07ed26 # v3.9.0
+      - run: devbox run -- just test-postgres
+
   # The conformance suite: the same browser scenarios through Envoy (gRPC and HTTP) and nginx, in a headless browser against a
   # test Keycloak. Its own job, so it runs beside the integration job rather than after it.
   conformance:
@@ -139,7 +151,7 @@ jobs:
   check:
     name: check
     if: ${{ always() }}
-    needs: [lint, test, integration, conformance, oidf, socket-drivers, stack, vuln]
+    needs: [lint, test, integration, postgres, conformance, oidf, socket-drivers, stack, vuln]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

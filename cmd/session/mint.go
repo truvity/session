@@ -55,6 +55,9 @@ func mint(args []string, w io.Writer) error {
 	if err := f.wrappedRequired(); err != nil {
 		return err
 	}
+	if err := f.refuseMemoryStore("session mint"); err != nil {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	// The flags are parsed and checked and nothing is read yet: the process is hardened now, before the site file, the root or the

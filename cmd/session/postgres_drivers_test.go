@@ -16,19 +16,35 @@ import (
 	"github.com/truvity/session/core"
 )
 
-// The binary on PostgreSQL (`just test-socket-drivers`): `session mint` and then `session serve`, on atoom's store-postgres thin main
-// over a PostgreSQL server and on its key/software thin main with the lab root, each on a UNIX socket. A person signs in at a test
+// The binary on PostgreSQL (`just test-socket-drivers`): `session mint` and then `session serve`, once on atoom's store-postgres thin
+// main and once on atoom's store/postgres linked into the binary (decision 0064), over a PostgreSQL server and on its key/software thin main with the lab root, each on a UNIX socket. A person signs in at a test
 // issuer, a protected request is allowed, the database is stopped (503, never an allow) and started again, and the minter and the
 // service each fail on the other's key driver. It runs only with SESSION_TEST_PG_STORE_SOCKET, SESSION_TEST_KEY_SOCKET (the
 // service's: the root with decrypt only), SESSION_TEST_MINT_SOCKET (the minter's: encrypt only), SESSION_TEST_SESSION_BIN,
-// SESSION_TEST_PG_STOP and SESSION_TEST_PG_START (commands that stop and start the database).
+// SESSION_TEST_PG_STOP and SESSION_TEST_PG_START (commands that stop and start the database). The in-process run also needs
+// SESSION_TEST_PG_DSN, a connection string of the same server.
 func TestSessionOnPostgres(t *testing.T) {
 	storeSock, keySock := os.Getenv("SESSION_TEST_PG_STORE_SOCKET"), os.Getenv("SESSION_TEST_KEY_SOCKET")
 	mintSock, bin := os.Getenv("SESSION_TEST_MINT_SOCKET"), os.Getenv("SESSION_TEST_SESSION_BIN")
 	stopDB, startDB := os.Getenv("SESSION_TEST_PG_STOP"), os.Getenv("SESSION_TEST_PG_START")
-	if storeSock == "" || keySock == "" || mintSock == "" || bin == "" || stopDB == "" || startDB == "" {
+	dsn := os.Getenv("SESSION_TEST_PG_DSN")
+	if storeSock == "" || keySock == "" || mintSock == "" || bin == "" || stopDB == "" || startDB == "" || dsn == "" {
 		t.Skip("run `just test-socket-drivers`: it starts PostgreSQL, atoom's store-postgres and key-software, and builds the binary")
 	}
+	dsnFile := filepath.Join(t.TempDir(), "dsn")
+	if err := os.WriteFile(dsnFile, []byte(dsn), 0o600); err != nil { //nolint:gosec // G703: a file of the test's own directory
+		t.Fatal(err)
+	}
+	for name, store := range map[string][]string{
+		"socket":     {"--store-socket", storeSock},
+		"in-process": {"--postgres-dsn-file", dsnFile, "--postgres-schema", "session_in_process"},
+	} {
+		t.Run(name, func(t *testing.T) { sessionOnPostgres(t, bin, keySock, mintSock, stopDB, startDB, store) })
+	}
+}
+
+func sessionOnPostgres(t *testing.T, bin, keySock, mintSock, stopDB, startDB string, store []string) {
+	t.Helper()
 	const host = "docs.example.test"
 	listen := addr(freePort(t))
 	issuer := newSigningIssuer(t, listen, host)
@@ -38,8 +54,9 @@ func TestSessionOnPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("AWS_REGION", "eu-west-1")
-	flags := []string{"--config-dir", dir, "--store-socket", storeSock, "--audit-stdout", "--site", "docs", "--installation", "pg",
+	flags := []string{"--config-dir", dir, "--audit-stdout", "--site", "docs", "--installation", "pg",
 		"--root-installation", "devel/shared-session-pg", "--root-key", "socket"}
+	flags = append(flags, store...)
 	onMint, onServe := append(flags, "--key-socket", mintSock), append(flags[:len(flags):len(flags)], "--key-socket", keySock)
 
 	// The split (decision 0052): the service's key driver only decrypts under the root, so nothing can be minted on it.

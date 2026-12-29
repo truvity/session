@@ -87,11 +87,15 @@ func testRules() core.Rules {
 type option func(*core.Options)
 
 // stores lists the store backends the store tests run on: the in-process double always, and atoom's store/dynamodb driver
-// when SESSION_TEST_DYNAMODB names a DynamoDB Local endpoint (just test-dynamodb starts one).
+// when SESSION_TEST_DYNAMODB names a DynamoDB Local endpoint (just test-dynamodb starts one), and atoom's store/postgres driver when
+// SESSION_TEST_POSTGRES holds a connection string (just test-postgres starts a server).
 func stores() []string {
 	out := []string{"storetest"}
 	if os.Getenv("SESSION_TEST_DYNAMODB") != "" {
 		out = append(out, "dynamodb")
+	}
+	if os.Getenv("SESSION_TEST_POSTGRES") != "" {
+		out = append(out, "postgres")
 	}
 	return out
 }
@@ -110,13 +114,16 @@ func newEnv(t *testing.T, backend string, opts ...option) *env {
 		e.items = dynamoItems(t)
 		// DynamoDB Local expires on its own clock; the test clock must follow the wall clock there.
 		clk.t = time.Now()
+	case "postgres":
+		e.items = postgresItems(t)
+		clk.t = time.Now() // as DynamoDB Local: the server's items expire on the wall clock
 	default:
 		t.Fatalf("unknown backend %s", backend)
 	}
-	// On DynamoDB the block keeps its wraps in the session table, as a deployment does; the double keeps them apart, so that
+	// On a real driver the block keeps its wraps in the session table, as a deployment does; the double keeps them apart, so that
 	// the tests that count the store's items and calls see only the core's.
 	seal := sealertest.New(t)
-	if backend == "dynamodb" {
+	if backend != "storetest" {
 		seal = sealertest.On(t, e.items)
 	}
 	e.seal = seal
@@ -144,6 +151,18 @@ func (e *env) withStoreTimeout(t *testing.T, d time.Duration) *core.Core {
 		t.Fatal(err)
 	}
 	return c
+}
+
+// postgresItems is atoom's store/postgres driver on a schema of its own.
+func postgresItems(t *testing.T) storev1alpha1connect.ItemServiceClient {
+	t.Helper()
+	st, err := atoomx.Postgres(t.Context(), atoomx.PostgresOptions{DSN: os.Getenv("SESSION_TEST_POSTGRES"),
+		Schema: fmt.Sprintf("session_test_%d", time.Now().UnixNano())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Stop)
+	return st.Items
 }
 
 func dynamoItems(t *testing.T) storev1alpha1connect.ItemServiceClient {

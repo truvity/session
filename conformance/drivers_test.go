@@ -26,7 +26,8 @@ import (
 // run on drivers that are processes of their own, reached over UNIX sockets as `session serve --store-socket --key-socket` reaches
 // them: atoom's rqlite store thin main over rqlite, and atoom's key/software thin main, which declares the purposes of
 // `session purposes --installation test --site docs --site wiki`, with the wrapping key of the sealertest installation (and the binary's,
-// `bench`, beside it). Nothing else of a stand changes.
+// `bench`, beside it). With SESSION_TEST_POSTGRES, a connection string (`just test-postgres`), the store is atoom's store/postgres in
+// this process. Nothing else of a stand changes.
 type drivers struct {
 	items    storev1alpha1connect.ItemServiceClient
 	keys     *atoomx.KeySet
@@ -53,17 +54,10 @@ func socketDrivers(t testing.TB) (store, keys string, on bool) {
 func openDrivers(t *testing.T, installation string, sites ...string) *drivers {
 	t.Helper()
 	slots := siteSlots(sites)
+	dsn := os.Getenv("SESSION_TEST_POSTGRES")
 	if storeSock, keySock, on := socketDrivers(t); on {
 		d := &drivers{down: &atomic.Bool{}, root: sealertest.NewRoot(t)}
-		hold := connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
-			return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
-				if d.down.Load() {
-					return nil, refusal.New(connect.CodeUnavailable, "engine", "")
-				}
-				return next(ctx, req)
-			}
-		})
-		st := atoomx.StoreSocket(storeSock, connect.WithInterceptors(hold))
+		st := atoomx.StoreSocket(storeSock, d.hold())
 		d.items = st.Items
 		// Each stand starts from an empty store: the drivers outlive the stand, and a rotation moves the rings' clock ahead of the wall
 		// clock, which a later stand must not read.
@@ -72,10 +66,22 @@ func openDrivers(t *testing.T, installation string, sites ...string) *drivers {
 		d.wrapping = d.keys.For(sealer.WrappingPurpose(sealertest.Installation))
 		return d
 	}
-	d := &drivers{mem: storetest.New(nil), root: sealertest.NewRoot(t)}
-	items, stop := d.mem.Client()
-	t.Cleanup(stop)
-	d.items, d.down = items, &d.mem.Down
+	d := &drivers{root: sealertest.NewRoot(t)}
+	if dsn != "" {
+		d.down = &atomic.Bool{}
+		st, err := atoomx.Postgres(t.Context(), atoomx.PostgresOptions{DSN: dsn, Schema: "session_conformance", Client: []connect.ClientOption{d.hold()}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(st.Stop)
+		d.items = st.Items
+		emptyStore(t, d.items)
+	} else {
+		d.mem = storetest.New(nil)
+		items, stop := d.mem.Client()
+		t.Cleanup(stop)
+		d.items, d.down = items, &d.mem.Down
+	}
 	keyDir := t.TempDir()
 	if err := os.Chmod(keyDir, 0o700); err != nil { //nolint:gosec // G302: the key driver wants its state directory private
 		t.Fatal(err)
@@ -92,6 +98,18 @@ func openDrivers(t *testing.T, installation string, sites ...string) *drivers {
 	t.Cleanup(keys.Stop)
 	d.keys, d.wrapping = keys, sealertest.Wrapping(t)
 	return d
+}
+
+// hold is the client's interceptor that fails the store's calls while down.
+func (d *drivers) hold() connect.ClientOption {
+	return connect.WithInterceptors(connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
+		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+			if d.down.Load() {
+				return nil, refusal.New(connect.CodeUnavailable, "engine", "")
+			}
+			return next(ctx, req)
+		}
+	}))
 }
 
 // emptyStore deletes every item of the store, a page at a time.
