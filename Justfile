@@ -27,8 +27,11 @@ atoom_store_postgres_image := "ghcr.io/opwerm/atoom-store-postgres:0.37.0@sha256
 default:
     @just --list
 
+# AWS's base image of the runtime provided.al2023, which carries the runtime interface emulator (aws-lambda-rie).
+lambda_image := "public.ecr.aws/lambda/provided:al2023@sha256:4389209379db22f6caca72748d8cbfd86a470b5d0a9ff9efcdcf47198175edce"
+
 # Everything CI runs.
-check: lint check-catalogue build test test-dynamodb test-postgres test-nats test-keycloak test-sluis-v1 test-envoy test-nginx test-conformance test-oidf test-socket-drivers test-stack vuln
+check: lint check-catalogue build test test-dynamodb test-postgres test-nats test-keycloak test-sluis-v1 test-envoy test-nginx test-conformance test-oidf test-socket-drivers test-stack test-lambda vuln
 
 # Build every package. CGO is off: the binary is static.
 build:
@@ -111,6 +114,167 @@ test-stack:
     summary="build $((built - began)) s, pull $((pulled - built)) s, start to healthy $((up - pulled)) s, checks $((end - up)) s, total $((end - began)) s"
     echo "test-stack: $summary"
     if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then echo "Sign-in stack: $summary" >>"$GITHUB_STEP_SUMMARY"; fi
+
+# The zips of the Lambda functions (docs/lambda.md), for each architecture in dist/lambda/<arch>: session.zip, the function
+# (the binary and lambda/bootstrap), and web-adapter.zip, the layer of the sign-in function (the Lambda Web Adapter from the
+# image that lambda/web-adapter.image pins). The third zip, the configuration layer, is build-lambda-config.
+build-lambda version arches="arm64 amd64":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    [[ "{{ version }}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "build-lambda: {{ version }} is not a semantic version" >&2; exit 1; }
+    adapter=$(cat lambda/web-adapter.image)
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    for arch in {{ arches }}; do
+        out="$PWD/dist/lambda/$arch"
+        task="$work/$arch/task" layer="$work/$arch/layer"
+        mkdir -p "$out" "$task" "$layer/extensions"
+        rm -f "$out/session.zip" "$out/web-adapter.zip"
+        CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "-s -w -X main.version={{ version }}" -o "$task/session" ./cmd/session
+        install -m 0755 lambda/bootstrap "$task/bootstrap"
+        docker pull -q --platform "linux/$arch" "$adapter" >/dev/null
+        id=$(docker create --platform "linux/$arch" "$adapter" /lambda-adapter)
+        docker cp "$id:/lambda-adapter" "$layer/extensions/lambda-adapter"
+        docker rm "$id" >/dev/null
+        # One time stamp and no extra attributes, so that the same tree makes the same zip.
+        find "$work/$arch" -exec env TZ=UTC touch -t 202001010000 {} +
+        (cd "$task" && TZ=UTC zip -q -X "$out/session.zip" bootstrap session)
+        (cd "$layer" && TZ=UTC zip -q -X "$out/web-adapter.zip" extensions/lambda-adapter)
+        ls -l "$out"
+    done
+
+# The configuration layer of both functions (decision 0012): the documents of DIR (the site file site.jws, or site-NAME.jws,
+# the policy document and any error page), which the functions find in /opt/session, in OUT. The site files are validated first.
+build-lambda-config dir out="dist/lambda/config.zip":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    mkdir "$work/session"
+    dir=$(cd "{{ invocation_directory() }}" && realpath "{{ dir }}")
+    cp "$dir"/* "$work/session/"
+    sites=()
+    for f in "$work"/session/site*.jws; do sites+=(--site "$f"); done
+    go run ./cmd/session check "${sites[@]}"
+    out=$(cd "{{ invocation_directory() }}" && realpath -m "{{ out }}")
+    mkdir -p "$(dirname "$out")"
+    rm -f "$out"
+    chmod -R u=rwX,go=rX "$work/session"
+    find "$work" -exec env TZ=UTC touch -t 202001010000 {} +
+    (cd "$work" && TZ=UTC zip -q -X -r "$out" session)
+
+# The Lambda functions in AWS's runtime interface emulator (docs/lambda.md): the zips of this tree, unpacked as Lambda lays
+# them out, with their settings from lambda/functions.json, on DynamoDB Local, a test Keycloak and session's KMS double. The
+# test signs a person in through the sign-in function, asks the authorizer in both API Gateway shapes, and signs out. All
+# containers on the host network, listening on the loopback, removed at the end. No AWS account: it does not prove that the
+# functions run on AWS Lambda.
+test-lambda:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    arch=$(go env GOARCH)
+    work=$(mktemp -d "${TMPDIR:-/tmp}/session-lambda.XXXXXX")
+    ids=()
+    cleanup() {
+        status=$?
+        if [ "$status" -ne 0 ]; then for c in "${ids[@]}"; do echo "== $c"; docker logs "$c" 2>&1 | tail -40; done; fi
+        for c in "${ids[@]}"; do docker rm -f -v "$c" >/dev/null 2>&1 || true; done
+        rm -rf "$work"
+    }
+    trap cleanup EXIT
+    base=$((20000 + RANDOM % 20000))
+    kc=$base mport=$((base + 1)) ddb=$((base + 2)) kms=$((base + 3)) gw=$((base + 4))
+    signin=$((base + 5)) signinapi=$((base + 6)) authz=$((base + 7)) authzapi=$((base + 8)) app=$((base + 9)) admin=$((base + 10))
+    just_() { {{ just_executable() }} --justfile "{{ justfile() }}" "$@"; }
+
+    just_ build-lambda 0.0.0-dev "$arch"
+    mkdir -p "$work/config" "$work/task" "$work/opt-signin" "$work/opt-authz"
+    cat > "$work/config/site.jws" <<EOF
+    site: app
+    host: app.example.test
+    issuers:
+      - id: local
+        label: Local Keycloak
+        issuer: http://127.0.0.1:$kc/realms/lambda
+        client: { id: session-app, auth: private_key_jwt }
+        scopes: [openid, profile, email]
+    session: { idle: 30m, max: 8h }
+    policy: { document: policy-bundle }
+    routes:
+      - match: { prefix: /api/ }
+        mode: identity-header
+        audience: product
+      - match: { prefix: / }
+        mode: session
+    EOF
+    cp examples/stack/config/session/policy-bundle.jws "$work/config/"
+    just_ build-lambda-config "$work/config" "$work/config.zip"
+    unzip -q "dist/lambda/$arch/session.zip" -d "$work/task"
+    # A function's layers, one over the other in /opt, in the order of lambda/functions.json.
+    for f in signin authorizer; do
+        dir="$work/opt-signin"; [ "$f" = signin ] || dir="$work/opt-authz"
+        for l in $(jq -r --arg f "$f" '.functions[$f].layers[]' lambda/functions.json); do
+            zip="dist/lambda/$arch/$l"; [ "$l" != config.zip ] || zip="$work/config.zip"
+            unzip -q "$zip" -d "$dir"
+        done
+    done
+    chmod -R go+rX "$work"
+
+    password=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')
+    docker pull -q {{ lambda_image }} >/dev/null
+    ids+=("$(docker run -d --network host -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD="$password" \
+      {{ keycloak_image }} start-dev --http-host=127.0.0.1 --http-port="$kc" --http-management-port="$mport")")
+    ids+=("$(docker run -d -p "127.0.0.1:$ddb:8000" {{ dynamodb_image }} -jar DynamoDBLocal.jar -inMemory -sharedDb)")
+    up=""
+    for _ in $(seq 1 180); do
+        if curl -sf -o /dev/null "http://127.0.0.1:$kc/realms/master/.well-known/openid-configuration" &&
+            curl -s -o /dev/null "http://127.0.0.1:$ddb"; then up=1; break; fi
+        sleep 1
+    done
+    [ -n "$up" ] || { echo "Keycloak or DynamoDB Local did not come up" >&2; exit 1; }
+    sed "s/127.0.0.1:8000/127.0.0.1:$ddb/" examples/stack/table.sh | sh
+
+    # Dummy credentials, and a dead default endpoint for any AWS client that was not given one: nothing reaches AWS.
+    aws_env=(-e AWS_ACCESS_KEY_ID=local -e AWS_SECRET_ACCESS_KEY=local -e AWS_REGION=eu-west-1 -e AWS_EC2_METADATA_DISABLED=true
+      -e AWS_ENDPOINT_URL=http://127.0.0.1:1 -e AWS_CONFIG_FILE=/dev/null -e AWS_SHARED_CREDENTIALS_FILE=/dev/null)
+    # A function's user is not root and its file system is read only, apart from /tmp. session needs to lock its memory, or a
+    # host with no swap; a Lambda execution environment has no swap, which a container cannot show, so the limit is lifted.
+    like_lambda=(--network host --user 993:990 --ulimit memlock=-1:-1 --read-only --tmpfs /tmp)
+    endpoints="--dynamodb-endpoint http://127.0.0.1:$ddb --kms-endpoint http://127.0.0.1:$kms"
+    # The definitions' flags, with the audit records on stdout in place of the queue, which has no emulator here.
+    flags() { jq -r --arg f "$1" '.functions[$f].environment.SESSION_FLAGS' lambda/functions.json | sed 's/--audit-sqs [^ ]*/--audit-stdout/'; }
+    function_env() { jq -r --arg f "$1" '.functions[$f].environment | del(.SESSION_FLAGS) | to_entries[] | "-e\n\(.key)=\(.value)"' lambda/functions.json; }
+
+    mintflags="$(flags authorizer | sed 's/--audit-stdout//') $endpoints"
+    printf '#!/usr/bin/env bash\nexec docker run --rm %s --entrypoint /var/task/session -v %q:/var/task:ro -v %q:/opt:ro %q mint %s\n' \
+      "$(printf '%q ' "${like_lambda[@]}" "${aws_env[@]}")" "$work/task" "$work/opt-authz" "{{ lambda_image }}" "$mintflags" > "$work/mint.sh"
+    chmod +x "$work/mint.sh"
+
+    # The sign-in function, then the authorizer. The adapter's ports are moved: every container shares the host's network.
+    mapfile -t signin_env < <(function_env signin)
+    ids+=("$(docker run -d "${like_lambda[@]}" "${aws_env[@]}" "${signin_env[@]}" \
+      -e AWS_LWA_PORT="$app" -e AWS_LWA_READINESS_CHECK_PORT="$admin" \
+      -e SESSION_FLAGS="$(flags signin) $endpoints --listen 127.0.0.1:$app --admin 127.0.0.1:$admin" \
+      -v "$work/task:/var/task:ro" -v "$work/opt-signin:/opt:ro" --entrypoint /usr/local/bin/aws-lambda-rie {{ lambda_image }} \
+      --runtime-interface-emulator-address "127.0.0.1:$signin" --runtime-api-address "127.0.0.1:$signinapi" \
+      /var/task/bootstrap serve)")
+    ids+=("$(docker run -d "${like_lambda[@]}" "${aws_env[@]}" -e SESSION_FLAGS="$(flags authorizer) $endpoints" \
+      -v "$work/task:/var/task:ro" -v "$work/opt-authz:/opt:ro" --entrypoint /usr/local/bin/aws-lambda-rie {{ lambda_image }} \
+      --runtime-interface-emulator-address "127.0.0.1:$authz" --runtime-api-address "127.0.0.1:$authzapi" \
+      /var/task/bootstrap authorizer)")
+
+    SESSION_TEST_KEYCLOAK="http://127.0.0.1:$kc" SESSION_TEST_KEYCLOAK_ADMIN_PASSWORD="$password" \
+    SESSION_TEST_LAMBDA_SIGNIN="http://127.0.0.1:$signin/2015-03-31/functions/function/invocations" \
+    SESSION_TEST_LAMBDA_AUTHORIZER="http://127.0.0.1:$authz/2015-03-31/functions/function/invocations" \
+    SESSION_TEST_LAMBDA_MINT="$work/mint.sh" SESSION_TEST_LAMBDA_GATEWAY="127.0.0.1:$gw" SESSION_TEST_LAMBDA_KMS="127.0.0.1:$kms" \
+      go test -count=1 -v ./lambda/ 2>&1 \
+      | awk '!/^=== (RUN|PAUSE|CONT|NAME)/ && !/^[[:space:]]*--- PASS/ && !/^PASS$/' ; test "${PIPESTATUS[0]}" -eq 0
+    # The emulator accepts every step of the hardening, PR_SET_DUMPABLE included, which AWS Lambda refuses (docs/lambda.md). This
+    # line is here so that the difference stays visible.
+    for c in "${ids[@]: -2}"; do
+        line=$(docker logs "$c" 2>&1 | grep '"process hardened"') ||{ echo "no hardening line in $c" >&2; exit 1; }
+        echo "$line"
+        grep -q 'PR_SET_DUMPABLE 0' <<<"$line" || { echo "the emulator no longer accepts PR_SET_DUMPABLE: update docs/lambda.md" >&2; exit 1; }
+    done
 
 # The unit tests: no container, no network. The store is the in-process test double. Verbose, so that a skip shows its reason.
 test:

@@ -1,0 +1,22 @@
+#!/bin/sh
+# The bootstrap of session's Lambda functions, in the function's zip beside the binary. The function's handler names the command
+# (serve or authorizer) and SESSION_FLAGS holds its flags, split at blanks; no value may hold a blank, and nothing is expanded.
+# lambda/functions.json has both functions' settings, and docs/lambda.md says what they are.
+set -euf
+
+here=$(dirname "$0")
+# shellcheck disable=SC2086 # SESSION_FLAGS is split on purpose.
+case "${_HANDLER:?the handler names the command: serve or authorizer}" in
+serve)
+    # The sign-in paths, behind the Lambda Web Adapter (decision 0012): no check listener.
+    exec "$here/session" serve --check-grpc= ${SESSION_FLAGS:-}
+    ;;
+authorizer)
+    # The native handler of the check (decision 0014).
+    exec "$here/session" authorizer ${SESSION_FLAGS:-}
+    ;;
+*)
+    echo "bootstrap: unknown handler $_HANDLER (serve or authorizer)" >&2
+    exit 2
+    ;;
+esac

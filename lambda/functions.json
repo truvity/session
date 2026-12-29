@@ -1,0 +1,24 @@
+{
+  "runtime": "provided.al2023",
+  "functions": {
+    "signin": {
+      "handler": "serve",
+      "zip": "session.zip",
+      "layers": ["web-adapter.zip", "config.zip"],
+      "environment": {
+        "AWS_LWA_PORT": "8080",
+        "AWS_LWA_READINESS_CHECK_PORT": "9090",
+        "AWS_LWA_READINESS_CHECK_PATH": "/healthz",
+        "SESSION_FLAGS": "--config-dir /opt/session --dynamodb-table session --root-installation example/session --root-key awskms --key wrapping=awskms --audit-sqs https://sqs.eu-west-1.amazonaws.com/111122223333/session-audit.fifo"
+      }
+    },
+    "authorizer": {
+      "handler": "authorizer",
+      "zip": "session.zip",
+      "layers": ["config.zip"],
+      "environment": {
+        "SESSION_FLAGS": "--config-dir /opt/session --dynamodb-table session --root-installation example/session --root-key awskms --key wrapping=awskms --audit-sqs https://sqs.eu-west-1.amazonaws.com/111122223333/session-audit.fifo"
+      }
+    }
+  }
+}
