@@ -325,7 +325,8 @@ func (f serveFlags) rootChoice() (atoomx.KeyChoice, error) {
 	driver, key, hasKey := strings.Cut(f.rootKey, ":")
 	switch driver {
 	case "":
-		return atoomx.KeyChoice{}, errors.New("--root-key is required: awskms, awskms:KEY or socket (the driver of the installation's root key)")
+		return atoomx.KeyChoice{}, errors.New("--root-key is required: awskms, awskms:KEY or socket (the driver of the installation's root key); " +
+			"lab only for `session serve` with --memory-store-loses-everything")
 	case atoomx.DriverLab:
 		switch {
 		case hasKey:
@@ -351,9 +352,10 @@ func (f serveFlags) rootChoice() (atoomx.KeyChoice, error) {
 		return atoomx.KeyChoice{Driver: driver}, nil
 	case atoomx.DriverSoftware:
 		return atoomx.KeyChoice{}, errors.New("--root-key software: the software driver inside session holds no root; the root is on AWS KMS (awskms) or on a key " +
-			"driver over a socket that declares it (socket); a developer's local run may use lab")
+			"driver over a socket that declares it (socket); lab only for `session serve` with --memory-store-loses-everything")
 	}
-	return atoomx.KeyChoice{}, fmt.Errorf("--root-key %q: unknown driver (awskms, awskms:KEY or socket)", f.rootKey)
+	return atoomx.KeyChoice{}, fmt.Errorf("--root-key %q: unknown driver (awskms, awskms:KEY or socket; lab only for `session serve` with "+
+		"--memory-store-loses-everything)", f.rootKey)
 }
 
 // keyChoice refuses a --key SLOT=socket without the socket to dial. --key-socket makes the socket the driver of every slot --key

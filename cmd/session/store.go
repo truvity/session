@@ -209,8 +209,8 @@ func startMemoryStore(ctx context.Context, f *serveFlags) (func(), error) {
 	}
 	f.sharedStore = st
 	if f.rootKey == atoomx.DriverLab {
-		slog.Warn("THE ROOT KEY IS A FILE ON THIS MACHINE (atoom's lab root, --root-key lab): whoever copies --key-dir can sign as your site. " +
-			"NOT FOR REAL USE")
+		slog.Warn("THE ROOT KEY IS A FILE ON THIS MACHINE (atoom's lab root, --root-key lab): nothing protects --key-dir but its file mode, " +
+			"and a copy of it holds the root and the other keys there. The signing pairs are only in memory. NOT FOR REAL USE")
 		f.makeLabRoot = true
 	}
 	minter := *f

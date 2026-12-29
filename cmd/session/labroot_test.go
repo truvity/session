@@ -120,6 +120,63 @@ func TestTheLabRootHasEveryRefusalOfTheStoreInMemory(t *testing.T) {
 	wantError(t, err, "unknown key driver")
 }
 
+// A lab run pointed at a directory that is not its own, such as the key directory of a real service, is refused and writes nothing
+// there: a root written into it would make that service refuse its next start.
+func TestTheLabRootIsMadeOnlyInADirectoryOfItsOwn(t *testing.T) {
+	for _, v := range realEnvironment {
+		t.Setenv(v, "")
+	}
+	t.Setenv("AWS_REGION", "eu-west-1")
+	for name, files := range map[string][]string{
+		"a real directory, the same installation name":  {"wrapping-docs.p8"},
+		"a real directory, another installation name":   {"wrapping-prod.p8"},
+		"an anchor key of the same name":                {"client-assertion-docs-a.p8"},
+		"another installation's lab root":               {"root-prod.root"},
+		"this lab root beside a foreign key":            {"root-docs.root", "wrapping-prod.p8"},
+		"something that is no key":                      {"notes.txt"},
+		"this lab root beside something that is no key": {"root-docs.root", "notes.txt"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hardenedByStub(t)
+			dir, keyDir := t.TempDir(), t.TempDir()
+			if err := os.Chmod(keyDir, 0o700); err != nil { //nolint:gosec // G302: the key driver wants its state directory private
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "site-docs.jws"), []byte(siteFile("docs", "docs.example.test",
+				"https://issuer.example.test", "")), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range files {
+				if err := os.WriteFile(filepath.Join(keyDir, f), []byte("x"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := serveContext(t.Context(), []string{"--memory-store-loses-everything", "--config-dir", dir, "--key-dir", keyDir,
+				"--audit-stdout", "--site", "docs", "--root-installation", "local/session", "--root-key", "lab",
+				"--listen", addr(freePort(t)), "--admin", addr(freePort(t)), "--check-grpc", ""})
+			wantError(t, err, "a directory of its own")
+			if strings.Contains(err.Error(), keyDir) {
+				t.Errorf("the error names the path: %v", err)
+			}
+			entries, err := os.ReadDir(keyDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var after []string
+			for _, e := range entries {
+				after = append(after, e.Name())
+				if b, err := os.ReadFile(filepath.Join(keyDir, e.Name())); err != nil || string(b) != "x" { //nolint:gosec // G304: the test's own
+					t.Errorf("%s was changed", e.Name())
+				}
+			}
+			slices.Sort(files)
+			if !slices.Equal(after, files) {
+				t.Fatalf("the directory holds %v, want %v", after, files)
+			}
+		})
+	}
+}
+
 // A developer's run on the lab root needs no KMS at all: the service makes the root and its generations, signs the client assertion
 // that the issuer verifies against the published keys, and signs a session's identity header. A second start on the same directory
 // uses the root that is there, beside the wrapping key the first one made.

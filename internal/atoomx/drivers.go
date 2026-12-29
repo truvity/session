@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
+	"strings"
 
 	"atoom.id/common/call"
 	"atoom.id/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
@@ -48,19 +48,52 @@ func SoftwareKeys(stateDir string, purposes []purpose.Declaration) (*Keys, error
 	return softwareKeys(stateDir, purposes, false)
 }
 
-// labRootExt is the ending of the file of a lab root in the state directory of key/software, which does not export it. A test
-// holds it: a start on an existing root must not add a version.
-const labRootExt = ".root"
+// The names of the files in the state directory of key/software, which does not export them: a root key set, a key, and the start of
+// the name of a file that is being written. Tests hold the first two: a start on an existing root must not add a version, and must
+// take the wrapping key that an earlier start made.
+const (
+	labRootExt = ".root"
+	keyFileExt = ".p8"
+	tempMark   = ".tmp-"
+)
 
-// makeLabRoot makes the root key set of the lab root's purpose when the state directory has no file of it. An existing one is
-// left as it is, and the driver checks it when it opens.
+// makeLabRoot makes the root key set of the lab root's purpose in a state directory that is the local run's own: absent, empty, or
+// holding this root already and nothing but the keys of the declared purposes. Anything else is refused and nothing is written,
+// because a root written into the directory of a real installation's keys would make its next start refuse the directory. An
+// existing root is left as it is, and the driver checks it when it opens. No error names a path.
 func makeLabRoot(stateDir string, purposes []purpose.Declaration, name string) error {
-	_, err := os.Lstat(filepath.Join(stateDir, name+labRootExt))
+	own := map[string]bool{name + labRootExt: true}
+	for _, d := range purposes {
+		if d.Algorithm != purpose.ROOT {
+			own[d.Name+keyFileExt] = true
+		}
+	}
+	entries, err := os.ReadDir(stateDir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		var pe *fs.PathError
+		if errors.As(err, &pe) {
+			err = pe.Err
+		}
+		return fmt.Errorf("lab root: --key-dir cannot be read: %w", err)
+	}
+	have, others, foreign := false, false, false
+	for _, e := range entries {
+		switch n := e.Name(); {
+		case strings.HasPrefix(n, tempMark):
+		case n == name+labRootExt:
+			have = true
+		case own[n]:
+			others = true
+		default:
+			foreign = true
+		}
+	}
 	switch {
-	case err == nil:
+	case foreign || (others && !have):
+		return errors.New("lab root: --key-dir holds keys or files that are not this local run's, so nothing was written to it: " +
+			"give the run with --root-key lab a directory of its own")
+	case have:
 		return nil
-	case !errors.Is(err, fs.ErrNotExist):
-		return fmt.Errorf("lab root: %w", err)
 	}
 	if _, err := software.AddRootVersion(stateDir, purposes, name); err != nil {
 		return fmt.Errorf("lab root: %w", err)
