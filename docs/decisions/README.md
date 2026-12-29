@@ -66,6 +66,7 @@ Each record stands alone: status and date, context, decision, consequences and r
 | [0062](0062-a-site-may-give-the-session-cookie-an-end-date.md) | A site may give the session cookie an end date, `session.persistent_cookie`, off by default; the login-required answers are counted by cause (proposed) |
 | [0063](0063-error-answers-are-problem-json.md) | Error answers are `application/problem+json` with the members of before; a 503 carries `Retry-After` (proposed) |
 | [0064](0064-postgresql-and-a-memory-store-in-the-process.md) | PostgreSQL linked into the process, and a memory store for a developer's local run only: the switches and the refusals (proposed) |
+| [0065](0065-the-lab-root-on-a-developers-local-run.md) | A developer's local run may use atoom's lab root, `--root-key lab`, only with the store in memory: no KMS emulator needed; adds to 0064 (proposed) |
 
 ## How the records are kept
 

@@ -39,17 +39,29 @@ Give `session mint`, `session ring` and `session site erase` the same flags.
 
 ### A developer's local run
 
-`session serve --memory-store-loses-everything` needs no database and no `session mint`: it keeps everything in its memory, makes its signing generations itself, and **loses every session and key when it stops**. It starts only when nothing shows a real installation: `--config-dir`, `--audit-stdout`, `--root-key awskms` with `--kms-endpoint` on the loopback (a KMS emulator that holds the root key), every listener (`--listen`, `--check-grpc`, `--check-http`, `--check-nginx`, `--admin`) on a loopback address, and no Lambda, Kubernetes or ECS variable in the environment (`AWS_LAMBDA_FUNCTION_NAME`, `AWS_LAMBDA_RUNTIME_API`, `KUBERNETES_SERVICE_HOST`, `AWS_EXECUTION_ENV`, `ECS_CONTAINER_METADATA_URI`, `ECS_CONTAINER_METADATA_URI_V4`). An address is a literal one, such as `127.0.0.1` or `[::1]`: a name, `localhost` included, is refused ([decision 0064](decisions/0064-postgresql-and-a-memory-store-in-the-process.md)). `--listen` and `--check-grpc` listen on every address by default, so give both.
+`session serve --memory-store-loses-everything` needs no database and no `session mint`: it keeps everything in its memory, makes its signing generations itself, and **loses every session and key when it stops**. It starts only when nothing shows a real installation: `--config-dir`, `--audit-stdout`, a root that is the [lab root](decisions/0065-the-lab-root-on-a-developers-local-run.md) (`--root-key lab`) or on a KMS emulator (`--root-key awskms` with `--kms-endpoint` on the loopback), every listener (`--listen`, `--check-grpc`, `--check-http`, `--check-nginx`, `--admin`) on a loopback address, and no Lambda, Kubernetes or ECS variable in the environment (`AWS_LAMBDA_FUNCTION_NAME`, `AWS_LAMBDA_RUNTIME_API`, `KUBERNETES_SERVICE_HOST`, `AWS_EXECUTION_ENV`, `ECS_CONTAINER_METADATA_URI`, `ECS_CONTAINER_METADATA_URI_V4`). An address is a literal one, such as `127.0.0.1` or `[::1]`: a name, `localhost` included, is refused ([decision 0064](decisions/0064-postgresql-and-a-memory-store-in-the-process.md)). `--listen` and `--check-grpc` listen on every address by default, so give both.
 
 What it needs:
 
 - A directory for `--config-dir` with the site file as `site.jws`, and its policy document if it names one. The issuer of the site file has to answer at the start.
-- A KMS emulator on the loopback that holds a symmetric key under the alias `alias/session/NAME/root`, `NAME` being `--installation`, or the site's name without it. The emulator of [examples/stack](../examples/stack/README.md) takes the key and the alias from a seed file ([kms-seed.yaml](../examples/stack/config/kms-seed.yaml)); name the alias there, or give the one you have with `--root-key awskms:alias/...`.
+- A directory for `--key-dir`, mode 0700 (the start makes it when its parent exists).
+- A root. The simplest is the lab root, `--root-key lab`: a key in a file of `--key-dir`, which `serve` makes when there is none. **It is not for real use:** whoever copies the file can sign as your site. It is accepted only with `--memory-store-loses-everything`.
+
+```
+session serve --memory-store-loses-everything --config-dir ./config --key-dir ./keys \
+  --root-installation local/session --root-key lab \
+  --audit-stdout --listen 127.0.0.1:8080 --check-grpc 127.0.0.1:9001
+```
+
+The other way is a KMS emulator, to run what a real installation runs against AWS KMS. It needs:
+
+- An emulator on the loopback that holds a symmetric key under the alias `alias/session/NAME/root`, `NAME` being `--installation`, or the site's name without it. The emulator of [examples/stack](../examples/stack/README.md) takes the key and the alias from a seed file ([kms-seed.yaml](../examples/stack/config/kms-seed.yaml)); name the alias there, or give the one you have with `--root-key awskms:alias/...`.
 - A region and credentials for the KMS client, any values for an emulator.
+
+A `--key-dir` that was used with the lab root holds its file, and a start with another root refuses it: use another directory.
 
 ```
 export AWS_REGION=eu-west-1 AWS_ACCESS_KEY_ID=local AWS_SECRET_ACCESS_KEY=local
-mkdir -m 700 keys
 session serve --memory-store-loses-everything --config-dir ./config --key-dir ./keys \
   --root-installation local/session --root-key awskms --kms-endpoint http://127.0.0.1:4599 \
   --audit-stdout --listen 127.0.0.1:8080 --check-grpc 127.0.0.1:9001

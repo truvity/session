@@ -8,7 +8,7 @@
 // and do not start when a step fails (decision 0052).
 //
 //	session serve --config-dir DIR|--source-appconfig APP/ENV[/PROFILE] --dynamodb-table NAME|--store-socket PATH|--postgres-dsn-file FILE|--postgres-dsn-env NAME|--memory-store-loses-everything [--site NAME ... --installation NAME]
-//	              --root-installation STRING --root-key awskms[:KEY]|socket
+//	              --root-installation STRING --root-key awskms[:KEY]|socket|lab (lab: serve on the store in memory only, decision 0065)
 //	              [--key-dir DIR] [--key-socket PATH] [--key [SITE/]SLOT=DRIVER[:KEY] ...] [--anchor-client-assertion SITE ...] [--overlap-key [SITE/]PURPOSE=awskms:KEY ...]
 //	              --audit-socket PATH|--audit-nats URL ...|--audit-sqs QUEUE_URL|--audit-stdout [flags]
 //	session mint [the flags of serve, without the audit and listener flags]   make the signing generations that are missing (a one-shot command that a scheduler runs; decision 0052)
@@ -175,12 +175,14 @@ type serveFlags struct {
 	kmsAliasPrefix, kmsEndpoint      string
 	audit                            auditFlags
 	// rootInstallation is the installation of the root's encryption context, as the platform pins it, used verbatim (decision 0052).
-	// rootKey is the driver of the root: awskms, awskms:KEY or socket. anchorSites are the sites whose client assertion is on one
+	// rootKey is the driver of the root: awskms, awskms:KEY, socket or, on a developer's local run, lab. anchorSites are the sites whose client assertion is on one
 	// anchor key; overlapKeys are the keys of the retired slots whose public keys the JWKS still publishes (the switch).
 	rootInstallation, rootKey string
 	anchorSites, overlapKeys  listFlag
 	// actorTokenFile is the workload's own token, the actor token of a delegated exchange (decision 0058).
 	actorTokenFile string
+	// makeLabRoot lets the local run of `session serve` make the lab root that --root-key lab names (decision 0065).
+	makeLabRoot bool
 }
 
 // auditFlags are the start-up switches of the audit transport (decisions 0024 and 0032): exactly one place for the records.
@@ -210,7 +212,7 @@ func commonFlags(fs *flag.FlagSet, f *serveFlags) {
 	fs.StringVar(&f.sourceAppConfig, "source-appconfig", "", "APP/ENV/PROFILE: read the documents through atoom's AWS AppConfig driver in this process, "+
 		"from the application APP and its environment ENV; the site file is the configuration profile PROFILE, every other document the profile of its name; "+
 		"with --site it is APP/ENV, and the site file of NAME is the profile site-NAME; refused with --config-dir")
-	fs.StringVar(&f.keyDir, "key-dir", "", "the state directory of the software key driver (mode 0700); required when a key purpose is on it")
+	fs.StringVar(&f.keyDir, "key-dir", "", "the state directory of the software key driver (mode 0700); required when a key purpose is on it, and for --root-key lab")
 	fs.Var(&f.keys, "key", "the key driver of a key slot (wrapping, and client-assertion-a for a site named by --anchor-client-assertion): "+
 		"[SITE/]SLOT=software, [SITE/]SLOT=awskms (the KMS key under the alias alias/<kms-alias-prefix>/<site>/SLOT, the wrapping "+
 		"key's alias/<kms-alias-prefix>/<installation>/wrapping) or [SITE/]SLOT=awskms:KEY (a KMS key ID, key ARN or alias name); "+
@@ -222,8 +224,9 @@ func commonFlags(fs *flag.FlagSet, f *serveFlags) {
 		"signing ring is read or made (serve, mint, authorizer, ring)")
 	fs.StringVar(&f.rootKey, "root-key", "", "the driver of the installation's root key, the symmetric key that wraps the signing pairs: awskms (the KMS key under the alias "+
 		"alias/<kms-alias-prefix>/<installation>/root), awskms:KEY (a KMS key ID, key ARN or alias name) or socket (a key driver over --key-socket that "+
-		"declares the root purpose, see `session purposes`); software is refused: the software driver inside session holds no root (a key/software driver of its own over --key-socket, with atoom's "+
-		"lab root, is for development and tests only). serve, authorizer and ring "+
+		"declares the root purpose, see `session purposes`); lab (atoom's lab root, a file in --key-dir that `session serve` makes: NOT FOR REAL USE, "+
+		"accepted only with --memory-store-loses-everything, decision 0065); software is refused: the software driver inside session holds no root "+
+		"(a key/software driver of its own over --key-socket, with atoom's lab root, is for development and tests only). serve, authorizer and ring "+
 		"may only decrypt under it and mint may only make pairs under it, whatever the key policy says")
 	fs.Var(&f.anchorSites, "anchor-client-assertion", "a site whose client assertion stays on one anchor key (client-assertion-a, a key of the key port that never "+
 		"rotates), because its issuer holds the key inline in a static registration and cannot follow a key set; repeatable. The named exception of "+
@@ -314,14 +317,25 @@ func (f serveFlags) wrappedRequired() error {
 	return nil
 }
 
-// rootChoice is the key driver of the installation's root that --root-key selects: AWS KMS, or a key driver over a socket that
-// declares one. The software driver session links holds none: atoom's lab root (record 0049, development and lab hosts only) is not
-// turned on in this process.
+// rootChoice is the key driver of the installation's root that --root-key selects: AWS KMS, a key driver over a socket that
+// declares one, or atoom's lab root (record 0049, development and lab hosts only). The lab root is turned on in this process only
+// with the store in memory (decision 0065), so it is refused wherever that store is: the other commands, and each mark of a real
+// installation that checkMemoryStore knows. The software driver session links holds no root otherwise.
 func (f serveFlags) rootChoice() (atoomx.KeyChoice, error) {
 	driver, key, hasKey := strings.Cut(f.rootKey, ":")
 	switch driver {
 	case "":
 		return atoomx.KeyChoice{}, errors.New("--root-key is required: awskms, awskms:KEY or socket (the driver of the installation's root key)")
+	case atoomx.DriverLab:
+		switch {
+		case hasKey:
+			return atoomx.KeyChoice{}, errors.New("--root-key: the lab root takes no key (its file is in --key-dir)")
+		case !f.memoryStore:
+			return atoomx.KeyChoice{}, errors.New("--root-key lab is for a developer's local run only: `session serve` with --memory-store-loses-everything")
+		case f.keyDir == "":
+			return atoomx.KeyChoice{}, errors.New("--root-key lab needs --key-dir")
+		}
+		return atoomx.KeyChoice{Driver: driver}, nil
 	case atoomx.DriverAWSKMS:
 		if hasKey && key == "" {
 			return atoomx.KeyChoice{}, errors.New("--root-key: an empty KMS key")
@@ -337,7 +351,7 @@ func (f serveFlags) rootChoice() (atoomx.KeyChoice, error) {
 		return atoomx.KeyChoice{Driver: driver}, nil
 	case atoomx.DriverSoftware:
 		return atoomx.KeyChoice{}, errors.New("--root-key software: the software driver inside session holds no root; the root is on AWS KMS (awskms) or on a key " +
-			"driver over a socket that declares it (socket)")
+			"driver over a socket that declares it (socket); a developer's local run may use lab")
 	}
 	return atoomx.KeyChoice{}, fmt.Errorf("--root-key %q: unknown driver (awskms, awskms:KEY or socket)", f.rootKey)
 }

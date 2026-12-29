@@ -103,10 +103,17 @@ func (f serveFlags) checkMemoryStore() error {
 	if err != nil {
 		return err
 	}
-	if root.Driver != atoomx.DriverAWSKMS || !loopbackURL(f.kmsEndpoint) {
-		// The process makes the signing pairs itself here, so it needs a root that it may both encrypt and decrypt under, which a
-		// key driver over a socket declares to one process only.
-		return refuse("unless the root is on a KMS emulator on this machine: --root-key awskms with --kms-endpoint http://127.0.0.1:PORT")
+	// The process makes the signing pairs itself here, so it needs a root that it may both encrypt and decrypt under, which a key
+	// driver over a socket declares to one process only. That leaves the lab root in this process (decision 0065) and a KMS emulator.
+	switch {
+	case root.Driver == atoomx.DriverLab:
+		// The lab root needs no KMS, but a key may still be named on it, and it must not be a real one.
+		if (f.kmsEndpoint != "" || f.usesKMSKeys()) && !loopbackURL(f.kmsEndpoint) {
+			return refuse("with a key on AWS KMS itself: a KMS emulator on this machine (--kms-endpoint http://127.0.0.1:PORT), or no KMS at all")
+		}
+	case root.Driver != atoomx.DriverAWSKMS || !loopbackURL(f.kmsEndpoint):
+		return refuse("unless the root is the lab root (--root-key lab) or on a KMS emulator on this machine: --root-key awskms with " +
+			"--kms-endpoint http://127.0.0.1:PORT")
 	}
 	for _, l := range []struct{ flag, addr string }{{"--listen", f.listen}, {"--check-grpc", f.checkGRPC}, {"--check-http", f.checkHTTP},
 		{"--check-nginx", f.checkNginx}, {"--admin", f.admin}} {
@@ -119,6 +126,16 @@ func (f serveFlags) checkMemoryStore() error {
 		}
 	}
 	return nil
+}
+
+// usesKMSKeys says whether --key or --overlap-key names a key on AWS KMS.
+func (f serveFlags) usesKMSKeys() bool {
+	for _, v := range f.keys {
+		if _, spec, _ := strings.Cut(v, "="); spec == atoomx.DriverAWSKMS || strings.HasPrefix(spec, atoomx.DriverAWSKMS+":") {
+			return true
+		}
+	}
+	return len(f.overlapKeys) > 0
 }
 
 // loopback takes a literal loopback address only: a name, localhost included, is what the resolver says it is.
@@ -191,6 +208,11 @@ func startMemoryStore(ctx context.Context, f *serveFlags) (func(), error) {
 		return nil, err
 	}
 	f.sharedStore = st
+	if f.rootKey == atoomx.DriverLab {
+		slog.Warn("THE ROOT KEY IS A FILE ON THIS MACHINE (atoom's lab root, --root-key lab): whoever copies --key-dir can sign as your site. " +
+			"NOT FOR REAL USE")
+		f.makeLabRoot = true
+	}
 	minter := *f
 	// A site that fails is not the end of the start (decision 0039, D4): the service loads each site on its own, serves those it can,
 	// and does not start when one of them has no generation to sign with.

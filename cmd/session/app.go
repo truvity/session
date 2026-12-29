@@ -275,6 +275,15 @@ func (a *app) openInstallation(ctx context.Context) error {
 	if f.rootKey != "" || f.rootInstallation != "" {
 		choices[sealer.RootPurpose(a.installation)] = rootChoice
 	}
+	// The lab root is a file beside the software keys, and the software driver refuses a state directory that holds a file of a
+	// purpose it was not declared. So the local run's minter declares the software keys too (decision 0065); it makes and uses none.
+	if a.minter && rootChoice.Driver == atoomx.DriverLab {
+		for _, k := range keySlots {
+			if choices[k.Declaration.Name].Driver == atoomx.DriverSoftware {
+				slots = append(slots, k)
+			}
+		}
+	}
 	for _, o := range overlap {
 		choices[o.name] = atoomx.KeyChoice{Driver: atoomx.DriverAWSKMS, Key: o.key}
 	}
@@ -289,7 +298,7 @@ func (a *app) openInstallation(ctx context.Context) error {
 		kmsCfg.RetryMaxAttempts = 1
 	}
 	keys, err := atoomx.OpenKeys(atoomx.KeyOptions{Slots: slots, Choices: choices, StateDir: f.keyDir, Socket: f.keySocket, AliasPrefix: prefix,
-		Installation: a.installation, KMS: func() (awskms.API, error) {
+		Installation: a.installation, MakeLabRoot: f.makeLabRoot, KMS: func() (awskms.API, error) {
 			api := openKMS(kmsCfg, f)
 			if a.minter {
 				a.pairs = notePairs(api)

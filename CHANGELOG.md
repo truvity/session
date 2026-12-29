@@ -3,6 +3,10 @@
 What changed in session, newest first. Each entry names the pull request's step of the
 [plan](docs/design.md#16-status-and-next-steps).
 
+## Unreleased
+
+- A developer's local run needs no KMS emulator: `session serve --memory-store-loses-everything --root-key lab` keeps the root in a file of `--key-dir` (atoom's lab root), makes it when there is none, and warns that it is **not for real use** ([decision 0065](docs/decisions/0065-the-lab-root-on-a-developers-local-run.md)). `--root-key lab` is refused with every other store and command and wherever the store in memory is refused. The KMS emulator way is unchanged. Not breaking: a flag value is added.
+
 ## v0.10.0 - 2026-12-29
 
 - Packaging for AWS Lambda (step 5): `just build-lambda` and `just build-lambda-config` make the zips of the sign-in function (behind the Lambda Web Adapter) and of the authorizer, `lambda/` holds their settings, and `just test-lambda` runs them in AWS's runtime interface emulator ([docs/lambda.md](docs/lambda.md)). **It is not proven on AWS Lambda, and `serve` and `authorizer` are expected not to start there:** they harden their process first, and atoom's `common/harden` records that Lambda refuses one step (`PR_SET_DUMPABLE`). The emulator accepts it. The hardening is unchanged. Not breaking: no flag, store item, key or record changes.
