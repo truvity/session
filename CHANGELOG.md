@@ -3,6 +3,10 @@
 What changed in session, newest first. Each entry names the pull request's step of the
 [plan](docs/design.md#16-status-and-next-steps).
 
+## Unreleased
+
+- A new flag of `session serve` and `session authorizer`, `--allow-memory-read-by-same-user`, off by default ([decision 0065](docs/decisions/0065-on-lambda-the-one-refused-hardening-step-may-be-accepted.md), proposed). Every hardening step is still tried; the flag accepts one refusal only: `prctl(PR_SET_DUMPABLE)` answered with `EPERM` on AWS Lambda. **With it, every other process of the function, every extension included, can read the opened keys** ([docs/lambda.md](docs/lambda.md)). The start line is then a warning, and every start line has a `missing` field. `session` has not been run on real AWS Lambda. Not breaking: a flag is added; without it, nothing changes, and `session mint` is as before. A deployment on Lambda adds the flag to `SESSION_FLAGS` of both functions if it accepts that.
+
 ## v0.10.0 - 2026-12-29
 
 - Packaging for AWS Lambda (step 5): `just build-lambda` and `just build-lambda-config` make the zips of the sign-in function (behind the Lambda Web Adapter) and of the authorizer, `lambda/` holds their settings, and `just test-lambda` runs them in AWS's runtime interface emulator ([docs/lambda.md](docs/lambda.md)). **It is not proven on AWS Lambda, and `serve` and `authorizer` are expected not to start there:** they harden their process first, and atoom's `common/harden` records that Lambda refuses one step (`PR_SET_DUMPABLE`). The emulator accepts it. The hardening is unchanged. Not breaking: no flag, store item, key or record changes.

@@ -66,6 +66,7 @@ Each record stands alone: status and date, context, decision, consequences and r
 | [0062](0062-a-site-may-give-the-session-cookie-an-end-date.md) | A site may give the session cookie an end date, `session.persistent_cookie`, off by default; the login-required answers are counted by cause (proposed) |
 | [0063](0063-error-answers-are-problem-json.md) | Error answers are `application/problem+json` with the members of before; a 503 carries `Retry-After` (proposed) |
 | [0064](0064-postgresql-and-a-memory-store-in-the-process.md) | PostgreSQL linked into the process, and a memory store for a developer's local run only: the switches and the refusals (proposed) |
+| [0065](0065-on-lambda-the-one-refused-hardening-step-may-be-accepted.md) | On AWS Lambda, the one hardening step that Lambda refuses is accepted only with `--allow-memory-read-by-same-user`, off by default; every extension of the function can then read the process; amends 0052 (proposed) |
 
 ## How the records are kept
 
