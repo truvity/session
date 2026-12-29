@@ -1,7 +1,8 @@
 // Package storetest is a test double of atoom's store port: the item contract (store/docs/store-port.md) over a map, served as
 // the generated ConnectRPC handler and reached through the generated client on the in-memory transport, as a real driver is.
 //
-// It exists because atoom's memory driver (store/memory) is Rust only, so a Go test cannot link it in process. It is for tests
+// It was written when atoom's memory driver (store/memory) was Rust only, so a Go test could not link it in process; atoom has a
+// Go one since 0.35.0, and moving the tests to it is a change of its own. It is for tests
 // only: it keeps nothing, has no change log, and is not a driver. The same tests run against atoom's store/dynamodb driver on
 // DynamoDB Local (core's dynamodb_test.go), which holds this double to the real contract.
 package storetest

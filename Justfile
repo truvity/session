@@ -16,13 +16,13 @@ dynamodb_image := "amazon/dynamodb-local@sha256:6ada631ec7aa5fc83446855eb17233e3
 oidf_image := "registry.gitlab.com/openid/conformance-suite:release-v5.3.6@sha256:d138e9c6001468a676446ae817573203f824788b85cda968b7a998428f887510"
 oidf_mongo_image := "mongo:6.0.13@sha256:b415b12f638e2685d06c58ab7fb5943577c50fadec6d9340ef67d21aeac72070"
 # The drivers of the off-node proof (decision 0044): rqlite as atoom pins it for its own tests (v10.6.6), PostgreSQL, and atoom's own images of
-# the rqlite and PostgreSQL stores and the software key driver, release 0.27.1. They are the thin mains that a tier-0 core node runs as processes
+# the rqlite and PostgreSQL stores and the software key driver, release 0.37.0. They are the thin mains that a tier-0 core node runs as processes
 # beside session.
 rqlite_image := "rqlite/rqlite:10.6.6@sha256:e98baaf915dcbb0abb43f6ef0c1ba7c1dc35efb3d0e63ecd42f313f7fecb7f0d"
-atoom_store_rqlite_image := "ghcr.io/opwerm/atoom-store-rqlite:0.27.1@sha256:9de341275fe3e235551909091f763732dbb3a262001549abd44f191f1debf541"
-atoom_key_software_image := "ghcr.io/opwerm/atoom-key-software:0.27.1@sha256:b487df9376c8c7cc970eb6e1773c10b796d577d0c8489b5385a8ead833dc4976"
+atoom_store_rqlite_image := "ghcr.io/opwerm/atoom-store-rqlite:0.37.0@sha256:a593e87d83833251e165a2a38572f5561431e5957a2855280a39600c9039b0c9"
+atoom_key_software_image := "ghcr.io/opwerm/atoom-key-software:0.37.0@sha256:9bea1521d7c851fe6103817b98e8a6d9126ef9ed0b0b934649417e5cf99915ba"
 postgres_image := "postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325"
-atoom_store_postgres_image := "ghcr.io/opwerm/atoom-store-postgres:0.27.1@sha256:39e9ff4eddcc4902e66f9838f54e39b1d866916ad2f8df8c62e6b4f73d4543ba"
+atoom_store_postgres_image := "ghcr.io/opwerm/atoom-store-postgres:0.37.0@sha256:604653d353c328056d6daee81af1c4a79fc1d8de770233e98028a12ef6adaf31"
 
 default:
     @just --list

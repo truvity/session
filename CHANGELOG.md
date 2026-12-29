@@ -6,6 +6,7 @@ What changed in session, newest first. Each entry names the pull request's step 
 ## Unreleased
 
 - **Breaking** for a client that requires `application/json` or decodes an error into strings only: an error answer of the check and of `whoami`, `logout` and `jwks` is `application/problem+json` (RFC 9457) with `type`, `title`, `status` (a number) and the members of before, `error` and `login_url`. A 503 carries `Retry-After: 5`; with nginx take the new lines of the example to pass it. Envoy in HTTP mode drops a 503's headers and body, so there is neither the problem body nor `Retry-After` behind it ([decision 0063](docs/decisions/0063-error-answers-are-problem-json.md)).
+- atoom v0.37.0 (before: v0.27.1), one version for every atoom module, and `cedar-go` v1.9.5 (before: v1.9.3), which atoom requires. Not breaking: no flag, store item, key, sealed format or audit record of session changes, and nothing stored has to be rewritten. A deployment that runs atoom's drivers as processes of their own over a socket may move them to 0.37.0; the off-node proof runs the 0.37.0 store and key driver images. Since 0.31.0 atoom releases no executable of its own for AWS KMS, DynamoDB, AppConfig or SQS (the program `atoom-aws` serves them); session links those libraries in its process, so only a deployment that ran one of them beside session is affected.
 
 ## v0.9.0 - 2026-12-28
 
