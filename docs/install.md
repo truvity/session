@@ -114,7 +114,7 @@ helm upgrade --install session oci://ghcr.io/truvity/charts/session --version X.
 
 It installs the service (two replicas), `session mint` as a CronJob every hour and as a Job at install, two ServiceAccounts (one that serves, one that makes keys), NetworkPolicies and a PodDisruptionBudget. It installs no store, database, key service, issuer or audit writer, and makes no cloud key, role or table. It makes no route and no policy of your gateway: you route `/_session/` to its Service and point the proxy's check at it.
 
-You must say: `store.type`, `keys.rootInstallation`, `keys.wrapping`, `keys.root.driver`, `audit.transport`, a source of the site file (`config.*`) and who the proxy is (`networkPolicy.proxyFrom`). [charts/testdata](../charts/testdata) has an example for DynamoDB, PostgreSQL and drivers over sockets, and [values.yaml](../charts/session/values.yaml) says what each value is. A misspelled value fails the install.
+You must say: `store.type`, `keys.rootInstallation`, `keys.wrapping`, `keys.root.driver`, `audit.transport`, a source of the site file (`config.*`) and who the proxy is (`networkPolicy.proxyFrom`). [charts/testdata](../charts/testdata) holds the inputs of the chart's render tests for DynamoDB, PostgreSQL and drivers over sockets. Its driver images and arguments are placeholders that do not run; for a working set of sidecars see [the trial below](#a-trial-with-the-software-key-driver). [values.yaml](../charts/session/values.yaml) says what each value is. A misspelled value fails the install.
 
 - The nodes need no swap: `serve` and `mint` lock their memory, and the chart adds no capability.
 - Kubernetes 1.30 or newer (native sidecars, and the wait before a stop).
@@ -123,11 +123,120 @@ You must say: `store.type`, `keys.rootInstallation`, `keys.wrapping`, `keys.root
 - With `keys.wrapping: software`, every replica must mount the same claim: make it `ReadWriteMany`, and prepare it before the install (writable by uid 65532, not setgid). The chart adds no step that prepares it, and refuses an `fsGroup` with it.
 - After `session ring revoke`, make a new pair at once: `kubectl create job --from=cronjob/<name>-mint mint-now`. Until then sign-in and the identity header answer 503.
 
-A store, key or audit driver as a sidecar (`store.type: socket`, `keys.*: socket`, `audit.transport: socket`) is a container you describe, its image by digest, sharing a volume for the socket with session. The store sidecar has a default image; a key sidecar and the audit sidecar have none. You always give the arguments of the store and key drivers. A software (file) key driver that holds the root is atoom's lab mode, for development only; a driver that keeps keys in files needs a state volume that all replicas share. The pod runs as uid 65532; a driver that runs as another user needs `--allow-uid 65532` or `--socket-gid`. **The driver's atoom version must be session's** (the version of the atoom modules in [go.mod](../go.mod)): before atoom 1.0 nothing but the key and seal contracts is promised to stay compatible.
+A store, key or audit driver as a sidecar (`store.type: socket`, `keys.*: socket`, `audit.transport: socket`) is a container you describe, its image by digest, sharing a volume for the socket with session. The store sidecar has a default image; a key sidecar and the audit sidecar have none. You always give the arguments of the store and key drivers. The pod runs as uid 65532; a driver that runs as another user needs `--allow-uid 65532` or `--socket-gid`. **The driver's atoom version must be session's** (the version of the atoom modules in [go.mod](../go.mod)): before atoom 1.0 nothing but the key and seal contracts is promised to stay compatible.
 
-The pod has no `fsGroup` by default: with one, volumes are setgid, which atoom 0.37.0's file key driver refuses. A claim for key files must be writable by uid 65532.
+The rqlite store driver, the default image, needs its server and namespace beside the socket:
+
+```yaml
+store:
+  type: socket
+  socket:
+    sidecar:
+      args: [serve, --socket, /run/session/store/store.sock, --rqlite-url, "http://rqlite:4001", --namespace, durable]
+```
+
+A key driver that keeps keys in files needs state that all replicas share. **The driver of `serve` and the driver of `mint` must each have a state directory of its own**, on one volume or two: a driver does not start on a directory that holds a key of a purpose it does not declare. The pod has no `fsGroup` by default: with one, volumes are setgid, which atoom 0.37.0's file key driver refuses. A claim for key files must be writable by uid 65532.
 
 To run a build of `master`, install from the git tree and set `images.session.tag` and `images.session.digest` to that image.
+
+### A trial with the software key driver
+
+**Development only.** The software key driver with `--lab-root` keeps the root in a plain file: whoever can read the volume has the root. Do not use it for a real installation.
+
+The example is one site, `docs`, in the namespace `session`, with a release named `session`. The root is made by hand, before the first install: without it `mint` fails with `the root layer of the key port did not serve the call`, and the pods restart in a loop.
+
+**1. The purposes of each driver.** `session purposes` writes them. The image runs `session`, so it can be run from there:
+
+```sh
+docker run --rm ghcr.io/truvity/session:X.Y.Z purposes --site docs --root-for serve > purposes-serve.json
+docker run --rm ghcr.io/truvity/session:X.Y.Z purposes --site docs --root-for mint > purposes-mint.json
+kubectl -n session create configmap purposes-serve --from-file=purposes.json=purposes-serve.json
+kubectl -n session create configmap purposes-mint --from-file=purposes.json=purposes-mint.json
+```
+
+With several sites, or an `--installation`, give the same flags here as `serve` has; the root is then `root-<installation>`, not `root-<site>`.
+
+**2. The volume and the root.** The root is made once, in the directory of `mint`'s driver, and copied to the directory of `serve`'s driver. Save this as `root.yaml`, put the key driver's image (`atoom_key_software_image` in the [Justfile](../Justfile)) where it says `KEY_DRIVER_IMAGE`, and apply it with `kubectl -n session apply -f root.yaml`:
+
+```yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: session-keys}
+spec:
+  accessModes: [ReadWriteOnce]   # ReadWriteMany when the pods run on more than one node
+  resources: {requests: {storage: 64Mi}}
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: session-root}
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      securityContext: {runAsUser: 65532, runAsGroup: 65532}
+      initContainers:
+        - name: root
+          image: KEY_DRIVER_IMAGE
+          args: [root-version, --state-dir, /var/lib/atoom-keys/mint, --purposes, /etc/atoom/purposes.json, --purpose, root-docs]
+          volumeMounts: [{name: keys, mountPath: /var/lib/atoom-keys}, {name: purposes, mountPath: /etc/atoom}]
+      containers:
+        - name: copy
+          image: busybox:1.37
+          command: [sh, -ec, "umask 077; mkdir -p /keys/serve; cp /keys/mint/root-docs.root /keys/serve/"]
+          volumeMounts: [{name: keys, mountPath: /keys}]
+      volumes:
+        - {name: keys, persistentVolumeClaim: {claimName: session-keys}}
+        - {name: purposes, configMap: {name: purposes-mint}}
+```
+
+Wait for it (`kubectl -n session wait --for=condition=complete job/session-root`). Run it once: it is not part of an upgrade. The claim has to be writable by uid 65532 and not setgid; prepare it first when your storage class does not give that.
+
+**3. The values.** Add them to the site file, the store and the rest of your values. `KEY_DRIVER_IMAGE` is the same image as above:
+
+```yaml
+keys:
+  rootInstallation: lab/session
+  wrapping: socket
+  root: {driver: socket}
+  socket:
+    serveSidecar:
+      image: KEY_DRIVER_IMAGE
+      args: [serve, --lab-root, --socket, /run/session/key/key.sock, --state-dir, /var/lib/atoom-keys/serve, --purposes, /etc/atoom/purposes.json]
+      volumeMounts: [{name: keys, mountPath: /var/lib/atoom-keys}, {name: purposes-serve, mountPath: /etc/atoom}]
+    mintSidecar:
+      image: KEY_DRIVER_IMAGE
+      args: [serve, --lab-root, --socket, /run/session/key/key.sock, --state-dir, /var/lib/atoom-keys/mint, --purposes, /etc/atoom/purposes.json]
+      volumeMounts: [{name: keys, mountPath: /var/lib/atoom-keys}, {name: purposes-mint, mountPath: /etc/atoom}]
+audit: {transport: stdout}   # development only: it reaches no audit writer
+extraVolumes:
+  - {name: keys, persistentVolumeClaim: {claimName: session-keys}}
+  - {name: purposes-serve, configMap: {name: purposes-serve}}
+mint:
+  extraVolumes:              # the mint pods only
+    - {name: purposes-mint, configMap: {name: purposes-mint}}
+```
+
+A `mint` container that only says its socket is missing means its key sidecar did not start: read the sidecar's log (`kubectl logs POD -c key`).
+
+### An issuer with a private CA
+
+`serve` reads the issuer over TLS. For a CA of your own, mount it from a ConfigMap (here `issuer-ca`, with the key `ca.crt`) and name it in `SSL_CERT_FILE`. Add these to `extraVolumes` beside what is there:
+
+```yaml
+extraVolumes:
+  - {name: issuer-ca, configMap: {name: issuer-ca}}
+extraVolumeMounts: [{name: issuer-ca, mountPath: /etc/issuer-ca, readOnly: true}]
+extraEnv: [{name: SSL_CERT_FILE, value: /etc/issuer-ca/ca.crt}]
+```
+
+### When the first mint has failed
+
+The Job that runs `mint` at install is made again only when its pods' spec or the documents change. A `helm upgrade` that changes neither does not run it again. After you have fixed the cause, start one from the CronJob:
+
+```sh
+kubectl -n session create job --from=cronjob/session-mint mint-now
+```
 
 ## Envoy
 
