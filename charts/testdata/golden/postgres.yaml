@@ -188,7 +188,6 @@ spec:
         runAsNonRoot: true
         runAsUser: 65532
         runAsGroup: 65532
-        fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -256,12 +255,12 @@ spec:
         - name: postgres
           secret:
             secretName: session-postgres
-            defaultMode: 0440
+            defaultMode: 0444
             items: [{key: dsn, path: dsn}]
         - name: nats-creds
           secret:
             secretName: session-nats
-            defaultMode: 0440
+            defaultMode: 0444
             items: [{key: creds, path: file}]
 
 ---
@@ -271,7 +270,7 @@ spec:
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: session-mint-first-84bb0d24
+  name: session-mint-first-4a57fc55
   labels:
     app.kubernetes.io/name: session
     app.kubernetes.io/instance: session
@@ -300,7 +299,6 @@ spec:
         runAsNonRoot: true
         runAsUser: 65532
         runAsGroup: 65532
-        fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -340,7 +338,7 @@ spec:
         - name: postgres
           secret:
             secretName: session-postgres
-            defaultMode: 0440
+            defaultMode: 0444
             items: [{key: dsn, path: dsn}]
 
 ---
@@ -389,7 +387,6 @@ spec:
             runAsNonRoot: true
             runAsUser: 65532
             runAsGroup: 65532
-            fsGroup: 65532
             seccompProfile:
               type: RuntimeDefault
           containers:
@@ -429,5 +426,5 @@ spec:
             - name: postgres
               secret:
                 secretName: session-postgres
-                defaultMode: 0440
+                defaultMode: 0444
                 items: [{key: dsn, path: dsn}]
