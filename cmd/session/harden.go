@@ -4,8 +4,11 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"atoom.id/common/harden"
+
+	"github.com/truvity/session/internal/atoomx"
 )
 
 // The process hardening of atoom's record 0049 (atoom.id/common/harden): a process that holds keys, or opens them,
@@ -14,10 +17,11 @@ import (
 // (atoom's record 0049 asks for the first thing in main; the flags are the only thing that comes first, and they read nothing). A
 // step that fails stops the start with a non-zero status.
 //
-// No step is skipped: every one is tried everywhere. There is one exception, atoom's record 0085 (decision 0065): AWS Lambda
+// No step is skipped: every one is tried everywhere. There is one exception, atoom's record 0085 (decision 0066): AWS Lambda
 // refuses the step "dumpable" with EPERM, and `serve` and `authorizer` go on without it when they run on Lambda and have
 // --allow-memory-read-by-same-user, which is off by default. Then every other process of the function, every extension included,
-// can read what the process holds. The other three steps stay required.
+// can read what the process holds. The other three steps stay required. A start that went on without the step opens no key on the
+// software driver (refuseSoftwareKeys): its keys last long. `mint`, `ring` and `site erase` accept the flag and ignore it.
 //
 // The two variables are the seams of the tests: a test must not harden the process that runs it.
 var (
@@ -30,12 +34,12 @@ var (
 // watcher calls when the process runs without a memory lock and swap appears (the process then exits with status 70 right after
 // the hook returns or a few seconds later). It is registered before the steps run, so that no window is open without it. The error
 // of a failed step is returned as it is, behind a message that says the command did not start. A start with a step missing is
-// logged as a warning that names it.
-func hardenStart(cmd string, o harden.Options, onSwapLoss func(reason error)) error {
+// logged as a warning that names it. The report says which steps are missing.
+func hardenStart(cmd string, o harden.Options, onSwapLoss func(reason error)) (harden.Report, error) {
 	hardenOnSwapLoss(onSwapLoss)
 	r, err := hardenProcess(o)
 	if err != nil {
-		return fmt.Errorf("%s: the process cannot be hardened, so it does not start (atoom record 0049): %w", cmd, err)
+		return r, fmt.Errorf("%s: the process cannot be hardened, so it does not start (atoom record 0049): %w", cmd, err)
 	}
 	level := slog.LevelInfo
 	if len(r.Missing) > 0 {
@@ -43,5 +47,22 @@ func hardenStart(cmd string, o harden.Options, onSwapLoss func(reason error)) er
 	}
 	slog.Log(context.Background(), level, "process hardened", "command", cmd, "steps", r.String(), "missing", r.Missing,
 		"memory", r.MemoryPath)
-	return nil
+	return r, nil
+}
+
+// refuseSoftwareKeys refuses a start whose process is not closed to its user when a key it would open is on the software driver,
+// named by --key or by default (atoom's record 0085: a program whose keys last long does not offer the setting). It is asked
+// before any key is opened. A key on a driver over a socket is in that driver's process, which hardens itself.
+func refuseSoftwareKeys(slots []atoomx.KeySlot, choices map[string]atoomx.KeyChoice) error {
+	var on []string
+	for _, k := range slots {
+		if c, named := choices[k.Declaration.Name]; !named || c.Driver == atoomx.DriverSoftware {
+			on = append(on, k.Declaration.Name)
+		}
+	}
+	if len(on) == 0 {
+		return nil
+	}
+	return fmt.Errorf("--%s: this process is not closed to its user, so it opens no key on the software driver, and these are on it: %s "+
+		"(a slot that --key does not name is on software): put each on AWS KMS with --key SLOT=awskms", harden.AllowFlag, strings.Join(on, ", "))
 }

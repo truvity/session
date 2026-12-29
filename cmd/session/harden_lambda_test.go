@@ -16,7 +16,7 @@ import (
 	"github.com/truvity/session/internal/refusedumpable"
 )
 
-// The one step that AWS Lambda refuses (decision 0065), met for real: a child of this test takes a seccomp filter that makes the
+// The one step that AWS Lambda refuses (decision 0066), met for real: a child of this test takes a seccomp filter that makes the
 // kernel answer EPERM to PR_SET_DUMPABLE, and runs `serve` or `authorizer` with the hardening as it is. Only the build of the app
 // is replaced. The Lambda variables are set as the runtime sets them: nothing else says that a process is on Lambda.
 
@@ -89,8 +89,7 @@ func TestTheStepThatLambdaRefuses(t *testing.T) {
 			// Accepted. The steps after it are real too: on a host with swap, where the child may not lock its memory, the start
 			// ends at the memory step, which the flag does not accept.
 			if strings.Contains(out, "STEP "+harden.StepMemoryLock+"\n") {
-				t.Logf("dumpable was accepted; this host refuses the memory step, so the start line is not checked:\n%s", out)
-				return
+				t.Skipf("dumpable was accepted, and this host refuses the memory step, so the start is not checked:\n%s", out)
 			}
 			for _, want := range []string{"the build was reached", "process hardened", "MISSING " + harden.StepDumpable} {
 				if !strings.Contains(out, want) {

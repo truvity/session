@@ -1,5 +1,5 @@
 // Package refusedumpable is for tests only: it makes the kernel refuse PR_SET_DUMPABLE and PR_GET_DUMPABLE with EPERM to this
-// process and everything it starts, as AWS Lambda does (decision 0065). It is a seccomp filter that only takes away, so it needs no
+// process and everything it starts, as AWS Lambda does (decision 0066). It is a seccomp filter that only takes away, so it needs no
 // privilege. The program that is tested is not changed or faked: the refusal it meets is the kernel's.
 package refusedumpable
 

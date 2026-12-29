@@ -10,7 +10,7 @@ The packaging of the two functions behind an API Gateway: the zips, their settin
 
 `session serve` and `session authorizer` harden their process before they read anything (atoom's `common/harden`, [0052](decisions/0052-session-moves-to-wrapped-signing-rings-under-one-root-key-per-installation.md)), and a failed step ends the start. atoom's documentation of the package records a measurement on Lambda (arm64, `provided.al2023`): `prctl(PR_SET_DUMPABLE)` is refused with `EPERM`. Without a setting, both functions therefore refuse to start there.
 
-`--allow-memory-read-by-same-user` accepts that one refusal ([0065](decisions/0065-on-lambda-the-one-refused-hardening-step-may-be-accepted.md)). It is off by default, and `lambda/functions.json` does not set it. To turn it on, add it to `SESSION_FLAGS` of both functions:
+`--allow-memory-read-by-same-user` accepts that one refusal ([0066](decisions/0066-on-lambda-the-one-refused-hardening-step-may-be-accepted.md)). It is off by default, and `lambda/functions.json` does not set it. To turn it on, add it to `SESSION_FLAGS` of both functions:
 
 ```json
 "SESSION_FLAGS": "--config-dir /opt/session ... --allow-memory-read-by-same-user"
@@ -18,7 +18,7 @@ The packaging of the two functions behind an API Gateway: the zips, their settin
 
 Every step is still tried. The flag accepts only the step `dumpable`, only with `EPERM`, and only on Lambda; the core limit, the debug endpoints and the memory out of swap stay required. The start line is then a warning with `"missing":["dumpable"]`.
 
-**What you accept with it: every other process in the function, every extension included, can read the opened keys** — and the rest of what `session` has in memory while it serves, the tokens and cookies of requests among it. So:
+**What you accept with it: every other process in the function, every extension included, can read the opened keys** — and the rest of what `session` has in memory while it serves, the tokens and cookies of requests among it. An extension also has the function's execution role ([AWS Lambda's extensions documentation](https://docs.aws.amazon.com/lambda/latest/dg/lambda-extensions.html)), so it can make the KMS and store calls itself: KMS keeps key material from being copied, not from being used. What controls this is the list of layers together with a role that has the least privilege: give each function only the calls `session` makes, on its own keys, table and queue. So:
 
 - **The function carries only the extensions `session` itself names.** That is one: the Lambda Web Adapter 1.1.0, in the sign-in function, taken from the image that [`lambda/web-adapter.image`](../lambda/web-adapter.image) pins by digest (its checksum):
 
@@ -29,7 +29,7 @@ Every step is still tried. The flag accepts only the step `dumpable`, only with 
 
   The authorizer has no extension.
 - **No monitoring agent, tracing layer or other extension is added later**, by hand or by account-wide tooling. `session` cannot see or prevent one: control the functions' layers where you control the account.
-- **The flag is meant for short-lived keys that are made again**, such as the daily signing pairs that `session mint` makes. Keep the root and the wrapping key on KMS (`--root-key awskms`, `--key wrapping=awskms`), where they never enter the process; do not use a software key.
+- **The flag is meant for short-lived keys that are made again**, such as the daily signing pairs that `session mint` makes. Keep the root and the wrapping key on KMS (`--root-key awskms`, `--key wrapping=awskms`), where they never enter the process. When the step was refused and accepted, a start with any key slot on the software driver, named or by default, is refused. A driver over `--key-socket` is a process of its own that `session` cannot judge: do not put a long-lived software key behind it.
 
 ## What the emulator shows
 
