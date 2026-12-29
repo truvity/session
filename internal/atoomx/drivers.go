@@ -1,6 +1,12 @@
 package atoomx
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+
 	"atoom.id/common/call"
 	"atoom.id/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
 	"atoom.id/key/purpose"
@@ -39,7 +45,31 @@ type Keys struct {
 // nothing of the installation it runs in (atoom 0.7.0): a deployment that must not hold keys in files puts its purposes on AWS KMS
 // (--key PURPOSE=awskms), and then this driver is not mounted.
 func SoftwareKeys(stateDir string, purposes []purpose.Declaration) (*Keys, error) {
-	svc, err := software.New(software.Options{StateDir: stateDir, Purposes: purposes})
+	return softwareKeys(stateDir, purposes, false)
+}
+
+// labRootExt is the ending of the file of a lab root in the state directory of key/software, which does not export it. A test
+// holds it: a start on an existing root must not add a version.
+const labRootExt = ".root"
+
+// makeLabRoot makes the root key set of the lab root's purpose when the state directory has no file of it. An existing one is
+// left as it is, and the driver checks it when it opens.
+func makeLabRoot(stateDir string, purposes []purpose.Declaration, name string) error {
+	_, err := os.Lstat(filepath.Join(stateDir, name+labRootExt))
+	switch {
+	case err == nil:
+		return nil
+	case !errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("lab root: %w", err)
+	}
+	if _, err := software.AddRootVersion(stateDir, purposes, name); err != nil {
+		return fmt.Errorf("lab root: %w", err)
+	}
+	return nil
+}
+
+func softwareKeys(stateDir string, purposes []purpose.Declaration, labRoot bool) (*Keys, error) {
+	svc, err := software.New(software.Options{StateDir: stateDir, Purposes: purposes, LabRoot: labRoot})
 	if err != nil {
 		return nil, err
 	}
