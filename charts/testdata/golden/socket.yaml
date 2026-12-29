@@ -195,7 +195,7 @@ spec:
           - serve
           - --socket
           - /run/session/store/store.sock
-          image: ghcr.io/opwerm/atoom-store-rqlite:0.37.0@sha256:a593e87d83833251e165a2a38572f5561431e5957a2855280a39600c9039b0c9
+          image: example.com/store-driver:1@sha256:0000000000000000000000000000000000000000000000000000000000000000
           name: store
           restartPolicy: Always
           securityContext:
@@ -310,7 +310,7 @@ spec:
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: session-mint-first-99b6c7e5
+  name: session-mint-first-8d26b613
   labels:
     app.kubernetes.io/name: session
     app.kubernetes.io/instance: session
@@ -346,7 +346,7 @@ spec:
           - serve
           - --socket
           - /run/session/store/store.sock
-          image: ghcr.io/opwerm/atoom-store-rqlite:0.37.0@sha256:a593e87d83833251e165a2a38572f5561431e5957a2855280a39600c9039b0c9
+          image: example.com/store-driver:1@sha256:0000000000000000000000000000000000000000000000000000000000000000
           name: store
           restartPolicy: Always
           securityContext:
@@ -468,7 +468,7 @@ spec:
               - serve
               - --socket
               - /run/session/store/store.sock
-              image: ghcr.io/opwerm/atoom-store-rqlite:0.37.0@sha256:a593e87d83833251e165a2a38572f5561431e5957a2855280a39600c9039b0c9
+              image: example.com/store-driver:1@sha256:0000000000000000000000000000000000000000000000000000000000000000
               name: store
               restartPolicy: Always
               securityContext:

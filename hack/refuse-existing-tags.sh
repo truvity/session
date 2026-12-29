@@ -9,8 +9,13 @@ tag=$1
 shift
 for image in "$@"; do
     ref="ghcr.io/truvity/$image:$tag"
-    if docker manifest inspect "$ref" >/dev/null 2>&1; then
+    if out=$(docker manifest inspect "$ref" 2>&1); then
         echo "image: $ref is already in the registry; a tag is never moved" >&2
+        exit 1
+    fi
+    # Only the registry's own "manifest unknown" says the tag is free: a refused login, a limit or an outage says nothing.
+    if [[ "$out" != *"manifest unknown"* ]]; then
+        echo "image: cannot tell whether $ref is in the registry: $out" >&2
         exit 1
     fi
 done

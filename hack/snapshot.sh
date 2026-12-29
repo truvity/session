@@ -9,6 +9,8 @@
 #
 #   IMAGE_REPO   the namespace the images go to; unset is a registry of this run
 #   IMAGE_TAG    default snapshot-<12 of the commit>
+#   SNAPSHOT_IMAGES_ONLY=true   stop after the images and the check of their architectures: no release files, no chart.
+#                               image.yaml sets it, so nothing else runs beside its login to the registry.
 #
 # `--skip=validate` lets a commit that is not a tag be built. NEVER `--snapshot`: it pushes nothing, and then there is no
 # digest to put into the chart.
@@ -40,7 +42,10 @@ export KO_DOCKER_REPO="$IMAGE_REPO"
 step "the images, built and pushed to ${IMAGE_REPO} as ${IMAGE_TAG}"
 # No Docker daemon for GoReleaser: ko takes a base image that the daemon already holds, which is of one platform, in place of the
 # pinned index, and then publishes an image of that platform alone.
-SNAPSHOT_DOCKER_HOST="${DOCKER_HOST:-}" DOCKER_HOST=unix:///nonexistent goreleaser release --clean --skip=validate,announce
+skip=validate,announce
+# `before` is the hook that builds the release's files (hack/release-assets.sh); `archive` packs them.
+[ "${SNAPSHOT_IMAGES_ONLY:-}" != true ] || skip="$skip,before,archive"
+SNAPSHOT_DOCKER_HOST="${DOCKER_HOST:-}" DOCKER_HOST=unix:///nonexistent goreleaser release --clean --skip="$skip"
 
 step "every image is of both architectures"
 jq -r '.[] | select(.type == "Docker Manifest") | .name' dist/artifacts.json | while read -r ref; do
@@ -48,6 +53,8 @@ jq -r '.[] | select(.type == "Docker Manifest") | .name' dist/artifacts.json | w
     [ "$got" = "linux/amd64 linux/arm64" ] || { echo "snapshot: $ref is of [$got], not of linux/amd64 and linux/arm64" >&2; exit 1; }
     echo "$ref: $got"
 done
+
+[ "${SNAPSHOT_IMAGES_ONLY:-}" != true ] || exit 0
 
 step "the chart, packaged from what was just pushed"
 rm -rf dist/charts
