@@ -43,7 +43,7 @@ The rest of this guide is the AWS KMS root. The [test machine](#a-test-machine-w
 | File | Installed as | What it is |
 | --- | --- | --- |
 | [systemd/session.service](../deploy/one-machine/systemd/session.service) | `/etc/systemd/system/` | `session serve` as the user `session` |
-| [systemd/session-mint.service](../deploy/one-machine/systemd/session-mint.service), [.timer](../deploy/one-machine/systemd/session-mint.timer) | `/etc/systemd/system/` | `session mint` as the user `session-mint`, at boot and every hour |
+| [systemd/session-mint.service](../deploy/one-machine/systemd/session-mint.service), [.timer](../deploy/one-machine/systemd/session-mint.timer) | `/etc/systemd/system/` | `session mint` as the user `session-mint`, 30 seconds after boot and every hour |
 | [sysusers.conf](../deploy/one-machine/sysusers.conf) | `/etc/sysusers.d/session.conf` | The two users |
 | [etc/session/common.env](../deploy/one-machine/etc/session/common.env) | `/etc/session/`, 0644 | The flags both commands share. No secret |
 | [etc/session/serve.env](../deploy/one-machine/etc/session/serve.env), [mint.env](../deploy/one-machine/etc/session/mint.env) | `/etc/session/`, 0600 root | The listeners and audit flags of `serve`, and each command's own AWS identity |
@@ -60,7 +60,7 @@ All commands run as root, from the root of this repository.
 The users and the units:
 
 ```
-install -m 0644 deploy/one-machine/sysusers.conf /etc/sysusers.d/session.conf
+install -D -m 0644 deploy/one-machine/sysusers.conf /etc/sysusers.d/session.conf
 systemd-sysusers
 install -m 0644 deploy/one-machine/systemd/session.service deploy/one-machine/systemd/session-mint.service \
   deploy/one-machine/systemd/session-mint.timer /etc/systemd/system/
@@ -86,31 +86,51 @@ runuser -u postgres -- createdb -O session session
 hba=$(runuser -u postgres -- psql -Atc 'show hba_file')
 ident=$(runuser -u postgres -- psql -Atc 'show ident_file')
 cat deploy/one-machine/postgresql/pg_ident.conf >>"$ident"
-cat deploy/one-machine/postgresql/pg_hba.conf "$hba" >/tmp/pg_hba.new
-cat /tmp/pg_hba.new >"$hba"
-rm /tmp/pg_hba.new
+new=$(mktemp) && cat deploy/one-machine/postgresql/pg_hba.conf "$hba" >"$new" && cat "$new" >"$hba" && rm "$new"
 runuser -u postgres -- psql -qc 'select pg_reload_conf()'
 ```
 
 `session` makes its tables at the first start. Leave `fsync` on.
 
+### What the two users share
+
+The two OS users keep the AWS identities apart. They do **not** keep the database apart: both are the one role `session`, which owns every table. A compromised `session-mint` cannot open the sealed session records (it has no wrapping key, and its identity may not decrypt), but it can change everything `session` stores. Protect `session-mint` and the database as well as `serve`: treat write access to the database as control of the whole installation.
+
 Then edit:
 
 - `/etc/session/site/site.jws`: your site, host and issuer. Check it with `session check --site /etc/session/site/site.jws`.
 - `/etc/session/common.env`: `--root-installation`, exactly as your KMS key policy pins it.
-- `/etc/session/serve.env` and `mint.env`: the region and the two identities, and in `serve.env` your audit transport.
+- `/etc/session/serve.env` and `mint.env`: the region and the two identities, and in `serve.env` your [audit transport](#audit), before anyone signs in.
+
+## Audit
+
+session does not store its security-audit records. `serve` sends each one to a transport, and an audit writer ([truvity/audit](https://github.com/truvity/audit)) reads them from it and keeps them. Neither is part of this shape: you run them, on this machine or elsewhere. `session mint` sends none.
+
+| In `serve.env` | What you have to run |
+| --- | --- |
+| `--audit-nats URL --audit-nats-stream AUDIT --audit-nats-subject audit.session` (the file as it comes) | A NATS server with JetStream, a stream that captures the subject (session creates none), and the writer as its consumer. On the loopback, require a token (`--audit-nats-token-file`), or every local user can publish records |
+| `--audit-socket DIR/emit.sock` | atoom's `transport-spool` driver in front of the writer |
+| `--audit-sqs QUEUE_URL` | An SQS FIFO queue that `serve`'s identity may send to, and the writer as its consumer |
+| `--audit-stdout` | Nothing. The records are lines in the journal, no writer gets them: for development and tests |
+
+**Without a working transport nobody can sign in, and nothing at the start says so.** `serve` starts with no NATS server at the address and `/healthz` answers 200. Then:
+
+- **every sign-in is answered 503** and no session is made: a sign-in completes only after its record is accepted;
+- every other record (sign-out, back-channel logout, a refused request, a token exchange, a failed refresh, a bearer, a key change) is sent once, with at most a second of waiting, and **is lost** when that fails. The request goes on as if it had been recorded. Nothing is queued in session.
+
+Watch `session_audit_dropped_total` on `http://127.0.0.1:9090/metrics`, and after the first start sign in once and see the record arrive at the writer. A later record that gets through carries the number lost since the process started; a restart forgets it.
 
 ## Start: mint first
 
 ```
-systemctl start session-mint.service && journalctl -u session-mint.service -n 20
+systemctl start session-mint.service; journalctl -u session-mint.service -n 20
 systemctl enable --now session-mint.timer session.service
-curl -f http://127.0.0.1:9090/healthz
+curl -f --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:9090/healthz
 ```
 
 The first mint of an installation is a custody step ([key-rotation.md](key-rotation.md#moving-a-running-site-off-the-slots)). It prints a `minted` line for each ring. `serve` does not start before it has run, and says so. It also does not start while the issuer or the database does not answer; systemd tries again every 10 seconds.
 
-Watch the age of the last successful mint: a minter that fails for a day leaves `serve` with nothing to sign with.
+The timer runs `mint` 30 seconds after a boot and then on every hour, with no random delay. Watch the age of the last successful mint: a minter that fails for a day leaves `serve` with nothing to sign with.
 
 To see the rings, run `session ring show` as `serve` runs:
 
@@ -128,14 +148,55 @@ session is not a reverse proxy. The proxy ends TLS, sends `/_session/` to sessio
 
 With nginx, set `--check-grpc=` in `serve.env` in place of `--check-grpc 127.0.0.1:9001`.
 
-## What stays on the disk
+## Losing the database
 
-With the AWS KMS root, a copy of the disk holds:
+The database holds the sessions **and the signing rings**. If it is lost or emptied, everybody is signed out, and `serve` signs nothing and cannot start until new generations are made: make the role and the database again (above), then
 
-- the two AWS identities in `serve.env` and `mint.env`. Revoke them at AWS if the machine or a copy is lost. The root key itself never leaves KMS;
-- the **wrapping key**, a file in `/var/lib/session/keys`, and the database it protects. To keep no key on the disk, make an `ECC_NIST_P384` key agreement key under `alias/session/<site>/wrapping`, add `--key wrapping=awskms` to `SESSION_SERVE_FLAGS`, and give `serve`'s identity the calls of [key-rotation.md](key-rotation.md#what-the-deployment-provides).
+```
+systemctl start session-mint.service
+systemctl restart session.service
+```
 
-The database holds sessions, which are short-lived. Losing it or the wrapping key signs everybody out.
+## A stolen disk, or a copy of it
+
+With the AWS KMS root, a disk, a backup or a snapshot of the machine holds:
+
+- the two AWS identities in `serve.env` and `mint.env`. The root key itself never leaves KMS;
+- the database, with the sessions and the wrapped signing pairs;
+- the **wrapping key**, a file in `/var/lib/session/keys`, which opens what the database seals. To keep no key on the disk, make an `ECC_NIST_P384` key agreement key under `alias/session/<site>/wrapping`, add `--key wrapping=awskms` to `SESSION_SERVE_FLAGS`, and give `serve`'s identity the calls of [key-rotation.md](key-rotation.md#what-the-deployment-provides).
+
+**Until you revoke the two AWS identities, the thief can unwrap the signing pairs** in the copy, and sign as your site. A pair that was unwrapped stays usable as long as your key set publishes it, so all of these steps are needed, in this order:
+
+1. Deactivate both identities at AWS, make new ones and put them in `serve.env` and `mint.env`.
+2. Revoke **every** kid that `ring show` lists, the ones not yet active too, then mint ([key-rotation.md](key-rotation.md#a-compromise)). For each kid:
+
+   ```
+   sh -c 'set -a; . /etc/session/common.env; . /etc/session/serve.env; set +a; set -f
+     exec runuser -u session -- /usr/local/bin/session ring revoke --purpose "$1" --kid "$2" $SESSION_FLAGS $SESSION_SERVE_FLAGS' \
+     revoke identity-header KID
+   ```
+
+   and the same with `client-assertion`. Then `systemctl start session-mint.service`.
+3. End every session. There is no command for that, so stop `serve`, drop session's tables and the wrapping key file, mint and start. This removes the rings too, and `mint` makes new pairs:
+
+   ```
+   systemctl stop session.service
+   ```
+
+   <!-- check: end-sessions -->
+   ```
+   runuser -u postgres -- psql -d session -qc 'DROP SCHEMA atoom_store CASCADE'
+   rm -f /var/lib/session/keys/*.p8
+   ```
+
+   ```
+   systemctl start session-mint.service
+   systemctl start session.service
+   ```
+
+4. End the sessions at your issuer as well: the copy holds their tokens, sealed under a key the thief may have.
+
+Apps and issuers may keep a copy of the key set for 5 minutes (`max-age`).
 
 ## Hardening
 
@@ -179,13 +240,13 @@ Then [mint first](#start-mint-first).
 `just test-one-machine`, a job of CI:
 
 - `systemd-analyze verify` of the units and drop-ins, and an exposure score of at most 1.5 (`systemd-analyze security --offline`);
-- in containers: the two marked command blocks above, as written; peer authentication for both users; the `ExecStart` lines with the environment files; `serve` refusing to start before the first mint; `mint`, `serve` and `ring show`; a browser's request through the nginx example sent to the issuer; and the two key drivers of the test machine.
+- in containers: the three marked command blocks above, as written; peer authentication for both users; the `ExecStart` lines with the environment files; `serve` refusing to start before the first mint; `mint`, `serve`, `ring show` and `ring revoke`; `serve` refusing to start on an emptied database until the next mint; a browser's request through the nginx example sent to the issuer; and the two key drivers of the test machine.
 
 It does **not** check:
 
 - the units running under systemd: no sandbox setting of them has been applied to a running session by CI;
 - AWS KMS, its key policy, or `--key wrapping=awskms`: an emulator holds the root;
-- a sign-in against a real issuer (`just test-conformance` does that, not with these files), an audit writer, or Envoy with these files;
+- a sign-in against a real issuer (`just test-conformance` does that, not with these files), any audit transport or writer (`--audit-stdout` stands in), or Envoy with these files;
 - the command blocks that are not marked, `systemd-sysusers` and `systemd-run` among them.
 
 Try the first start on a test machine before you rely on it, and look at `journalctl -u session -u session-mint` for a refusal by the sandbox.
