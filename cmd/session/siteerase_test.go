@@ -42,7 +42,7 @@ func erasable(t *testing.T, sites ...string) *eraseStand {
 		t.Fatal(err)
 	}
 	prev := openStore
-	openStore = func(aws.Config, serveFlags) (*atoomx.Store, error) {
+	openStore = func(context.Context, aws.Config, serveFlags) (*atoomx.Store, error) {
 		items, stop := st.mem.Client()
 		return &atoomx.Store{Items: items, Stop: stop}, nil
 	}

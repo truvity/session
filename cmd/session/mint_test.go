@@ -45,7 +45,7 @@ func newMintStand(t *testing.T, files map[string]string, extra ...string) *mintS
 	}
 	mem := storetest.New(nil)
 	prev := openStore
-	openStore = func(aws.Config, serveFlags) (*atoomx.Store, error) {
+	openStore = func(context.Context, aws.Config, serveFlags) (*atoomx.Store, error) {
 		items, stop := mem.Client()
 		return &atoomx.Store{Items: items, Stop: stop}, nil
 	}

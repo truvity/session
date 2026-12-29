@@ -101,6 +101,9 @@ func ring(args []string, w io.Writer) error {
 	if err := f.wrappedRequired(); err != nil {
 		return err
 	}
+	if err := f.refuseMemoryStore("session ring"); err != nil {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	a := &app{f: f}

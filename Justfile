@@ -28,7 +28,7 @@ default:
     @just --list
 
 # Everything CI runs.
-check: lint check-catalogue build test test-dynamodb test-nats test-keycloak test-sluis-v1 test-envoy test-nginx test-conformance test-oidf test-socket-drivers test-stack vuln
+check: lint check-catalogue build test test-dynamodb test-postgres test-nats test-keycloak test-sluis-v1 test-envoy test-nginx test-conformance test-oidf test-socket-drivers test-stack vuln
 
 # Build every package. CGO is off: the binary is static.
 build:
@@ -131,6 +131,28 @@ test-dynamodb:
     done
     SESSION_TEST_DYNAMODB="http://127.0.0.1:$port" go test -count=1 -v ./core/... 2>&1 \
       | awk '!/^=== (RUN|PAUSE|CONT|NAME)/ && !/^[[:space:]]*--- PASS/ && !/^PASS$/ && !/WARN refused method=Transact code=aborted/' ; test "${PIPESTATUS[0]}" -eq 0
+
+# The store PostgreSQL linked into the process (decision 0064): the core's store tests and then the conformance suite on atoom's
+# store/postgres driver, against a PostgreSQL server in a container that is removed at the end. The server listens on the loopback
+# only and asks no password.
+test-postgres:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    name="session-test-pg-$$"
+    port=$((20000 + RANDOM % 20000))
+    docker run -d --rm --name "$name" -p "127.0.0.1:$port:5432" -e POSTGRES_HOST_AUTH_METHOD=trust {{ postgres_image }} >/dev/null
+    trap 'docker rm -f -v "$name" >/dev/null 2>&1 || true' EXIT
+    up=""
+    for _ in $(seq 1 120); do
+        # Over TCP: the image's first start runs a server on the socket only, and then starts again.
+        if docker exec "$name" pg_isready -q -h 127.0.0.1 -U postgres; then up=1; break; fi
+        sleep 0.5
+    done
+    if [ -z "$up" ]; then docker logs "$name" 2>&1 | tail -40; exit 1; fi
+    export SESSION_TEST_POSTGRES="host=127.0.0.1 port=$port user=postgres dbname=postgres sslmode=disable"
+    go test -count=1 -v ./core/... 2>&1 \
+      | awk '!/^=== (RUN|PAUSE|CONT|NAME)/ && !/^[[:space:]]*--- PASS/ && !/^PASS$/ && !/WARN refused method=Transact code=aborted/' ; test "${PIPESTATUS[0]}" -eq 0
+    {{ just_executable() }} --justfile "{{ justfile() }}" test-conformance
 
 # The audit switch --audit-nats (atoom's Go transport/nats in the process) against a NATS server with JetStream in a container that
 # asks for a random token and is removed at the end. The test makes its stream, as a deployment would, and session only publishes.
@@ -333,10 +355,13 @@ test-socket-drivers:
     }
     keydriver key key.sock purposes.json
     keydriver mint mint.sock purposes-mint.json
-    # PostgreSQL keeps its data in its container, which is stopped and started by the test, so it is not --rm. Only the bridge network
-    # reaches it, so it asks no password.
-    docker run -d --label "session-test=$net" --name "$net-pg" --network "$net" --network-alias pg -e POSTGRES_HOST_AUTH_METHOD=trust \
+    # PostgreSQL keeps its data in its container, which is stopped and started by the test, so it is not --rm. Bridge networks and the
+    # loopback (for the store linked into the binary) reach it, so it asks no password.
+    pgport=$((20000 + RANDOM % 20000))
+    docker run -d --label "session-test=$net" --name "$net-pg" -p "127.0.0.1:$pgport:5432" -e POSTGRES_HOST_AUTH_METHOD=trust \
       {{ postgres_image }} >/dev/null
+    # On the default network, where its published port answers on every host, and on the test's network as pg, for the store driver.
+    docker network connect --alias pg "$net" "$net-pg"
     docker run -d --rm --label "session-test=$net" --name "$net-pgstore" --network "$net" --user "$me" -v "$work/run:/run/atoom" \
       {{ atoom_store_postgres_image }} serve --socket /run/atoom/pg.sock --dsn "host=pg user=postgres dbname=postgres sslmode=disable" >/dev/null
     up() { for s in store pg key mint; do [ -S "$work/run/$s.sock" ] || return 1; done; }
@@ -366,6 +391,7 @@ test-socket-drivers:
     SESSION_TEST_SESSION_BIN="$work/session" SESSION_TEST_KILL_LEADER="$work/kill-leader.sh" SESSION_TEST_REPORT="$report" \
     SESSION_TEST_MINT_SOCKET="$work/run/mint.sock" SESSION_TEST_PG_STORE_SOCKET="$work/run/pg.sock" \
     SESSION_TEST_PG_STOP="$work/stop-pg.sh" SESSION_TEST_PG_START="$work/start-pg.sh" \
+    SESSION_TEST_PG_DSN="host=127.0.0.1 port=$pgport user=postgres dbname=postgres sslmode=disable" \
       go test -count=1 -timeout 15m -v -run '^(TestSessionOnSocketDrivers|TestSessionOnPostgres)$' ./cmd/session/ 2>&1 \
       | awk '!/^[{]/ && !/^20[0-9][0-9]\//' ; test "${PIPESTATUS[0]}" -eq 0
     echo; echo "figures of the off-node proof:"; cat "$report"

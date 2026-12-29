@@ -7,7 +7,7 @@
 // `session authorizer` harden their process (atoom's common/harden) after their flags are checked and before they read anything,
 // and do not start when a step fails (decision 0052).
 //
-//	session serve --config-dir DIR|--source-appconfig APP/ENV[/PROFILE] --dynamodb-table NAME|--store-socket PATH [--site NAME ... --installation NAME]
+//	session serve --config-dir DIR|--source-appconfig APP/ENV[/PROFILE] --dynamodb-table NAME|--store-socket PATH|--postgres-dsn-file FILE|--postgres-dsn-env NAME|--memory-store-loses-everything [--site NAME ... --installation NAME]
 //	              --root-installation STRING --root-key awskms[:KEY]|socket
 //	              [--key-dir DIR] [--key-socket PATH] [--key [SITE/]SLOT=DRIVER[:KEY] ...] [--anchor-client-assertion SITE ...] [--overlap-key [SITE/]PURPOSE=awskms:KEY ...]
 //	              --audit-socket PATH|--audit-nats URL ...|--audit-sqs QUEUE_URL|--audit-stdout [flags]
@@ -154,13 +154,20 @@ func catalogue(args []string, w io.Writer) error {
 type serveFlags struct {
 	// sites are the sites the installation serves (--site, decision 0039); none is the installation of one site, the document
 	// site. installation is its name (--installation); siteMaxInflight the cap of checks in flight of each site.
-	sites                            listFlag
-	installation                     string
-	siteMaxInflight                  int
-	configDir, sourceAppConfig       string
-	keyDir, auditScope               string
-	table, endpoint                  string
-	storeSocket, keySocket           string
+	sites                      listFlag
+	installation               string
+	siteMaxInflight            int
+	configDir, sourceAppConfig string
+	keyDir, auditScope         string
+	table, endpoint            string
+	storeSocket, keySocket     string
+	// postgresDSNFile or postgresDSNEnv selects PostgreSQL in this process, in the schema postgresSchema; memoryStore the store in
+	// memory of a developer's local run (decision 0064). storeCheckOnly makes no tables. sharedStore is a store already mounted, which
+	// the installation uses and does not close.
+	postgresDSNFile, postgresDSNEnv  string
+	postgresSchema                   string
+	memoryStore, storeCheckOnly      bool
+	sharedStore                      *atoomx.Store
 	listen, admin                    string
 	checkGRPC, checkHTTP, checkNginx string
 	storeTimeout, exchangeTimeout    time.Duration
@@ -241,9 +248,17 @@ func commonFlags(fs *flag.FlagSet, f *serveFlags) {
 		"no writer receives them; exactly one of the four audit switches")
 	fs.StringVar(&f.auditScope, "audit-scope", "", "the scope of the security-audit log, a label of the installation (unset is local); "+
 		"nothing in session decides by its value")
-	fs.StringVar(&f.table, "dynamodb-table", "", "the DynamoDB table of the store driver; exactly one of --dynamodb-table and --store-socket")
+	fs.StringVar(&f.table, "dynamodb-table", "", "the DynamoDB table of the store driver; exactly one store: --dynamodb-table, --store-socket, --postgres-dsn-file, "+
+		"--postgres-dsn-env or (`serve` on a developer's machine only) --memory-store-loses-everything")
 	fs.StringVar(&f.storeSocket, "store-socket", "", "the UNIX socket of a store driver that runs as a process of its own (atoom's store-rqlite serve --socket), "+
-		"in place of the DynamoDB driver in this process; exactly one of --dynamodb-table and --store-socket (decision 0044)")
+		"in place of a store driver in this process (decision 0044)")
+	fs.StringVar(&f.postgresDSNFile, "postgres-dsn-file", "", "a file holding the PostgreSQL connection string (libpq keyword/value or URL): "+
+		"atoom's store/postgres driver in this process (decision 0064). The string is never a flag value and is never logged")
+	fs.StringVar(&f.postgresDSNEnv, "postgres-dsn-env", "", "the NAME of an environment variable holding the PostgreSQL connection string, "+
+		"in place of --postgres-dsn-file")
+	fs.StringVar(&f.postgresSchema, "postgres-schema", "", "the PostgreSQL schema of the store's tables; empty is atoom_store. One installation per schema")
+	fs.BoolVar(&f.memoryStore, "memory-store-loses-everything", false, "keep the store in the memory of this process, which loses every session and "+
+		"signing key when it stops: `session serve` on a developer's machine only, refused wherever a real installation shows (decision 0064)")
 	fs.StringVar(&f.keySocket, "key-socket", "", "the UNIX socket of a key driver that runs as a process of its own (atoom's key/software or key/yubikeypiv thin main): "+
 		"every key slot that --key does not name is on it, and --key SLOT=socket names one; the driver must declare the purposes of `session purposes`; "+
 		"session is one more client of it and holds no key (decision 0044)")
@@ -325,20 +340,6 @@ func (f serveFlags) rootChoice() (atoomx.KeyChoice, error) {
 			"driver over a socket that declares it (socket)")
 	}
 	return atoomx.KeyChoice{}, fmt.Errorf("--root-key %q: unknown driver (awskms, awskms:KEY or socket)", f.rootKey)
-}
-
-// storeChoice is the store driver the flags select: exactly one of --dynamodb-table (atoom's store/dynamodb in this process) and
-// --store-socket (a store driver over a UNIX socket, decision 0044). The DynamoDB endpoint belongs to the table.
-func (f serveFlags) storeChoice() error {
-	switch {
-	case f.table != "" && f.storeSocket != "":
-		return errors.New("--dynamodb-table and --store-socket are both given: name one store driver")
-	case f.table == "" && f.storeSocket == "":
-		return errors.New("--dynamodb-table or --store-socket is required: the store driver in this process, or the socket of one")
-	case f.storeSocket != "" && f.endpoint != "":
-		return errors.New("--dynamodb-endpoint is given with --store-socket: it belongs to --dynamodb-table")
-	}
-	return nil
 }
 
 // keyChoice refuses a --key SLOT=socket without the socket to dial. --key-socket makes the socket the driver of every slot --key
@@ -449,6 +450,9 @@ func serveContext(parent context.Context, args []string) error {
 	if err := f.wrappedRequired(); err != nil {
 		return err
 	}
+	if err := f.checkMemoryStore(); err != nil {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(parent, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	// The flags are parsed and checked, and nothing is read yet: the process is hardened now, before the site file, a key or the
@@ -459,6 +463,13 @@ func serveContext(parent context.Context, args []string) error {
 		stop()
 	}); err != nil {
 		return err
+	}
+	if f.memoryStore {
+		stopStore, err := startMemoryStore(ctx, &f)
+		if err != nil {
+			return err
+		}
+		defer stopStore()
 	}
 	app, err := buildApp(ctx, f, true)
 	if err != nil {
@@ -488,6 +499,9 @@ func authorizer(args []string) error {
 		return err
 	}
 	if err := f.wrappedRequired(); err != nil {
+		return err
+	}
+	if err := f.refuseMemoryStore("session authorizer"); err != nil {
 		return err
 	}
 	if os.Getenv("AWS_LAMBDA_RUNTIME_API") == "" {

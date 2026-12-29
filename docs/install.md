@@ -7,7 +7,7 @@ For operators: what an installation needs, how each kind of proxy asks session, 
 | Need | What | Where to read |
 | --- | --- | --- |
 | A site file, and a policy document if you want one | Served by `--config-dir DIR` or `--source-appconfig APP/ENV[/PROFILE]` | [design section 10](design.md#10-site-configuration), [policy.md](policy.md) |
-| A store | `--dynamodb-table NAME`, or `--store-socket PATH` for a store driver in its own process | [design section 9](design.md#9-built-on-atoom-ports-blocks-policy-audit) |
+| A store, exactly one | `--dynamodb-table NAME`, `--postgres-dsn-file FILE` or `--postgres-dsn-env NAME` ([PostgreSQL](#postgresql)), or `--store-socket PATH` for a store driver in its own process. For a [local run](#a-developers-local-run) only, `--memory-store-loses-everything` | [design section 9](design.md#9-built-on-atoom-ports-blocks-policy-audit) |
 | Keys | The wrapping key (`--key`) and the root key that wraps the signing pairs (`--root-installation`, `--root-key`) | [key-rotation.md](key-rotation.md) |
 | The signing pairs | Made by `session mint`, run by a scheduler every hour | [key-rotation.md](key-rotation.md#session-mint) |
 | An audit transport | One of `--audit-socket`, `--audit-nats`, `--audit-sqs`; `--audit-stdout` for local development | [design section 9](design.md#9-built-on-atoom-ports-blocks-policy-audit) |
@@ -16,6 +16,31 @@ For operators: what an installation needs, how each kind of proxy asks session, 
 The image runs `session serve` as a non-root user. It needs `RLIMIT_MEMLOCK` unlimited or `CAP_IPC_LOCK`, or a node without swap, because `serve` and `mint` lock their memory and do not start otherwise.
 
 Check the site file before you deploy it: `session check --site site.yaml`.
+
+### PostgreSQL
+
+The connection string is a libpq connection string, keyword/value or URL, in a file (`--postgres-dsn-file`, such as a mounted Secret) or in an environment variable whose **name** you give (`--postgres-dsn-env`). It is read at the start: after a password changes, restart. The libpq variables (`PGHOST`, `PGPASSFILE` and the others) fill what the string leaves out.
+
+- Use `sslmode=verify-full` with `sslrootcert`: without an `sslmode` the client also connects without TLS.
+- `pool_max_conns` in the string sets the size of the connection pool.
+- `--postgres-schema` names the schema of the tables, `atoom_store` when unset. **One schema for each installation.**
+- The start makes the tables when they are absent. A role without the right to make them needs them made before, with the SQL that atoom's `store-postgres schema` prints.
+- The server must be a primary with `fsync` on.
+- session's lines name a failure by its SQLSTATE and leave the server's text out, which may name the user, the database or the host; the server's own log has it.
+
+Give `session mint`, `session ring` and `session site erase` the same flags.
+
+### A developer's local run
+
+`session serve --memory-store-loses-everything` needs no database and no `session mint`: it keeps everything in its memory, makes its signing generations itself, and **loses every session and key when it stops**. It starts only when nothing shows a real installation: `--config-dir`, `--audit-stdout`, `--root-key awskms` with `--kms-endpoint` on the loopback (a KMS emulator that holds the root key), every listener (`--listen`, `--check-grpc`, `--check-http`, `--check-nginx`, `--admin`) on a loopback address, and no Lambda or Kubernetes variable in the environment ([decision 0064](decisions/0064-postgresql-and-a-memory-store-in-the-process.md)). `--listen` and `--check-grpc` listen on every address by default, so give both.
+
+```
+session serve --memory-store-loses-everything --config-dir ./config --key-dir ./keys \
+  --root-installation local/session --root-key awskms --kms-endpoint http://127.0.0.1:4599 \
+  --audit-stdout --listen 127.0.0.1:8080 --check-grpc 127.0.0.1:9001
+```
+
+The process is hardened as in a real installation (above).
 
 ### The listeners
 
