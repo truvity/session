@@ -42,6 +42,9 @@ store:
     path: /run/session/store/store.sock   # the file name may change; the directory is shared with the sidecar
     # The store driver, a whole container spec (image, args, env, resources, volumeMounts). The chart adds the name, the
     # restart policy, the socket volume and the restricted security context. It runs in the server and in the mint pods.
+    # image, required, by digest: the image of atoom's store driver, see atoom.id. Its atoom version must be the one of
+    # session (go.mod). The pod runs as uid 65532; a driver that runs as another user needs --allow-uid 65532 or
+    # --socket-gid in its args.
     sidecar: {}
 
 keys:
@@ -56,12 +59,15 @@ keys:
   anchorClientAssertion: []   # --anchor-client-assertion
   overlapKeys: []             # --overlap-key
   software:
-    # wrapping: software keeps the key in files. All replicas must see the SAME files: a claim they can all mount.
+    # wrapping: software keeps the key in files. All replicas must see the SAME files: a claim they can all mount. The claim
+    # must be writable by uid 65532, and not setgid: the driver wants its directory with mode 0700 exactly.
     existingClaim: ""
   socket:
     path: /run/session/key/key.sock
     # Key drivers as sidecars, whole container specs as above. The two differ: the server's declares the root with
     # decrypt, the minter's with encrypt only (`session purposes --root-for serve|mint`).
+    # image, required, by digest: the image of atoom's key driver, see atoom.id, of the atoom version of session. A file key
+    # driver refuses a state directory that is setgid (see fsGroup).
     serveSidecar: {}
     mintSidecar: {}
 
@@ -89,6 +95,10 @@ checks:                  # which check listeners are on
 storeTimeout: ""
 exchangeTimeout: ""
 siteMaxInflight: 0
+
+# Unset on purpose. With an fsGroup, Kubernetes makes mounted volumes setgid, and a file key driver of atoom 0.37.0 refuses a
+# setgid state directory (fixed only in a later atoom release). Set it only when no key files are on a volume.
+fsGroup: null
 
 # A projected ServiceAccount token for delegated exchanges (--actor-token-file).
 actorToken:

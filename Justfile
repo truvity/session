@@ -34,7 +34,7 @@ default:
 lambda_image := "public.ecr.aws/lambda/provided:al2023@sha256:4389209379db22f6caca72748d8cbfd86a470b5d0a9ff9efcdcf47198175edce"
 
 # Everything CI runs.
-check: lint check-catalogue goreleaser-check chart build test test-dynamodb test-postgres test-nats test-keycloak test-sluis-v1 test-envoy test-nginx test-conformance test-oidf test-socket-drivers test-stack test-lambda test-one-machine snapshot vuln
+check: lint check-catalogue check-atoom-images release-hold-test goreleaser-check chart build test test-dynamodb test-postgres test-nats test-keycloak test-sluis-v1 test-envoy test-nginx test-conformance test-oidf test-socket-drivers test-stack test-lambda test-one-machine snapshot vuln
 
 # Build every package. CGO is off: the binary is static.
 build:
@@ -58,6 +58,19 @@ check-catalogue:
 # on the loopback unless IMAGE_REPO names one, so nothing leaves the machine; hack/snapshot.sh says what it needs.
 snapshot:
     hack/snapshot.sh
+
+# The atoom images that the tests run are of the atoom version that session is built with (go.mod): before atoom 1.0 a library
+# and a driver of different versions are not promised to work together.
+check-atoom-images:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    want=$(awk '$1 == "atoom.id/common" { sub(/^v/, "", $2); print $2; exit }' go.mod)
+    got=$(grep -oE 'atoom-[a-z-]+:[0-9]+\.[0-9]+\.[0-9]+' Justfile | awk -F: '{ print $2 }' | sort -u)
+    [ -n "$want" ] && [ "$got" = "$want" ] || { echo "check-atoom-images: the Justfile runs atoom images of [$(echo $got)], go.mod has [$want]" >&2; exit 1; }
+
+# The rule that holds the automatic release back (hack/release-hold.sh).
+release-hold-test:
+    bash hack/release-hold.test.sh
 
 # The release configuration is one GoReleaser accepts, and both of its files build on the same base.
 goreleaser-check:

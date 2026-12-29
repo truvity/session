@@ -188,7 +188,6 @@ spec:
         runAsNonRoot: true
         runAsUser: 65532
         runAsGroup: 65532
-        fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       initContainers:
@@ -196,7 +195,7 @@ spec:
           - serve
           - --socket
           - /run/session/store/store.sock
-          image: example.com/store-driver:1
+          image: example.com/store-driver:1@sha256:0000000000000000000000000000000000000000000000000000000000000000
           name: store
           restartPolicy: Always
           securityContext:
@@ -213,7 +212,7 @@ spec:
           - serve
           - --socket
           - /run/session/key/key.sock
-          image: example.com/key-driver:1
+          image: example.com/key-driver:1@sha256:0000000000000000000000000000000000000000000000000000000000000000
           name: key
           restartPolicy: Always
           securityContext:
@@ -226,7 +225,7 @@ spec:
           volumeMounts:
           - mountPath: /run/session/key
             name: key-socket
-        - image: example.com/audit-spool:1
+        - image: example.com/audit-spool:1@sha256:0000000000000000000000000000000000000000000000000000000000000000
           name: audit
           restartPolicy: Always
           securityContext:
@@ -311,7 +310,7 @@ spec:
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: session-mint-first-ea931f57
+  name: session-mint-first-8d26b613
   labels:
     app.kubernetes.io/name: session
     app.kubernetes.io/instance: session
@@ -340,7 +339,6 @@ spec:
         runAsNonRoot: true
         runAsUser: 65532
         runAsGroup: 65532
-        fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       initContainers:
@@ -348,7 +346,7 @@ spec:
           - serve
           - --socket
           - /run/session/store/store.sock
-          image: example.com/store-driver:1
+          image: example.com/store-driver:1@sha256:0000000000000000000000000000000000000000000000000000000000000000
           name: store
           restartPolicy: Always
           securityContext:
@@ -365,7 +363,7 @@ spec:
           - serve
           - --socket
           - /run/session/key/key.sock
-          image: example.com/key-driver:1
+          image: example.com/key-driver:1@sha256:0000000000000000000000000000000000000000000000000000000000000000
           name: key
           restartPolicy: Always
           securityContext:
@@ -463,7 +461,6 @@ spec:
             runAsNonRoot: true
             runAsUser: 65532
             runAsGroup: 65532
-            fsGroup: 65532
             seccompProfile:
               type: RuntimeDefault
           initContainers:
@@ -471,7 +468,7 @@ spec:
               - serve
               - --socket
               - /run/session/store/store.sock
-              image: example.com/store-driver:1
+              image: example.com/store-driver:1@sha256:0000000000000000000000000000000000000000000000000000000000000000
               name: store
               restartPolicy: Always
               securityContext:
@@ -488,7 +485,7 @@ spec:
               - serve
               - --socket
               - /run/session/key/key.sock
-              image: example.com/key-driver:1
+              image: example.com/key-driver:1@sha256:0000000000000000000000000000000000000000000000000000000000000000
               name: key
               restartPolicy: Always
               securityContext:

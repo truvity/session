@@ -455,6 +455,13 @@
     },
     "global": {
       "type": "object"
+    },
+    "fsGroup": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1
     }
   }
 }

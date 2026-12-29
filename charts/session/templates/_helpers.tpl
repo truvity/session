@@ -28,6 +28,11 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- else }}{{ required "mint.serviceAccount.name is required with mint.serviceAccount.create=false" .Values.mint.serviceAccount.name }}{{ end }}
 {{- end }}
 
+{{/* A sidecar's image is required, and by digest. */}}
+{{- define "session.byDigest" -}}
+{{- if not (regexMatch "@sha256:[0-9a-f]{64}$" (.spec.image | default "")) }}{{ fail (printf "%s is required, by digest (name@sha256:...)" .at) }}{{ end }}
+{{- end }}
+
 {{- define "session.validate" -}}
 {{- $v := .Values }}
 {{- if not (has $v.store.type (list "dynamodb" "postgres" "socket")) }}{{ fail "store.type is required: dynamodb, postgres or socket" }}{{ end }}
@@ -35,19 +40,19 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- if eq $v.store.type "postgres" }}
 {{- if not $v.store.postgres.existingSecret }}{{ fail "store.postgres.existingSecret is required" }}{{ end }}
 {{- end }}
-{{- if and (eq $v.store.type "socket") (not $v.store.socket.sidecar.image) }}{{ fail "store.socket.sidecar.image is required" }}{{ end }}
+{{- if eq $v.store.type "socket" }}{{ include "session.byDigest" (dict "at" "store.socket.sidecar.image" "spec" $v.store.socket.sidecar) }}{{ end }}
 {{- if not $v.keys.rootInstallation }}{{ fail "keys.rootInstallation is required" }}{{ end }}
 {{- if not (has $v.keys.wrapping (list "awskms" "socket" "software")) }}{{ fail "keys.wrapping is required: awskms, socket or software" }}{{ end }}
 {{- if not (has $v.keys.root.driver (list "awskms" "socket")) }}{{ fail "keys.root.driver is required: awskms or socket" }}{{ end }}
 {{- if and (eq $v.keys.wrapping "software") (not $v.keys.software.existingClaim) }}{{ fail "keys.wrapping=software needs keys.software.existingClaim: every replica must use the same key files" }}{{ end }}
 {{- if eq (include "session.usesKeySocket" .) "true" }}
-{{- if not $v.keys.socket.serveSidecar.image }}{{ fail "keys.socket.serveSidecar.image is required" }}{{ end }}
-{{- if and (eq $v.keys.root.driver "socket") (not $v.keys.socket.mintSidecar.image) }}{{ fail "keys.socket.mintSidecar.image is required with keys.root.driver=socket" }}{{ end }}
+{{- include "session.byDigest" (dict "at" "keys.socket.serveSidecar.image" "spec" $v.keys.socket.serveSidecar) }}
+{{- if eq $v.keys.root.driver "socket" }}{{ include "session.byDigest" (dict "at" "keys.socket.mintSidecar.image" "spec" $v.keys.socket.mintSidecar) }}{{ end }}
 {{- end }}
 {{- if not (has $v.audit.transport (list "nats" "sqs" "socket" "stdout")) }}{{ fail "audit.transport is required: nats, sqs, socket or stdout" }}{{ end }}
 {{- if and (eq $v.audit.transport "nats") (not (and $v.audit.nats.url $v.audit.nats.stream $v.audit.nats.subject)) }}{{ fail "audit.nats needs url, stream and subject" }}{{ end }}
 {{- if and (eq $v.audit.transport "sqs") (not $v.audit.sqs.queueUrl) }}{{ fail "audit.sqs.queueUrl is required" }}{{ end }}
-{{- if and (eq $v.audit.transport "socket") (not $v.audit.socket.sidecar.image) }}{{ fail "audit.socket.sidecar.image is required" }}{{ end }}
+{{- if eq $v.audit.transport "socket" }}{{ include "session.byDigest" (dict "at" "audit.socket.sidecar.image" "spec" $v.audit.socket.sidecar) }}{{ end }}
 {{- $src := 0 }}
 {{- if $v.config.documents }}{{ $src = add1 $src }}{{ end }}
 {{- if $v.config.existingConfigMap }}{{ $src = add1 $src }}{{ end }}
@@ -190,7 +195,9 @@ securityContext:
   runAsNonRoot: true
   runAsUser: 65532
   runAsGroup: 65532
-  fsGroup: 65532
+  {{- with $v.fsGroup }}
+  fsGroup: {{ int . }}
+  {{- end }}
   seccompProfile:
     type: RuntimeDefault
 {{- if or (eq $v.store.type "socket") $keySidecar (and (not $mint) (eq $v.audit.transport "socket")) }}
@@ -319,7 +326,7 @@ volumes:
   - name: postgres
     secret:
       secretName: {{ $v.store.postgres.existingSecret }}
-      defaultMode: 0440
+      defaultMode: 0444
       items: [{key: {{ $v.store.postgres.key }}, path: dsn}]
   {{- end }}
   {{- if eq $v.store.type "socket" }}
@@ -343,7 +350,7 @@ volumes:
   - name: nats-{{ $n }}
     secret:
       secretName: {{ $s.name }}
-      defaultMode: 0440
+      defaultMode: 0444
       items: [{key: {{ $s.key }}, path: file}]
   {{- end }}
   {{- end }}
@@ -351,7 +358,7 @@ volumes:
   {{- if $v.actorToken.enabled }}
   - name: actor-token
     projected:
-      defaultMode: 0440
+      defaultMode: 0444
       sources:
         - serviceAccountToken:
             audience: {{ $v.actorToken.audience | quote }}
