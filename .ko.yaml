@@ -1,0 +1,19 @@
+# What `ko build` reads: the images `just test-stack` builds on one machine. A release and a push to master build through
+# .goreleaser.yaml's `kos:`, which does not read this file and carries the same base pin (`just goreleaser-check`).
+defaultBaseImage: gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
+builds:
+  - id: session
+    main: ./cmd/session
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    ldflags: [-s -w]
+  - id: session-echo
+    main: ./conformance/echo/session-echo
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    ldflags: [-s -w]
+  - id: session-signin
+    main: ./cmd/session-signin
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    ldflags: [-s -w]

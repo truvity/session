@@ -3,7 +3,8 @@
 /spike/cookie.txt
 
 # Build output and local environment
-/bin/
+/bin/*
+!/bin/helmctl
 /dist/
 *.test
 *.out

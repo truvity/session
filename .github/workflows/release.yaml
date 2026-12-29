@@ -1,0 +1,53 @@
+# A release (decision 0067), on a tag vX.Y.Z, made on the owner's approval (decision 0025). No workflow makes a tag.
+#
+# The shared workflow builds and pushes ghcr.io/truvity/session, session-echo and session-signin as X.Y.Z (.goreleaser.yaml),
+# makes the GitHub release, then packages charts/session with the digest of the image it just pushed and pushes it to
+# oci://ghcr.io/truvity/charts/session. Hosted runner, GHCR through the repository's own GITHUB_TOKEN.
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions: {}
+
+# Never cancel a running publish: a version that failed half way is burned.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # A tag that is in the registry is never moved; the shared workflow does not ask.
+  unused:
+    name: the tag is not in the registry
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          [[ "$REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "release: the tag $REF_NAME is not vX.Y.Z" >&2; exit 1; }
+          printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          bash hack/refuse-existing-tags.sh "${REF_NAME#v}" session session-echo session-signin
+
+  release:
+    needs: unused
+    permissions:
+      contents: write
+      packages: write
+    uses: truvity/ci-workflows/.github/workflows/release-public.yaml@81bc1cd3003294d9bdc0f141956a432b8b33d423 # v5.13.0
+    with:
+      image-repo: ghcr.io/truvity
+      chart-images: goreleaser
+      require-image-digests: true
+      charts: '["session"]'
+      chart-root: charts

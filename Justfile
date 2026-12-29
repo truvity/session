@@ -34,7 +34,7 @@ default:
 lambda_image := "public.ecr.aws/lambda/provided:al2023@sha256:4389209379db22f6caca72748d8cbfd86a470b5d0a9ff9efcdcf47198175edce"
 
 # Everything CI runs.
-check: lint check-catalogue build test test-dynamodb test-postgres test-nats test-keycloak test-sluis-v1 test-envoy test-nginx test-conformance test-oidf test-socket-drivers test-stack test-lambda test-one-machine vuln
+check: lint check-catalogue goreleaser-check chart build test test-dynamodb test-postgres test-nats test-keycloak test-sluis-v1 test-envoy test-nginx test-conformance test-oidf test-socket-drivers test-stack test-lambda test-one-machine snapshot vuln
 
 # Build every package. CGO is off: the binary is static.
 build:
@@ -54,18 +54,34 @@ check-catalogue:
         exit 1
     fi
 
-# The executables of the images for one architecture (decision 0028): dist/image/linux/<arch>/session, with its version, a
-# semantic version which `session version` prints and the audit records name; and beside it session-echo, the test backend of a
-# deployed conformance site (decision 0029). The image workflow runs it for amd64 and arm64.
-build-image arch version:
+# The images and the chart, built as a release builds them, into dist/ (decision 0067). The images go to a registry of this run
+# on the loopback unless IMAGE_REPO names one, so nothing leaves the machine; hack/snapshot.sh says what it needs.
+snapshot:
+    hack/snapshot.sh
+
+# The release configuration is one GoReleaser accepts, and both of its files build on the same base.
+goreleaser-check:
     #!/usr/bin/env bash
     set -euo pipefail
-    [[ "{{ version }}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "build-image: {{ version }} is not a semantic version" >&2; exit 1; }
-    out="dist/image/linux/{{ arch }}"
-    mkdir -p "$out"
-    CGO_ENABLED=0 GOOS=linux GOARCH="{{ arch }}" go build -trimpath -ldflags "-s -w -X main.version={{ version }}" -o "$out/session" ./cmd/session
-    CGO_ENABLED=0 GOOS=linux GOARCH="{{ arch }}" go build -trimpath -ldflags "-s -w" -o "$out/session-echo" ./conformance/echo/session-echo
-    CGO_ENABLED=0 GOOS=linux GOARCH="{{ arch }}" go build -trimpath -ldflags "-s -w -X main.version={{ version }}" -o "$out/signin" ./cmd/signin
+    KO_DOCKER_REPO=ghcr.io/truvity IMAGE_TAG=0.0.0 goreleaser check
+    release=$(grep -oE 'gcr\.io/distroless/[^ ]+@sha256:[0-9a-f]{64}' .goreleaser.yaml | sort -u)
+    local=$(grep -oE 'gcr\.io/distroless/[^ ]+@sha256:[0-9a-f]{64}' .ko.yaml | sort -u)
+    [ -n "$release" ] && [ "$release" = "$local" ] || { echo "goreleaser-check: .goreleaser.yaml and .ko.yaml name different bases" >&2; exit 1; }
+
+# The chart: lint, the render tests (goldens, schema), and every committed render against the Kubernetes API's schemas, which
+# kubeconform fetches. After a change to a template run `just golden` and read the diff.
+chart:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for values in charts/testdata/*.yaml; do
+        helm lint --strict charts/session --values "$values" --set images.session.digest=sha256:0000000000000000000000000000000000000000000000000000000000000000
+    done
+    go test -count=1 ./charts/...
+    hack/kubeconform.sh
+
+# Write the chart's golden renders. Read the diff before committing it.
+golden:
+    UPDATE_GOLDEN=1 go test -count=1 -run '^TestWhatTheChartRenders$' ./charts/
 
 # With the images built from this tree: start the stack, run `signin check` with a headless browser, see that the check fails
 # on a page that forgets the CSRF header, run the other commands, see that nothing in the stack reaches another network, and
@@ -76,20 +92,21 @@ test-stack:
     set -euo pipefail
     began=$(date +%s)
     arch=$(go env GOARCH)
-    just build-image "$arch" 0.0.0-dev
-    tag="stack-$$"
-    export COMPOSE_PROJECT_NAME="signin-$tag" SESSION_IMAGE="session:$tag" ECHO_IMAGE="session-echo:$tag" SIGNIN_IMAGE="session-signin:$tag"
+    export COMPOSE_PROJECT_NAME="signin-stack-$$"
     dc() { docker compose -f examples/stack/compose.yaml "$@"; }
     cleanup() {
         status=$?
         if [ "$status" -ne 0 ]; then dc --profile test logs --no-color --tail 40 || true; fi
         dc --profile test down -v --timeout 5 >/dev/null 2>&1 || true
-        docker image rm "$SESSION_IMAGE" "$ECHO_IMAGE" "$SIGNIN_IMAGE" >/dev/null 2>&1 || true
+        docker image rm ${SESSION_IMAGE:-} ${ECHO_IMAGE:-} ${SIGNIN_IMAGE:-} ko.local/session{,-echo,-signin}:stack-$$ >/dev/null 2>&1 || true
     }
     trap cleanup EXIT
-    docker build -q --platform "linux/$arch" -t "$SESSION_IMAGE" -f deploy/image/Dockerfile dist/image >/dev/null
-    docker build -q --platform "linux/$arch" -t "$ECHO_IMAGE" -f deploy/echo/Dockerfile dist/image >/dev/null
-    docker build -q --platform "linux/$arch" -t "$SIGNIN_IMAGE" -f deploy/signin/Dockerfile dist/image >/dev/null
+    # ko puts each image into the local Docker daemon and prints its name (.ko.yaml).
+    img() { KO_DOCKER_REPO=ko.local ko build --local --base-import-paths --sbom=none --tags "stack-$$" --platform "linux/$arch" "$1"; }
+    export SESSION_IMAGE ECHO_IMAGE SIGNIN_IMAGE
+    SESSION_IMAGE=$(img ./cmd/session)
+    ECHO_IMAGE=$(img ./conformance/echo/session-echo)
+    SIGNIN_IMAGE=$(img ./cmd/session-signin)
     built=$(date +%s)
     dc --profile test pull -q --policy missing
     pulled=$(date +%s)

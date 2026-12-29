@@ -1,0 +1,108 @@
+# The images and, on a release, the GitHub release (decision 0067). GoReleaser builds and pushes every image with ko and
+# writes dist/artifacts.json; helmctl (truvity/ocictl) reads that file, puts the digest into charts/session and, on a release,
+# the shared workflow pushes the chart. So the chart is packaged from a file that does not exist until the images are pushed.
+#
+# There is no Dockerfile: ko cross-compiles each command and puts it on a pinned base, with nothing executed at build time,
+# so one machine builds both architectures.
+#
+# The images are ghcr.io/truvity/<the last element of the command's directory>: KO_DOCKER_REPO is the namespace and
+# `base_import_paths` appends the name. KO_DOCKER_REPO wins over a `repositories:` here, so none is given.
+#
+#   release     KO_DOCKER_REPO=ghcr.io/truvity  IMAGE_TAG=X.Y.Z                (release.yaml)
+#   master      KO_DOCKER_REPO=ghcr.io/truvity  IMAGE_TAG=master-<12 of sha>   (image.yaml)
+#   local       a registry in a container       IMAGE_TAG=snapshot-<sha>       (just snapshot)
+#
+# NEVER `--snapshot`: it is the one mode that does not push, and then there is no digest of the multi-platform image.
+version: 2
+
+project_name: session
+
+builds:
+  - id: session
+    main: ./cmd/session
+    binary: session
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    ldflags: ["-s -w -X main.version={{ .Version }}"]
+    goos: [linux]
+    goarch: [amd64, arm64]
+  # The test backend of a deployed conformance site (decision 0029).
+  - id: session-echo
+    main: ./conformance/echo/session-echo
+    binary: session-echo
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    ldflags: ["-s -w"]
+    goos: [linux]
+    goarch: [amd64, arm64]
+  # The tool of test sign-ins (decision 0059).
+  - id: session-signin
+    main: ./cmd/session-signin
+    binary: session-signin
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    ldflags: ["-s -w -X main.version={{ .Version }}"]
+    goos: [linux]
+    goarch: [amd64, arm64]
+
+# The base is the distroless image of before, pinned by the digest of its index; .ko.yaml carries the same pin
+# (`just goreleaser-check` compares them). Its user is 65532, which ko keeps. No SBOM is pushed, so the registry gets the
+# same tags as before.
+kos:
+  - id: session
+    build: session
+    base_image: &base gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
+    platforms: &platforms [linux/amd64, linux/arm64]
+    tags: &tags ["{{ .Env.IMAGE_TAG }}"]
+    base_import_paths: true
+    sbom: none
+    labels:
+      org.opencontainers.image.title: session
+      org.opencontainers.image.description: "session: browser sessions in front of a site, as the external authorisation of its proxy"
+      org.opencontainers.image.source: https://github.com/truvity/session
+      org.opencontainers.image.licenses: MIT
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+      org.opencontainers.image.version: "{{ .Version }}"
+  - id: session-echo
+    build: session-echo
+    base_image: *base
+    platforms: *platforms
+    tags: *tags
+    base_import_paths: true
+    sbom: none
+    labels:
+      org.opencontainers.image.title: session-echo
+      org.opencontainers.image.description: "session-echo: the test backend of a conformance site of session; it echoes every request as JSON"
+      org.opencontainers.image.source: https://github.com/truvity/session
+      org.opencontainers.image.licenses: MIT
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+      org.opencontainers.image.version: "{{ .Version }}"
+  # Published with a release only: its tag is the version (image.yaml turns it off for master).
+  - id: session-signin
+    build: session-signin
+    disable: '{{ envOrDefault "SIGNIN_DISABLED" "false" }}'
+    base_image: *base
+    platforms: *platforms
+    tags: *tags
+    base_import_paths: true
+    sbom: none
+    labels:
+      org.opencontainers.image.title: session-signin
+      org.opencontainers.image.description: "session-signin: signs a test identity in to a site behind session and checks the site; for test issuers and test sites"
+      org.opencontainers.image.source: https://github.com/truvity/session
+      org.opencontainers.image.licenses: MIT
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+      org.opencontainers.image.version: "{{ .Version }}"
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^chore"
+      - "^ci"
+      - "^docs"
+      - "^test"
+
+release:
+  github: {}
+  disable: '{{ envOrDefault "GITHUB_RELEASE_DISABLED" "false" }}'
