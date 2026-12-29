@@ -150,6 +150,7 @@ The example is one site, `docs`, in the namespace `session`, with a release name
 ```sh
 docker run --rm ghcr.io/truvity/session:X.Y.Z purposes --site docs --root-for serve > purposes-serve.json
 docker run --rm ghcr.io/truvity/session:X.Y.Z purposes --site docs --root-for mint > purposes-mint.json
+kubectl create namespace session
 kubectl -n session create configmap purposes-serve --from-file=purposes.json=purposes-serve.json
 kubectl -n session create configmap purposes-mint --from-file=purposes.json=purposes-mint.json
 ```
