@@ -1,0 +1,17 @@
+# /etc/session/site/site.jws: the site file, plain YAML despite its name (nothing is signed). The full form: examples/site.yaml.
+site: app
+host: app.example.com
+issuers:
+  - id: corp
+    label: Example Corp
+    issuer: https://issuer.example.com/realms/corp-staff
+    client:
+      id: session-app
+      auth: private_key_jwt
+    scopes: [openid, profile, email]
+session:
+  idle: 30m
+  max: 8h
+routes:
+  - match: { prefix: / }
+    mode: session

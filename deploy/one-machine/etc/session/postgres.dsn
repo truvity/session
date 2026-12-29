@@ -1,0 +1,1 @@
+host=/var/run/postgresql port=5432 user=session dbname=session

@@ -1,0 +1,56 @@
+# session serve: the sign-in paths and the check, on one machine (docs/one-machine.md).
+[Unit]
+Description=session (sign-in and check)
+Documentation=https://github.com/truvity/session/blob/master/docs/one-machine.md
+Wants=network-online.target
+After=network-online.target postgresql.service session-mint.service
+# It does not start while the issuer, the database or a signing generation is missing: keep trying.
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=session
+Group=session
+EnvironmentFile=/etc/session/common.env
+EnvironmentFile=/etc/session/serve.env
+ExecStart=/usr/local/bin/session serve $SESSION_FLAGS $SESSION_SERVE_FLAGS
+Restart=on-failure
+RestartSec=10
+# The directory of the software key driver inside session: the wrapping key.
+StateDirectory=session/keys
+StateDirectoryMode=0700
+
+# Hardening. session locks its memory and does not start when it cannot (decision 0052), and it reads /proc/swaps,
+# /proc/meminfo and its cgroup to do so: do not add ProcSubset=pid.
+LimitMEMLOCK=infinity
+LimitCORE=0
+MemorySwapMax=0
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target
