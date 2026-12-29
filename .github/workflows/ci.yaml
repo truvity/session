@@ -42,6 +42,32 @@ jobs:
       - uses: truvity/ci-actions/setup-devbox@82e404675ef3f826755e2939d1072cddcd07ed26 # v3.9.0
       - run: devbox run -- just build test
 
+  # The chart: lint, goldens, schema and kubeconform; and the release configuration (decision 0067).
+  chart:
+    name: chart and release configuration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: truvity/ci-actions/setup-devbox@82e404675ef3f826755e2939d1072cddcd07ed26 # v3.9.0
+      - run: devbox run -- just goreleaser-check chart
+
+  # The images of both architectures and the chart with their digest, built as a release builds them and pushed to a registry
+  # in a container: nothing leaves the runner.
+  snapshot:
+    name: snapshot (images and chart)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: truvity/ci-actions/setup-devbox@82e404675ef3f826755e2939d1072cddcd07ed26 # v3.9.0
+      - run: devbox run -- just snapshot
+
   # The tests that need a container: the core on atoom's store/dynamodb driver against DynamoDB Local, the audit switch
   # --audit-nats against a NATS server with JetStream, the sign-in handler against a test Keycloak and against sluis v1 (decision
   # 0033; skipped while its image pin in the Justfile is a placeholder), the Envoy adapters through a real Envoy, and the nginx
@@ -177,7 +203,7 @@ jobs:
   check:
     name: check
     if: ${{ always() }}
-    needs: [lint, test, integration, postgres, conformance, oidf, socket-drivers, stack, lambda, one-machine, vuln]
+    needs: [lint, chart, snapshot, test, integration, postgres, conformance, oidf, socket-drivers, stack, lambda, one-machine, vuln]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

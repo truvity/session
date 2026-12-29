@@ -113,7 +113,7 @@ services:
   # The signing keys, made once. In a deployment a scheduler runs this; here one run covers the next generations.
   mint:
     <<: *session
-    entrypoint: [/usr/bin/session, mint]
+    entrypoint: [session, mint]
     command: *flags
     depends_on:
       kms:
@@ -123,7 +123,7 @@ services:
 
   session:
     <<: *session
-    entrypoint: [/usr/bin/session, serve, --audit-stdout, --listen, "127.0.0.1:8081", --check-grpc, "127.0.0.1:9001",
+    entrypoint: [session, serve, --audit-stdout, --listen, "127.0.0.1:8081", --check-grpc, "127.0.0.1:9001",
                  --admin, "127.0.0.1:9090"]
     command: *flags
     depends_on:
