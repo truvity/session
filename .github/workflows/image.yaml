@@ -45,6 +45,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           IMAGE_REPO: ghcr.io/truvity
           SIGNIN_DISABLED: "true"
+          # The images and their check only: no release files and no chart run while the registry login is there.
+          SNAPSHOT_IMAGES_ONLY: "true"
         run: |
           set -euo pipefail
           export IMAGE_TAG="master-${SHA:0:12}"

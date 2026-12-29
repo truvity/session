@@ -29,6 +29,13 @@ jobs:
           persist-credentials: false
       - uses: truvity/ci-actions/setup-devbox@82e404675ef3f826755e2939d1072cddcd07ed26 # v3.9.0
       - run: devbox run -- just lint check-catalogue check-atoom-images release-hold-test
+      # A title with "!" needs a **Breaking** entry: the release bot reads only the CHANGELOG. Editing the title alone does not
+      # run this again; the next push does.
+      - name: A breaking title has a Breaking entry
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: bash hack/check-breaking-title.sh "$PR_TITLE"
 
   # Build and the unit tests, with the race detector: no container, no network.
   test:
