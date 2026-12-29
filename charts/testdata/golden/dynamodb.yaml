@@ -1,0 +1,406 @@
+---
+# Source: session/templates/networkpolicy.yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: session-server
+  labels:
+    app.kubernetes.io/name: session
+    app.kubernetes.io/instance: session
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: session-0.0.0
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: session
+      app.kubernetes.io/instance: session
+      app.kubernetes.io/component: server
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gateway
+      ports:
+        - {protocol: TCP, port: 8080}
+        - {protocol: TCP, port: 9001}
+
+---
+# Source: session/templates/networkpolicy.yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: session-mint
+  labels:
+    app.kubernetes.io/name: session
+    app.kubernetes.io/instance: session
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: session-0.0.0
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: session
+      app.kubernetes.io/instance: session
+      app.kubernetes.io/component: mint
+  policyTypes:
+    - Ingress
+  ingress: []
+
+---
+# Source: session/templates/pdb.yaml
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: session
+  labels:
+    app.kubernetes.io/name: session
+    app.kubernetes.io/instance: session
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: session-0.0.0
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: session
+      app.kubernetes.io/instance: session
+      app.kubernetes.io/component: server
+
+---
+# Source: session/templates/serviceaccount.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: session-mint
+  labels:
+    app.kubernetes.io/name: session
+    app.kubernetes.io/instance: session
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: session-0.0.0
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::000000000000:role/session-mint
+automountServiceAccountToken: false
+
+---
+# Source: session/templates/serviceaccount.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: session
+  labels:
+    app.kubernetes.io/name: session
+    app.kubernetes.io/instance: session
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: session-0.0.0
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::000000000000:role/session-serve
+automountServiceAccountToken: false
+
+---
+# Source: session/templates/configmap.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: session
+  labels:
+    app.kubernetes.io/name: session
+    app.kubernetes.io/instance: session
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: session-0.0.0
+data:
+  site.jws: "site: docs\nhost: docs.example.com\nissuers:\n  - id: corp\n    label: Example Corp\n    issuer: https://issuer.example.com/realms/staff\n    client: {id: session-docs, auth: private_key_jwt}\n    scopes: [openid]\nsession: {idle: 30m, max: 8h}\nroutes:\n  - {match: {prefix: /}, mode: session}\n"
+
+---
+# Source: session/templates/service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: session
+  labels:
+    app.kubernetes.io/name: session
+    app.kubernetes.io/instance: session
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: session-0.0.0
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: session
+    app.kubernetes.io/instance: session
+    app.kubernetes.io/component: server
+  ports:
+    - {name: http, port: 8080, targetPort: http, appProtocol: http}
+    - {name: check-grpc, port: 9001, targetPort: check-grpc, appProtocol: kubernetes.io/h2c}
+    - {name: metrics, port: 9090, targetPort: admin, appProtocol: http}
+
+---
+# Source: session/templates/deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: session
+  labels:
+    app.kubernetes.io/name: session
+    app.kubernetes.io/instance: session
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: session-0.0.0
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: session
+      app.kubernetes.io/instance: session
+      app.kubernetes.io/component: server
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: session
+        app.kubernetes.io/instance: session
+        app.kubernetes.io/component: server
+      annotations:
+        checksum/documents: 99ea75af6030cc58b0ef6ab37edacb17317d1865f23f86a09384260f25e91911
+    spec:
+      terminationGracePeriodSeconds: 30
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: session
+              app.kubernetes.io/instance: session
+              app.kubernetes.io/component: server
+      
+      serviceAccountName: session
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: session
+          image: "ghcr.io/truvity/session@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          imagePullPolicy: IfNotPresent
+          args:
+            - serve
+            
+            - --config-dir=/etc/session
+            - --dynamodb-table=session
+            - --root-installation=devel/example-session-internal
+            - --root-key=awskms
+            - --key=wrapping=awskms
+            
+            - --audit-sqs=https://sqs.eu-example-1.amazonaws.com/000000000000/audit.fifo
+            - --listen=:8080
+            - --admin=:9090
+            - --check-grpc=:9001
+          env:
+            - name: AWS_REGION
+              value: eu-example-1
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: [ALL]
+          ports:
+            - {name: http, containerPort: 8080}
+            - {name: check-grpc, containerPort: 9001}
+            - {name: admin, containerPort: 9090}
+          startupProbe:
+            httpGet: {path: /healthz, port: admin}
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: {path: /healthz, port: admin}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: admin}
+            periodSeconds: 10
+            failureThreshold: 6
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+          resources:
+            limits:
+              memory: 512Mi
+            requests:
+              cpu: 50m
+              memory: 128Mi
+          volumeMounts:
+            - {name: config, mountPath: /etc/session, readOnly: true}
+      volumes:
+        - name: config
+          configMap:
+            name: session
+
+---
+# Source: session/templates/mint.yaml
+# A Job cannot be changed, so its name carries a hash of its spec. It is not a hook: a post-install hook would wait for the
+# server, which does not start before this has run.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: session-mint-first-5105696a
+  labels:
+    app.kubernetes.io/name: session
+    app.kubernetes.io/instance: session
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: session-0.0.0
+    app.kubernetes.io/component: mint
+spec:
+  backoffLimit: 6
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: session
+        app.kubernetes.io/instance: session
+        app.kubernetes.io/component: mint
+      annotations:
+        checksum/documents: 99ea75af6030cc58b0ef6ab37edacb17317d1865f23f86a09384260f25e91911
+    spec:
+      restartPolicy: Never
+      
+      serviceAccountName: session-mint
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mint
+          image: "ghcr.io/truvity/session@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          imagePullPolicy: IfNotPresent
+          args:
+            - mint
+            
+            - --config-dir=/etc/session
+            - --dynamodb-table=session
+            - --root-installation=devel/example-session-internal
+            - --root-key=awskms
+            - --key=wrapping=awskms
+          env:
+            - name: AWS_REGION
+              value: eu-example-1
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            limits:
+              memory: 256Mi
+            requests:
+              cpu: 20m
+              memory: 64Mi
+          volumeMounts:
+            - {name: config, mountPath: /etc/session, readOnly: true}
+      volumes:
+        - name: config
+          configMap:
+            name: session
+
+---
+# Source: session/templates/mint.yaml
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: session-mint
+  labels:
+    app.kubernetes.io/name: session
+    app.kubernetes.io/instance: session
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: session-0.0.0
+spec:
+  schedule: "17 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 1800
+  jobTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/name: session
+        app.kubernetes.io/instance: session
+        app.kubernetes.io/component: mint
+    # One attempt: the next hour is the retry.
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: session
+            app.kubernetes.io/instance: session
+            app.kubernetes.io/component: mint
+          annotations:
+            checksum/documents: 99ea75af6030cc58b0ef6ab37edacb17317d1865f23f86a09384260f25e91911
+        spec:
+          restartPolicy: Never
+          
+          serviceAccountName: session-mint
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: mint
+              image: "ghcr.io/truvity/session@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+              imagePullPolicy: IfNotPresent
+              args:
+                - mint
+                
+                - --config-dir=/etc/session
+                - --dynamodb-table=session
+                - --root-installation=devel/example-session-internal
+                - --root-key=awskms
+                - --key=wrapping=awskms
+              env:
+                - name: AWS_REGION
+                  value: eu-example-1
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                limits:
+                  memory: 256Mi
+                requests:
+                  cpu: 20m
+                  memory: 64Mi
+              volumeMounts:
+                - {name: config, mountPath: /etc/session, readOnly: true}
+          volumes:
+            - name: config
+              configMap:
+                name: session

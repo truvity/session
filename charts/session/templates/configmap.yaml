@@ -1,0 +1,11 @@
+{{- if .Values.config.documents }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "session.fullname" . }}
+  labels: {{- include "session.labels" . | nindent 4 }}
+data:
+  {{- range $name, $content := .Values.config.documents }}
+  {{ $name }}.jws: {{ $content | toString | quote }}
+  {{- end }}
+{{- end }}

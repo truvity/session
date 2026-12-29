@@ -1,0 +1,42 @@
+{{- include "session.validate" . }}
+{{- define "session.mintJobSpec" -}}
+backoffLimit: {{ .backoff }}
+activeDeadlineSeconds: {{ .root.Values.mint.activeDeadlineSeconds }}
+template:
+  metadata: {{- include "session.podMeta" (dict "root" .root "component" "mint") | nindent 4 }}
+  spec:
+    restartPolicy: Never
+    {{- include "session.podSpec" (dict "root" .root "mint" true) | nindent 4 }}
+{{- end }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "session.fullname" . }}-mint
+  labels: {{- include "session.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.mint.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 1800
+  jobTemplate:
+    metadata:
+      labels:
+        {{- include "session.selector" . | nindent 8 }}
+        app.kubernetes.io/component: mint
+    # One attempt: the next hour is the retry.
+    spec: {{- include "session.mintJobSpec" (dict "root" . "backoff" 0) | nindent 6 }}
+{{- if .Values.mint.firstRun }}
+{{- $spec := include "session.mintJobSpec" (dict "root" . "backoff" 6) }}
+---
+# A Job cannot be changed, so its name carries a hash of its spec. It is not a hook: a post-install hook would wait for the
+# server, which does not start before this has run.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "session.fullname" . }}-mint-first-{{ $spec | sha256sum | trunc 8 }}
+  labels:
+    {{- include "session.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mint
+spec: {{- $spec | nindent 2 }}
+{{- end }}

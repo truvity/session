@@ -1,0 +1,35 @@
+{{- include "session.validate" . }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "session.fullname" . }}
+  labels: {{- include "session.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  selector:
+    matchLabels:
+      {{- include "session.selector" . | nindent 6 }}
+      app.kubernetes.io/component: server
+  template:
+    metadata: {{- include "session.podMeta" (dict "root" . "component" "server") | nindent 6 }}
+    spec:
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      {{- with .Values.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      topologySpreadConstraints:
+        {{- if .Values.topologySpreadConstraints }}
+        {{- toYaml .Values.topologySpreadConstraints | nindent 8 }}
+        {{- else }}
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "session.selector" . | nindent 14 }}
+              app.kubernetes.io/component: server
+        {{- end }}
+      {{- include "session.podSpec" (dict "root" . "mint" false) | nindent 6 }}

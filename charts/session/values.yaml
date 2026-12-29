@@ -1,0 +1,151 @@
+# Required, with no default: store.type, keys.rootInstallation, keys.wrapping, keys.root.driver, audit.transport, a source
+# of configuration (config.*) and networkPolicy.proxyFrom. ci/*.yaml are complete examples.
+
+# The image, always by digest. A published chart carries the digest of its release; a chart taken from git carries none, and
+# you set one. For a build of master: tag master-<12 of the commit> and the digest of that image.
+images:
+  session:
+    registry: ghcr.io
+    repository: truvity/session
+    tag: ""        # only the label app.kubernetes.io/version; empty is the chart's appVersion
+    digest: ""     # sha256:...; required
+imagePullPolicy: IfNotPresent
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+replicaCount: 2
+
+# One installation, one site (both empty), or several sites as its tenants.
+installation: ""   # --installation; required with two or more sites
+sites: []          # --site, each with a document site-NAME
+
+# Where the site file and the policy documents come from: exactly one of the three.
+config:
+  # name: content. Each becomes the file NAME.jws (plain text, nothing is signed). One site: "site"; several: "site-NAME".
+  documents: {}
+  # A ConfigMap you manage, with the keys NAME.jws. After a change, restart the Deployment yourself.
+  existingConfigMap: ""
+  # --source-appconfig: APP/ENV/PROFILE, or APP/ENV with sites.
+  appConfig: ""
+
+store:
+  type: ""         # dynamodb | postgres | socket
+  dynamodb:
+    table: ""
+    endpoint: ""   # only for an endpoint that is not AWS's
+  postgres:
+    existingSecret: ""   # a Secret with the libpq connection string (keyword/value or URL)
+    key: dsn
+    schema: ""           # empty is atoom_store; one schema for each installation
+  socket:
+    path: /run/session/store/store.sock   # the file name may change; the directory is shared with the sidecar
+    # The store driver, a whole container spec (image, args, env, resources, volumeMounts). The chart adds the name, the
+    # restart policy, the socket volume and the restricted security context. It runs in the server and in the mint pods.
+    sidecar: {}
+
+keys:
+  rootInstallation: ""   # --root-installation, verbatim, as the root key's policy pins it
+  wrapping: ""           # awskms | socket | software
+  root:
+    driver: ""           # awskms | socket
+    key: ""              # awskms only: a key id, ARN or alias; empty is alias/<prefix>/<installation>/root
+  kmsAliasPrefix: ""
+  kmsEndpoint: ""
+  extra: []              # further --key values, [SITE/]SLOT=DRIVER[:KEY]
+  anchorClientAssertion: []   # --anchor-client-assertion
+  overlapKeys: []             # --overlap-key
+  software:
+    # wrapping: software keeps the key in files. All replicas must see the SAME files: a claim they can all mount.
+    existingClaim: ""
+  socket:
+    path: /run/session/key/key.sock
+    # Key drivers as sidecars, whole container specs as above. The two differ: the server's declares the root with
+    # decrypt, the minter's with encrypt only (`session purposes --root-for serve|mint`).
+    serveSidecar: {}
+    mintSidecar: {}
+
+audit:
+  transport: ""          # nats | sqs | socket | stdout (stdout reaches no audit writer: development only)
+  scope: ""
+  nats:
+    url: ""
+    stream: ""
+    subject: ""
+    credsSecret: {}      # {name: ..., key: ...}
+    tokenSecret: {}
+    caSecret: {}
+  sqs:
+    queueUrl: ""
+  socket:
+    path: /run/session/audit/emit.sock
+    sidecar: {}          # the transport driver, a whole container spec
+
+checks:                  # which check listeners are on
+  grpc: true             # 9001, Envoy ext_authz over gRPC
+  http: false            # 9002, Envoy ext_authz over HTTP
+  nginx: false           # 9003, nginx auth_request
+
+storeTimeout: ""
+exchangeTimeout: ""
+siteMaxInflight: 0
+
+# A projected ServiceAccount token for delegated exchanges (--actor-token-file).
+actorToken:
+  enabled: false
+  audience: ""
+  expirationSeconds: 3600
+
+extraArgs: []            # appended to `serve` only
+extraEnv: []             # both pods, e.g. AWS_REGION
+extraVolumes: []         # both pods
+extraVolumeMounts: []    # both pods
+
+serviceAccount:          # the server's identity: Decrypt under the root, never make pairs
+  create: true
+  name: ""
+  annotations: {}        # for a cloud identity, e.g. eks.amazonaws.com/role-arn
+  automountToken: false
+
+mint:
+  schedule: "17 * * * *"
+  firstRun: true         # a Job at install, and again when the pods' spec or the documents change
+  serviceAccount:        # the minter's identity: may only make pairs under the root
+    create: true
+    name: ""
+    annotations: {}
+    automountToken: false
+  resources:
+    requests: {cpu: 20m, memory: 64Mi}
+    limits: {memory: 256Mi}
+  activeDeadlineSeconds: 600
+
+service:
+  type: ClusterIP
+  annotations: {}
+
+networkPolicy:
+  enabled: true
+  # Who may reach the sign-in paths and the checks: the proxy. NetworkPolicy peers. Required while enabled.
+  proxyFrom: []
+  metricsFrom: []        # who may scrape /metrics
+  egress:
+    enabled: false       # DNS plus `rules`; you list the store, the key service, the issuers and audit
+    rules: []
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+resources:
+  requests: {cpu: 50m, memory: 128Mi}
+  limits: {memory: 512Mi}
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []   # empty: spread over nodes where possible
+priorityClassName: ""
+preStopSleepSeconds: 5          # 0 turns it off
+terminationGracePeriodSeconds: 30

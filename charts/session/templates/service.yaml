@@ -1,0 +1,25 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "session.fullname" . }}
+  labels: {{- include "session.labels" . | nindent 4 }}
+  {{- with .Values.service.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.service.type }}
+  selector:
+    {{- include "session.selector" . | nindent 4 }}
+    app.kubernetes.io/component: server
+  ports:
+    - {name: http, port: 8080, targetPort: http, appProtocol: http}
+    {{- if .Values.checks.grpc }}
+    - {name: check-grpc, port: 9001, targetPort: check-grpc, appProtocol: kubernetes.io/h2c}
+    {{- end }}
+    {{- if .Values.checks.http }}
+    - {name: check-http, port: 9002, targetPort: check-http, appProtocol: http}
+    {{- end }}
+    {{- if .Values.checks.nginx }}
+    - {name: check-nginx, port: 9003, targetPort: check-nginx, appProtocol: http}
+    {{- end }}
+    - {name: metrics, port: 9090, targetPort: admin, appProtocol: http}
