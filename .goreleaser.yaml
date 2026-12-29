@@ -17,6 +17,12 @@ version: 2
 
 project_name: session
 
+# The release's further files (hack/release-assets.sh), beside what GoReleaser builds itself. DOCKER_HOST is given back to the
+# hook alone: it takes the Lambda Web Adapter's image (hack/snapshot.sh hides the daemon from ko).
+before:
+  hooks:
+    - bash -c 'DOCKER_HOST="${SNAPSHOT_DOCKER_HOST-${DOCKER_HOST:-}}" hack/release-assets.sh {{ .Version }}'
+
 builds:
   - id: session
     main: ./cmd/session
@@ -94,6 +100,21 @@ kos:
       org.opencontainers.image.revision: "{{ .FullCommit }}"
       org.opencontainers.image.version: "{{ .Version }}"
 
+archives:
+  # The executables.
+  - id: executables
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+  # One machine without a cluster (docs/one-machine.md): session with the units and configuration of deploy/one-machine.
+  - id: one-machine
+    ids: [session]
+    name_template: "{{ .ProjectName }}-one-machine_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files: [LICENSE, docs/one-machine.md, "deploy/one-machine/**/*"]
+
+checksum:
+  name_template: SHA256SUMS
+  extra_files:
+    - glob: dist-assets/*.zip
+
 changelog:
   sort: asc
   filters:
@@ -105,4 +126,6 @@ changelog:
 
 release:
   github: {}
+  extra_files:
+    - glob: dist-assets/*.zip
   disable: '{{ envOrDefault "GITHUB_RELEASE_DISABLED" "false" }}'

@@ -40,7 +40,7 @@ export KO_DOCKER_REPO="$IMAGE_REPO"
 step "the images, built and pushed to ${IMAGE_REPO} as ${IMAGE_TAG}"
 # No Docker daemon for GoReleaser: ko takes a base image that the daemon already holds, which is of one platform, in place of the
 # pinned index, and then publishes an image of that platform alone.
-DOCKER_HOST=unix:///nonexistent goreleaser release --clean --skip=validate,announce
+SNAPSHOT_DOCKER_HOST="${DOCKER_HOST:-}" DOCKER_HOST=unix:///nonexistent goreleaser release --clean --skip=validate,announce
 
 step "every image is of both architectures"
 jq -r '.[] | select(.type == "Docker Manifest") | .name' dist/artifacts.json | while read -r ref; do
