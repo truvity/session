@@ -95,7 +95,8 @@ docker cp "$here" "$host:/src/deploy/one-machine" >/dev/null
 # The guide's own command blocks, as written. The image has gosu and no runuser.
 block() { # NAME
     local text
-    text=$(awk -v mark="<!-- check: $1 -->" '$0 == mark { take = 1; next } take && /^```/ { if (inside) exit; inside = 1; next } inside' "$repo/docs/one-machine.md")
+    # A block indented inside a list keeps its spaces, which sh does not mind.
+    text=$(awk -v mark="<!-- check: $1 -->" '{ line = $0; sub(/^ +/, "", line) } line == mark { take = 1; next } take && /^ *```/ { if (inside) exit; inside = 1; next } inside' "$repo/docs/one-machine.md")
     [ -n "$text" ] || fail "docs/one-machine.md has no block $1"
     printf 'set -e\nrunuser() { shift 3; gosu postgres "$@"; }\ncd /src\n%s\n' "$text" | docker exec -i "$host" sh >"$work/block-$1.log" 2>&1 || fail "the guide's block $1"
 }
@@ -183,8 +184,24 @@ grep -q 'process hardened' "$work/serve.log" || fail "serve did not say that it 
 # `session ring show`, as the guide runs it.
 on "$(command_of session serve.env '/usr/local/bin/session ring show $SESSION_FLAGS $SESSION_SERVE_FLAGS')" >"$work/ring.log" 2>&1 || fail "ring show"
 grep -q 'active' "$work/ring.log" || fail "ring show has no active key"
+# `session ring revoke` as the guide runs it, then the next mint replaces the pair.
+kid=$(grep identity-header "$work/ring.log" | grep -w active | tail -1 | awk '{print $NF}')
+[ -n "$kid" ] || { cat "$work/ring.log"; fail "no kid to revoke"; }
+on "$(command_of session serve.env "/usr/local/bin/session ring revoke --purpose identity-header --kid $kid \$SESSION_FLAGS \$SESSION_SERVE_FLAGS")" >"$work/revoke.log" 2>&1 || fail "ring revoke"
+docker exec "$host" sh -c "$mint_cmd" >"$work/mint3.log" 2>&1 || fail "mint after a revocation"
+grep -q '^minted site=app purpose=identity-header' "$work/mint3.log" || fail "mint did not replace the revoked pair"
 stop_serve
-say "serve: healthy behind nginx, sends a browser to the issuer, serves its key set"
+say "serve: healthy behind nginx, sends a browser to the issuer, serves its key set; a revoked pair is replaced"
+
+# The guide's end of every session, which is also a lost database: serve does not start again until mint has run.
+block end-sessions
+if timeout 90 docker exec "$host" sh -c "$serve_cmd" >"$work/lost.log" 2>&1; then fail "serve started on an emptied database"; fi
+grep -q 'session mint' "$work/lost.log" || fail "serve on an emptied database failed for another reason"
+docker exec "$host" sh -c "$mint_cmd" >"$work/mint4.log" 2>&1 || fail "mint on an emptied database"
+start_serve "$serve_cmd" "$work/again.log"
+front
+stop_serve
+say "emptied database: serve waits for mint, and works after it"
 
 # --- The test-only root: two key drivers, each with its own state directory. A schema of its own, so that the rings are new.
 on 'mkdir -p /etc/session/lab
