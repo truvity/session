@@ -24,6 +24,10 @@ const (
 	// DriverSocket is a key driver that runs as a process of its own and is reached over a UNIX socket (--key-socket): atoom's
 	// key/software or key/yubikeypiv thin main. session is one more client of it, and holds no key itself (decision 0044).
 	DriverSocket = "socket"
+	// DriverLab is the root on atoom's lab root (record 0049): a root key set file in the state directory, served by the software
+	// driver with its LabRoot option. For a developer's local run only (decision 0065). It holds the root and no other key, so it is
+	// a choice of --root-key and never of --key.
+	DriverLab = "lab"
 )
 
 // KeySlot is one key of the installation as --key names it: the key port's purpose that is declared to a driver, and the slot name
@@ -179,6 +183,9 @@ type KeyOptions struct {
 	AliasPrefix string
 	// Installation is the installation's name, for the wrapping key's alias.
 	Installation string
+	// MakeLabRoot makes the root key set of a purpose on the driver lab when the state directory has none. Only the local run of
+	// `session serve` sets it (decision 0065).
+	MakeLabRoot bool
 }
 
 // Alias is the alias name of a key on AWS KMS that the deployment names no key for.
@@ -235,7 +242,13 @@ func OpenKeys(o KeyOptions) (*KeySet, error) {
 		if !has {
 			c = KeyChoice{Driver: DriverSoftware}
 		}
-		if c.Driver != DriverSoftware && c.Driver != DriverAWSKMS && c.Driver != DriverSocket {
+		switch c.Driver {
+		case DriverSoftware, DriverAWSKMS, DriverSocket:
+		case DriverLab:
+			if d.Algorithm != purpose.ROOT {
+				return nil, fmt.Errorf("atoomx: the lab root holds a root only, not %s", d.Name)
+			}
+		default:
 			return nil, fmt.Errorf("atoomx: unknown key driver %q", c.Driver)
 		}
 		byDriver[c.Driver] = append(byDriver[c.Driver], d)
@@ -247,11 +260,21 @@ func OpenKeys(o KeyOptions) (*KeySet, error) {
 			}
 		}
 	}
-	if ds := byDriver[DriverSoftware]; len(ds) > 0 {
+	// The lab root and the software keys share one driver: it refuses a file of a purpose it was not declared, and both are in the
+	// state directory.
+	lab := byDriver[DriverLab]
+	if ds := slices.Concat(byDriver[DriverSoftware], lab); len(ds) > 0 {
 		if o.StateDir == "" {
 			return nil, fmt.Errorf("--key-dir is required: the purposes %s are on the software key driver", strings.Join(names(ds), ", "))
 		}
-		k, err := SoftwareKeys(o.StateDir, ds)
+		if o.MakeLabRoot {
+			for _, d := range lab {
+				if err := makeLabRoot(o.StateDir, ds, d.Name); err != nil {
+					return nil, err
+				}
+			}
+		}
+		k, err := softwareKeys(o.StateDir, ds, len(lab) > 0)
 		if err != nil {
 			return nil, err
 		}

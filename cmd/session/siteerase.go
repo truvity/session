@@ -9,11 +9,13 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strings"
 	"syscall"
 
 	"connectrpc.com/connect"
 
 	"github.com/truvity/session/core"
+	"github.com/truvity/session/internal/atoomx"
 	"github.com/truvity/session/internal/audit"
 	"github.com/truvity/session/internal/offboard"
 	"github.com/truvity/session/internal/sealer"
@@ -84,6 +86,11 @@ func runSiteErase(ctx context.Context, f serveFlags, name, confirm string, w, au
 	}
 	if err := f.refuseMemoryStore("session site erase"); err != nil {
 		return err
+	}
+	// The offboarding reads no root, but it takes the service's flags: the lab root is refused before the store is opened.
+	if driver, _, _ := strings.Cut(f.rootKey, ":"); driver == atoomx.DriverLab {
+		_, err := f.rootChoice()
+		return fmt.Errorf("site erase: %w", err)
 	}
 	// The offboarding makes no tables: a store without them holds nothing to erase.
 	f.storeCheckOnly = true

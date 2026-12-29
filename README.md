@@ -98,7 +98,7 @@ A shape is the consumer's wiring of atoom's drivers, not an atoom feature. Where
 | Cluster or host, drivers as processes of their own over a UNIX socket | Built for the store and the keys, and proved off the nodes in CI (`just test-socket-drivers`); the audit spool is a socket as before |
 | Lambda, drivers in the process | Code and unit tests; not run in a real account; one site; no bearer routes (the authorizer refuses them) |
 | Tier-0 core node (test shape): small arm64 board, key on a YubiKey, rqlite store, systemd | The switches are built; not run on a node. The off-node proof stands a software key driver in for the card. Production on the nodes is a separate decision |
-| Local run | The store in memory (`--memory-store-loses-everything`, `session serve` only, refused wherever a real installation shows), software keys with the root on a KMS emulator on the loopback, a file source, audit on stdout |
+| Local run | The store in memory (`--memory-store-loses-everything`, `session serve` only, refused wherever a real installation shows), software keys with atoom's lab root (`--root-key lab`, not for real use; [0065](docs/decisions/0065-the-lab-root-on-a-developers-local-run.md)) or the root on a KMS emulator on the loopback, a file source, audit on stdout |
 
 ### What is built and what is planned (2026-12-24)
 
