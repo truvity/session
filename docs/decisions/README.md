@@ -68,7 +68,7 @@ Each record stands alone: status and date, context, decision, consequences and r
 | [0064](0064-postgresql-and-a-memory-store-in-the-process.md) | PostgreSQL linked into the process, and a memory store for a developer's local run only: the switches and the refusals (proposed) |
 | [0065](0065-the-lab-root-on-a-developers-local-run.md) | A developer's local run may use atoom's lab root, `--root-key lab`, only with the store in memory: no KMS emulator needed; adds to 0064 (proposed) |
 | [0066](0066-on-lambda-the-one-refused-hardening-step-may-be-accepted.md) | On AWS Lambda, the one hardening step that Lambda refuses is accepted only with `--allow-memory-read-by-same-user`, off by default; every extension of the function can then read the process; amends 0052 (proposed) |
-| [0067](0067-goreleaser-ko-and-a-chart.md) | Images by GoReleaser and ko, and a Helm chart `charts/session`, released through the shared workflow; supersedes the build of 0028 (proposed) |
+| [0067](0067-goreleaser-ko-and-a-chart.md) | Images by GoReleaser and ko, and a Helm chart `charts/session`, released through the shared workflow; supersedes the build of 0028 and, of 0025, the approval of each tag; releases by the release bot (proposed) |
 
 ## How the records are kept
 
