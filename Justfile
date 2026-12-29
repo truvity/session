@@ -155,8 +155,9 @@ test-stack:
 
 # The zips of the Lambda functions (docs/lambda.md), for each architecture in OUT/<arch> (OUT is dist/lambda): session.zip, the function
 # (the binary and lambda/bootstrap), and web-adapter.zip, the layer of the sign-in function (the Lambda Web Adapter from the
-# image that lambda/web-adapter.image pins). The third zip, the configuration layer, is build-lambda-config.
-build-lambda version arches="arm64 amd64" out="dist/lambda":
+# image that lambda/web-adapter.image pins). The third zip, the configuration layer, is build-lambda-config. With
+# adapter=no only session.zip is made, and no image is pulled: what a release attaches (hack/release-assets.sh).
+build-lambda version arches="arm64 amd64" out="dist/lambda" adapter="yes":
     #!/usr/bin/env bash
     set -euo pipefail
     [[ "{{ version }}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "build-lambda: {{ version }} is not a semantic version" >&2; exit 1; }
@@ -172,14 +173,18 @@ build-lambda version arches="arm64 amd64" out="dist/lambda":
         rm -f "$out/session.zip" "$out/web-adapter.zip"
         CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "-s -w -X main.version={{ version }}" -o "$task/session" ./cmd/session
         install -m 0755 lambda/bootstrap "$task/bootstrap"
-        docker pull -q --platform "linux/$arch" "$adapter" >/dev/null
-        id=$(docker create --platform "linux/$arch" "$adapter" /lambda-adapter)
-        docker cp "$id:/lambda-adapter" "$layer/extensions/lambda-adapter"
-        docker rm "$id" >/dev/null
+        if [ "{{ adapter }}" = yes ]; then
+            docker pull -q --platform "linux/$arch" "$adapter" >/dev/null
+            id=$(docker create --platform "linux/$arch" "$adapter" /lambda-adapter)
+            docker cp "$id:/lambda-adapter" "$layer/extensions/lambda-adapter"
+            docker rm "$id" >/dev/null
+        fi
         # One time stamp and no extra attributes, so that the same tree makes the same zip.
         find "$work/$arch" -exec env TZ=UTC touch -t 202001010000 {} +
         (cd "$task" && TZ=UTC zip -q -X "$out/session.zip" bootstrap session)
-        (cd "$layer" && TZ=UTC zip -q -X "$out/web-adapter.zip" extensions/lambda-adapter)
+        if [ "{{ adapter }}" = yes ]; then
+            (cd "$layer" && TZ=UTC zip -q -X "$out/web-adapter.zip" extensions/lambda-adapter)
+        fi
         ls -l "$out"
     done
 
