@@ -5,7 +5,7 @@ What changed in session, newest first. Each entry names the pull request's step 
 
 ## Unreleased
 
-- A developer's local run needs no KMS emulator: `session serve --memory-store-loses-everything --root-key lab` keeps the root in a file of `--key-dir` (atoom's lab root), makes it when there is none, and warns that it is **not for real use** ([decision 0065](docs/decisions/0065-the-lab-root-on-a-developers-local-run.md)). `--root-key lab` is refused with every other store and command and wherever the store in memory is refused. The KMS emulator way is unchanged. Not breaking: a flag value is added.
+- A developer's local run needs no KMS emulator: `session serve --memory-store-loses-everything --root-key lab` keeps the root in a file of `--key-dir` (atoom's lab root), a directory of its own, makes it when there is none, and warns that it is **not for real use** ([decision 0065](docs/decisions/0065-the-lab-root-on-a-developers-local-run.md)). `--root-key lab` is refused with every other store and command and wherever the store in memory is refused. The KMS emulator way is unchanged. Not breaking: a flag value is added.
 
 ## v0.10.0 - 2026-12-29
 

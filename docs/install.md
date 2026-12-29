@@ -45,10 +45,11 @@ What it needs:
 
 - A directory for `--config-dir` with the site file as `site.jws`, and its policy document if it names one. The issuer of the site file has to answer at the start.
 - A directory for `--key-dir`, mode 0700 (the start makes it when its parent exists).
-- A root. The simplest is the lab root, `--root-key lab`: a key in a file of `--key-dir`, which `serve` makes when there is none. **It is not for real use:** whoever copies the file can sign as your site. It is accepted only with `--memory-store-loses-everything`.
+- A root. The simplest is the lab root, `--root-key lab`: a key in a file of `--key-dir`, which `serve` makes when there is none. It is accepted only with `--memory-store-loses-everything`. **It is not for real use:** nothing protects the file but its mode. A copy of the directory holds the root and the other keys there; the signing pairs are only in the memory of the running process, so the copy alone does not sign identity headers. An anchor key in it (`--anchor-client-assertion`) does sign client assertions, for as long as the issuer holds its public key.
+- With the lab root, **a directory of its own** for `--key-dir`: never one that holds a real installation's keys. The start refuses, and writes nothing, unless the directory is absent, empty, or holds this installation's lab root and no file that is not this run's.
 
 ```
-session serve --memory-store-loses-everything --config-dir ./config --key-dir ./keys \
+session serve --memory-store-loses-everything --config-dir ./config --key-dir ./lab-keys \
   --root-installation local/session --root-key lab \
   --audit-stdout --listen 127.0.0.1:8080 --check-grpc 127.0.0.1:9001
 ```
