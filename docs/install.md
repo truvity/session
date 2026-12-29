@@ -104,6 +104,26 @@ So the order is:
 
 Where the server and the minting job are applied together, the server fails and restarts until the first mint has run. Do not wait for the next hourly run: start the job by hand.
 
+## Kubernetes with the chart
+
+The chart is published with a release, from the release after v0.10.0, as `oci://ghcr.io/truvity/charts/session`. It carries the digest of its image.
+
+```sh
+helm upgrade --install session oci://ghcr.io/truvity/charts/session --version X.Y.Z --namespace session --values values.yaml
+```
+
+It installs the service (two replicas), `session mint` as a CronJob every hour and as a Job at install, two ServiceAccounts (one that serves, one that makes keys), NetworkPolicies and a PodDisruptionBudget. It installs no store, database, key service, issuer or audit writer, and makes no cloud key, role or table. It makes no route and no policy of your gateway: you route `/_session/` to its Service and point the proxy's check at it.
+
+You must say: `store.type`, `keys.rootInstallation`, `keys.wrapping`, `keys.root.driver`, `audit.transport`, a source of the site file (`config.*`) and who the proxy is (`networkPolicy.proxyFrom`). [charts/testdata](../charts/testdata) has an example for DynamoDB, PostgreSQL and drivers over sockets, and [values.yaml](../charts/session/values.yaml) says what each value is. A misspelled value fails the install.
+
+- The nodes need no swap: `serve` and `mint` lock their memory, and the chart adds no capability.
+- Sidecars are native ones, so Kubernetes 1.29 or newer (the wait before a stop needs 1.30).
+- A change in a Secret or in a ConfigMap of your own does not restart the pods: `kubectl rollout restart`.
+- With `keys.wrapping: software`, every replica must mount the same claim.
+- After `session ring revoke`, make a new pair at once: `kubectl create job --from=cronjob/<name>-mint mint-now`. Until then sign-in and the identity header answer 503.
+
+To run a build of `master`, install from the git tree and set `images.session.tag` and `images.session.digest` to that image.
+
 ## Envoy
 
 The configuration the tests run is [examples/envoy/envoy.yaml](../examples/envoy/envoy.yaml), with both modes. What every site needs from it:

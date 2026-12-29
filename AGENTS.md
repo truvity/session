@@ -19,11 +19,12 @@ Some files are a contract with the deployments that run session: the deployment'
 - The site file: its schema and loader, `internal/site/`, and `examples/site.yaml`, design section 10.
 - The start-up flags and commands: `cmd/session/main.go` (`commonFlags`, `serve`, `authorizer`) and `cmd/session/ring.go`.
 - The audit catalogue: `deploy/audit/audit-catalogue.json` and the action table it is made from, `internal/audit/table.go`.
-- The images: `.github/workflows/image.yaml` (names `ghcr.io/truvity/session` and `ghcr.io/truvity/session-echo`, tags `master-<commit>` and `X.Y.Z`), `deploy/image/Dockerfile` and `deploy/echo/Dockerfile`.
+- The images: `.goreleaser.yaml` (names `ghcr.io/truvity/session` and `ghcr.io/truvity/session-echo`, base, user, executable paths) and `.github/workflows/image.yaml` and `release.yaml` (tags `master-<commit>` and `X.Y.Z`).
+- The chart: `charts/session/` (its values, `values.schema.json` and what it renders).
 - The formats apps and issuers read: the identity header (`core/identity.go`: the header name, its `typ` and claims), `/_session/whoami`, `/_session/jwks` (`internal/signin/`), the paths under `/_session/` (`core/rules.go`, design section 5.2), and the API Gateway authorizer's context keys (`internal/apigateway/`).
 - The keys: the key purposes, slot names and KMS aliases (`internal/signin/assertion.go`, `internal/atoomx/keys.go`, `internal/sealer/`), the rings' figures and store items, and [docs/key-rotation.md](docs/key-rotation.md).
 - The policy document the deployment publishes, unsigned: its entities and schema, `internal/policy/` and `examples/policy-bundle.json`.
 - The remote runner the deployment runs against its sites: `conformance/remote/` and the `test-remote` recipe in the `Justfile`.
-- The release flow: how a version is named and tagged, the `CHANGELOG.md` release entry, and `image.yaml`.
+- The release flow: how a version is named and tagged, the `CHANGELOG.md` release entry, `release.yaml` and `image.yaml`.
 
 When unsure whether a change touches a contract, ask for the review.
