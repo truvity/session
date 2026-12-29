@@ -18,6 +18,9 @@ oidf_mongo_image := "mongo:6.0.13@sha256:b415b12f638e2685d06c58ab7fb5943577c50fa
 # The drivers of the off-node proof (decision 0044): rqlite as atoom pins it for its own tests (v10.6.6), PostgreSQL, and atoom's own images of
 # the rqlite and PostgreSQL stores and the software key driver, release 0.37.0. They are the thin mains that a tier-0 core node runs as processes
 # beside session.
+# The KMS emulator and the HTTP client of examples/stack, for the one-machine check.
+local_kms_image := "nsmithuk/local-kms@sha256:e070866476b20973a9e23a9b636204b7a222e4169a6e03198d27b80d47ed28e3"
+curl_image := "curlimages/curl:8.17.0@sha256:935d9100e9ba842cdb060de42472c7ca90cfe9a7c96e4dacb55e79e560b3ff40"
 rqlite_image := "rqlite/rqlite:10.6.6@sha256:e98baaf915dcbb0abb43f6ef0c1ba7c1dc35efb3d0e63ecd42f313f7fecb7f0d"
 atoom_store_rqlite_image := "ghcr.io/opwerm/atoom-store-rqlite:0.37.0@sha256:a593e87d83833251e165a2a38572f5561431e5957a2855280a39600c9039b0c9"
 atoom_key_software_image := "ghcr.io/opwerm/atoom-key-software:0.37.0@sha256:9bea1521d7c851fe6103817b98e8a6d9126ef9ed0b0b934649417e5cf99915ba"
@@ -28,7 +31,7 @@ default:
     @just --list
 
 # Everything CI runs.
-check: lint check-catalogue build test test-dynamodb test-postgres test-nats test-keycloak test-sluis-v1 test-envoy test-nginx test-conformance test-oidf test-socket-drivers test-stack vuln
+check: lint check-catalogue build test test-dynamodb test-postgres test-nats test-keycloak test-sluis-v1 test-envoy test-nginx test-conformance test-oidf test-socket-drivers test-stack test-one-machine vuln
 
 # Build every package. CGO is off: the binary is static.
 build:
@@ -435,6 +438,12 @@ lint:
     go vet ./...
     golangci-lint run ./...
     actionlint
+
+# The installation shape "one machine, no cluster" (docs/one-machine.md): the systemd units verified, and the files of
+# deploy/one-machine run in containers against PostgreSQL, a KMS emulator and nginx. What it does not prove is in the script.
+test-one-machine:
+    POSTGRES_IMAGE="{{ postgres_image }}" NGINX_IMAGE="{{ nginx_image }}" KMS_IMAGE="{{ local_kms_image }}" CURL_IMAGE="{{ curl_image }}" \
+      KEY_SOFTWARE_IMAGE="{{ atoom_key_software_image }}" deploy/one-machine/check.sh
 
 # Known vulnerabilities in the dependencies.
 vuln:

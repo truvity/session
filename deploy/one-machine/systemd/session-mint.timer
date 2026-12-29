@@ -1,0 +1,12 @@
+# Every hour (docs/key-rotation.md). A run that finds nothing to make calls no key. Alert on the age of the last successful run.
+[Unit]
+Description=session mint, hourly
+
+[Timer]
+OnBootSec=30s
+OnCalendar=hourly
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,6 +1,6 @@
 # Installing session in front of a site
 
-For operators: what an installation needs, how each kind of proxy asks session, and what to watch at the first start and at the switch of a live route. The site file is in [design, section 10](design.md#10-site-configuration), with a full example in [examples/site.yaml](../examples/site.yaml). Apps behind session are served by [apps.md](apps.md).
+For operators: what an installation needs, how each kind of proxy asks session, and what to watch at the first start and at the switch of a live route. The site file is in [design, section 10](design.md#10-site-configuration), with a full example in [examples/site.yaml](../examples/site.yaml). Apps behind session are served by [apps.md](apps.md). One machine without a cluster, with systemd and PostgreSQL: [one-machine.md](one-machine.md).
 
 ## What an installation needs
 
