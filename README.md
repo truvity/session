@@ -146,6 +146,7 @@ atoom is pinned to its release 0.37.0 in `go.mod`, one version for every atoom m
 - [Design](docs/design.md): purpose, shapes, behaviour contract, flows, the use of atoom, site file, repository contents, threat model, status and open questions.
 - [Decision records](docs/decisions/README.md): one record for each subject (0017 is reserved; 0046 to 0048 have no record), with the table that maps the old numbers.
 - [Installing](docs/install.md): for operators, what an installation needs, Envoy, Envoy Gateway, nginx and other proxies, the first mint, and switching the policy of a live route.
+- [One machine, no cluster](docs/one-machine.md): systemd units, PostgreSQL on the same machine, nginx or Envoy in front, and which root keys work there.
 - [For an app behind session](docs/apps.md): `whoami`, the sign-out contract with front-end code, and verifying the identity header.
 - [Let an AI agent call your site](docs/agents.md): MCP clients and robots, and what the proxy, the issuer and the app need.
 - [Replacing oauth2-proxy](docs/replacing-oauth2-proxy.md): feature by feature, what differs, and the order of the move.

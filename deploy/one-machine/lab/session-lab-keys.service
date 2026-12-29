@@ -1,0 +1,47 @@
+# FOR A TEST MACHINE ONLY, NEVER PRODUCTION: a key driver with atoom's lab root (--lab-root), a plain file that is as easy to
+# copy as any other (docs/one-machine.md). It is the key driver of session serve. It has a state directory of its own: a driver does
+# not start on a directory that holds a key of a purpose it does not declare.
+[Unit]
+Description=TEST ONLY key driver with a plain-file root (session serve)
+
+[Service]
+User=session
+Group=session
+ExecStart=/usr/local/bin/atoom-key-software serve --lab-root --socket /run/session-lab-keys/key.sock --state-dir /var/lib/session-lab-keys --purposes /etc/session/lab/purposes-serve.json
+StateDirectory=session-lab-keys
+StateDirectoryMode=0700
+RuntimeDirectory=session-lab-keys
+RuntimeDirectoryMode=0700
+PrivateNetwork=yes
+
+# Hardening. session locks its memory and does not start when it cannot (decision 0052), and it reads /proc/swaps,
+# /proc/meminfo and its cgroup to do so: do not add ProcSubset=pid.
+LimitMEMLOCK=infinity
+LimitCORE=0
+MemorySwapMax=0
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+RestrictAddressFamilies=AF_UNIX
