@@ -202,6 +202,8 @@ spec:
             - --root-installation=devel/example-session-internal
             - --root-key=awskms
             - --key=wrapping=awskms
+            - --wraps=proven
+            - --entries=proven
             
             - --audit-sqs=https://sqs.eu-example-1.amazonaws.com/000000000000/audit.fifo
             - --listen=:8080
@@ -255,7 +257,7 @@ spec:
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: session-mint-first-75297d96
+  name: session-mint-first-6a2018b1
   labels:
     app.kubernetes.io/name: session
     app.kubernetes.io/instance: session
@@ -298,6 +300,8 @@ spec:
             - --root-installation=devel/example-session-internal
             - --root-key=awskms
             - --key=wrapping=awskms
+            - --wraps=proven
+            - --entries=proven
           env:
             - name: AWS_REGION
               value: eu-example-1
@@ -380,6 +384,8 @@ spec:
                 - --root-installation=devel/example-session-internal
                 - --root-key=awskms
                 - --key=wrapping=awskms
+                - --wraps=proven
+                - --entries=proven
               env:
                 - name: AWS_REGION
                   value: eu-example-1

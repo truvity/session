@@ -202,6 +202,8 @@ spec:
             - --root-installation=devel/example-session-internal
             - --root-key=awskms
             - --key=wrapping=awskms
+            - --wraps=proven
+            - --entries=proven
             
             - --audit-nats=nats://nats.example:4222
             - --audit-nats-stream=AUDIT
@@ -270,7 +272,7 @@ spec:
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: session-mint-first-4a57fc55
+  name: session-mint-first-45233dca
   labels:
     app.kubernetes.io/name: session
     app.kubernetes.io/instance: session
@@ -313,6 +315,8 @@ spec:
             - --root-installation=devel/example-session-internal
             - --root-key=awskms
             - --key=wrapping=awskms
+            - --wraps=proven
+            - --entries=proven
           env:
             - name: AWS_REGION
               value: eu-example-1
@@ -401,6 +405,8 @@ spec:
                 - --root-installation=devel/example-session-internal
                 - --root-key=awskms
                 - --key=wrapping=awskms
+                - --wraps=proven
+                - --entries=proven
               env:
                 - name: AWS_REGION
                   value: eu-example-1

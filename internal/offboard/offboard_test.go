@@ -32,21 +32,21 @@ func TestCountAndDeleteTouchOnlyTheSitesPrefix(t *testing.T) {
 	items, stop := mem.Client()
 	t.Cleanup(stop)
 	put(t, items, "docs/s/a", "docs/s/a/e/x", "docs/s/a/l/y", "docs/t/sid/h", "docs/x/n", "docs/o/j", "docs/seal/wrap/docs/p/1/r", "docs/token-ring/identity-header",
-		"docs/odd",
+		"docs/odd", "docs/seal-wrapped/wrap2/docs/p/1/r", "docs/token-ring-wrapped/identity-header",
 		"docs", "docs2/s/a", "docs-x/s/a", "wiki/s/a", "wiki/seal/wrap/wiki/p/1/r", "Docs/s/a")
 	tally, err := offboard.Count(ctx, items, "docs")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]int{"sessions": 3, "tombstones": 1, "sign-ins": 1, "logout-jti": 1, "seal": 1, "token-rings": 1, "other": 1}
-	if tally.Total != 9 || fmt.Sprint(tally.ByKind) != fmt.Sprint(want) {
+	want := map[string]int{"sessions": 3, "tombstones": 1, "sign-ins": 1, "logout-jti": 1, "seal": 2, "token-rings": 2, "other": 1}
+	if tally.Total != 11 || fmt.Sprint(tally.ByKind) != fmt.Sprint(want) {
 		t.Fatalf("%+v", tally)
 	}
 	if got := strings.Join(tally.Kinds(), " "); got != "logout-jti other seal sessions sign-ins token-rings tombstones" {
 		t.Fatalf("kinds: %s", got)
 	}
 	n, err := offboard.Delete(ctx, items, "docs")
-	if err != nil || n != 9 {
+	if err != nil || n != 11 {
 		t.Fatalf("deleted %d: %v", n, err)
 	}
 	if got := strings.Join(mem.Keys(), " "); got != "Docs/s/a docs docs-x/s/a docs2/s/a wiki/s/a wiki/seal/wrap/wiki/p/1/r" {

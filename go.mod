@@ -5,24 +5,24 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
-	atoom.id/blocks/seal v0.37.0
-	atoom.id/blocks/token v0.37.0
-	atoom.id/common v0.37.0
-	atoom.id/key v0.37.0
-	atoom.id/key/awskms v0.37.0
-	atoom.id/key/software v0.37.0
-	atoom.id/policy v0.37.0
-	atoom.id/socket v0.37.0
-	atoom.id/source v0.37.0
-	atoom.id/source/appconfig v0.37.0
-	atoom.id/source/file v0.37.0
-	atoom.id/store v0.37.0
-	atoom.id/store/dynamodb v0.37.0
-	atoom.id/store/memory v0.37.0
-	atoom.id/store/postgres v0.37.0
-	atoom.id/transport v0.37.0
-	atoom.id/transport/nats v0.37.0
-	atoom.id/transport/sqs v0.37.0
+	atoom.id/blocks/seal v0.38.0
+	atoom.id/blocks/token v0.38.0
+	atoom.id/common v0.38.0
+	atoom.id/key v0.38.0
+	atoom.id/key/awskms v0.38.0
+	atoom.id/key/software v0.38.0
+	atoom.id/policy v0.38.0
+	atoom.id/socket v0.38.0
+	atoom.id/source v0.38.0
+	atoom.id/source/appconfig v0.38.0
+	atoom.id/source/file v0.38.0
+	atoom.id/store v0.38.0
+	atoom.id/store/dynamodb v0.38.0
+	atoom.id/store/memory v0.38.0
+	atoom.id/store/postgres v0.38.0
+	atoom.id/transport v0.38.0
+	atoom.id/transport/nats v0.38.0
+	atoom.id/transport/sqs v0.38.0
 	connectrpc.com/connect v1.21.1
 	github.com/aws/aws-lambda-go v1.55.1
 	github.com/aws/aws-sdk-go-v2 v1.48.0
@@ -45,14 +45,14 @@ require (
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sys v0.51.0
-	google.golang.org/genproto/googleapis/rpc v0.0.0-20260817212433-ac3dfec99bb1
+	google.golang.org/genproto/googleapis/rpc v0.0.0-20261202194610-22e8acf14972
 	google.golang.org/grpc v1.85.0
 	google.golang.org/protobuf v1.36.12
 )
 
 require (
-	atoom.id/driver v0.37.0 // indirect
-	atoom.id/strictjson v0.37.0 // indirect
+	atoom.id/driver v0.38.0 // indirect
+	atoom.id/strictjson v0.38.0 // indirect
 	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.9 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.12 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.12 // indirect

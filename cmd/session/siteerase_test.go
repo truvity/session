@@ -12,6 +12,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/aws/aws-sdk-go-v2/aws"
 
+	"atoom.id/blocks/seal"
 	storev1 "atoom.id/store/gen/atoom/store/v1alpha1"
 
 	"github.com/truvity/session/core"
@@ -70,7 +71,7 @@ func erasable(t *testing.T, sites ...string) *eraseStand {
 		t.Fatal(err)
 	}
 	for _, s := range sites {
-		blk, err := sealer.Open(context.Background(), sealer.Options{Keys: a.routed, Items: a.store.Items, Installation: "session/vendor", Site: s})
+		blk, err := sealer.Open(context.Background(), sealer.Options{Keys: a.routed, Items: a.store.Items, Installation: "session/vendor", Site: s, Wraps: seal.WrapsProven})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -115,7 +116,7 @@ func (s *eraseStand) opens(t *testing.T, site string) bool {
 	}
 	items, stop := s.mem.Client()
 	defer stop()
-	blk, err := sealer.Open(context.Background(), sealer.Options{Keys: routed, Items: items, Installation: "session/vendor", Site: site})
+	blk, err := sealer.Open(context.Background(), sealer.Options{Keys: routed, Items: items, Installation: "session/vendor", Site: site, Wraps: seal.WrapsProven})
 	if err != nil {
 		t.Fatal(err)
 	}

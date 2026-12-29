@@ -28,8 +28,8 @@ const (
 	kindTombstones   = "tombstones"  // <site>/t/
 	kindTransactions = "sign-ins"    // <site>/x/: sign-in transactions
 	kindLogoutJTI    = "logout-jti"  // <site>/o/: claimed jti of back-channel logouts
-	kindWraps        = "seal"        // <site>/seal/: the seal block's wraps
-	kindRings        = "token-rings" // <site>/token-ring/
+	kindWraps        = "seal"        // <site>/seal/ and <site>/seal-wrapped/: the seal blocks' wraps
+	kindRings        = "token-rings" // <site>/token-ring/ and <site>/token-ring-wrapped/
 	kindOther        = "other"       // anything else under the prefix
 	batch            = 50            // deletes in one Transact: store/dynamodb takes 100
 	pageSize         = 500           // the largest page a Query serves
@@ -64,9 +64,9 @@ func kindOf(site, key string) string {
 		return kindTransactions
 	case "o":
 		return kindLogoutJTI
-	case "seal":
+	case "seal", "seal-wrapped":
 		return kindWraps
-	case "token-ring":
+	case "token-ring", "token-ring-wrapped":
 		return kindRings
 	}
 	return kindOther

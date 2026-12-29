@@ -32,8 +32,51 @@ session serve ... --installation <name> --root-installation <env>/<vendor>-sessi
 - `--key wrapping=...` is as before. The four slots `client-assertion-a|b` and `identity-header-a|b` are retired for the wrapped rings: `--key identity-header-a=...`, `--key SLOT=none` and `--signing-slot` are refused, and the message says they are retired. The one slot left is `client-assertion-a` of an **anchor** site (below).
 - `--anchor-client-assertion SITE` (repeatable) keeps one key of the key port for the client assertion of a site whose issuer holds the key inline (sluis v1). That key never rotates. It is a named exception: it ends when the issuer can read a key set (the flag is then dropped and the site moves onto the wrapped ring). The identity header of the site is wrapped like every site's.
 - `--overlap-key [SITE/]PURPOSE=awskms:KEY` publishes the public key of a retired slot of a site for the switch, as a key that signs nothing (below).
+- `--wraps proven|first-form` is the form of wrap of the data keys. `proven` is the default, and what a new installation uses. `first-form` is only for the [move](#moving-to-proven-wraps-and-entries) of an installation that holds data of an earlier release.
+- `--entries proven|unproven` says which entries of the signing rings are accepted. `proven` is the default. `unproven` is only for the move. `--entries proven` needs `--wraps proven`.
+- `--revoked-kid KID` (repeatable) is a kid that is always refused: it is not published, not verified and not signed with.
 
-The same flags are given to every replica, to the Lambda authorizer, to `session mint` and to `session ring`. `mint` accepts and ignores the listener flags of `serve`.
+The same flags are given to every replica, to the Lambda authorizer, to `session mint`, to `session ring` and to `session site erase`. `mint` accepts and ignores the listener flags of `serve`. With the chart, `--wraps`, `--entries` and `--revoked-kid` are the values `keys.wraps`, `keys.entries` and `keys.revokedKids`.
+
+## Moving to proven wraps and entries
+
+This release uses atoom 0.38.0, a security fix: please update. It is **breaking**. An installation that holds data of an earlier release moves once, in three stages ([decision 0068](decisions/0068-atoom-0.38.0-and-the-stages-of-the-move.md)). A new installation starts on the defaults and has nothing to do here.
+
+Until the move is complete, the update is not fully in effect. Do not leave an installation in an earlier stage longer than the stage asks.
+
+| Stage | Flags | How to change over |
+| --- | --- | --- |
+| A | `--wraps first-form --entries unproven` | with the upgrade, as a rolling update |
+| B | `--wraps proven --entries unproven` | with a short stop |
+| C | `--wraps proven --entries proven` (the defaults) | at least 10 minutes after B, as a rolling update |
+
+Go through the stages in this order. Do not combine B and C: each ring needs a run in stage B first. On the defaults, `serve`, the authorizer and `ring` refuse a site whose store has data keys of the first form and none of a proven wrap, and say so; with several sites, one such site stops the whole start of `serve`. `mint` has no such check. An installation whose store holds rings and no session data yet goes through the stages too.
+
+While either flag is not on its default, every start of `serve`, the authorizer, `mint` and `ring` logs a warning, `the move is not finished`, and `/metrics` of `serve` has `session_move_unfinished 1`.
+
+**Before stage A**
+
+- The roles of `serve` and of the authorizer must be able to write the items under `<site>/seal-wrapped/` and `<site>/token-ring-wrapped/`. There is no new KMS key and no new IAM action.
+- KMS is called more often: two `kms:DeriveSharedSecret` for each data key that is opened, one more data key for each site, and a root `kms:Decrypt` for each pair that a process meets for the first time. Tell whoever watches the KMS call counts.
+- If the policy of the wrapping key has conditions on `kms:DeriveSharedSecret`, run stage A in a test installation first.
+
+**Stage A.** Set the two flags in the same change that upgrades: on `serve`, `mint`, the authorizer and every place that runs `ring` or `site erase`. Wait until no process of an earlier release runs anywhere (replicas, the mint schedule, Lambda versions and aliases). Stay in this stage about two days, the whole life of a signing pair. Going back to the earlier release is safe in this stage.
+
+**Stage B.** Pick the time: everybody signs in again once, a sign-in under way fails once, and pseudonyms in audit records are new from then on. On the first day of a month no link between pseudonyms of one month is lost. If stage A ran for less than two days, change after 00:15 UTC.
+
+1. Write down the revoked kids that `session ring show` lists, and give each as `--revoked-kid` from now on.
+2. Stop `mint`'s schedule and stop every `serve` and authorizer (scale to zero; on Lambda, reserved concurrency 0). Processes of stage A and stage B must not run side by side.
+3. Set `--wraps proven --entries unproven` everywhere.
+4. Run `session mint` once, start `serve` and the authorizer, and start the schedule again. Every site needs this start, also one without traffic: it makes the site's first data key of a proven wrap, which the defaults look for.
+5. Check: `session ring show` has the day's pair `active` and signed with, `/_session/jwks` lists it, a sign-in works and an app accepts the identity header.
+
+**Stage C.** Wait at least 10 minutes. Then, still in stage B, run `session ring show` and keep the kids that it lists as `dropped`. Set `--entries proven` (or remove both flags).
+
+**After the move**, `session_items_skipped_total` on `/metrics` and the WARN line `item skipped` count and name what a process leaves out. The kids that `ring show` listed as `dropped` in stage B are expected there, for up to about 256 days (a ring keeps 256 such entries, one a day); each is counted at most once an hour in a process. Do not revoke them. A pair that was made and retired while no `serve` ran is reported the same way: its kid is in a `minted` line of `mint`. Look into any other kid before you go on.
+
+**A new installation or a new site** starts on the defaults: run `session mint`, and start `serve` the same day. When the first start of `serve` comes days later, with `mint` running meanwhile, it does not start and says what to run: with `serve` stopped, run `session ring show` once with `--wraps proven --entries unproven` added to its flags, then start `serve` on the defaults. Nothing in the store is removed by hand.
+
+**Going back after stage B** is possible with `--wraps first-form --entries unproven` and a stop as in stage B: sessions made since stage B are not found, and sessions from before it are found again until their limits. A session that ended during stage B, by a sign-out or a back-channel logout, works again after going back: end it at the issuer. Never run an earlier release after stage B. Going forward again is stage B and then C, as before; sessions made after going back are then not found. Data that is no longer read leaves the store when its time to live ends.
 
 ## `session mint`
 
@@ -99,6 +142,8 @@ Run it where `session serve` runs, with the same image, role and flags: in the s
 
 - `session ring show [flags]` prints each ring: the purpose, the slot (`-` for a wrapped pair and for a revoked key), the generation, the state, since when (UTC), whether this node signs with the key, and the kid. A ring whose node holds no active key says so: nothing of that purpose signs.
 - `session ring revoke --purpose PURPOSE --kid KID [flags]` revokes one key, at once and for good. It refuses a purpose without a ring and a kid that is not one. A kid the ring does not hold yet is recorded too, so that key never joins; a ring keeps at most 256 of these and then refuses another (`resource_exhausted`, reason `ring`). A revoked wrapped pair leaves the ring, with the change `forgotten`, 5 seconds after its generation ends.
+
+With `--entries proven`, `ring show` lists the entries that the ring accepts, and the log names the kid of any other (`item skipped`). What to expect there after the move is in [the move](#moving-to-proven-wraps-and-entries).
 
 Each change of a ring, whichever instance or command made it, is one security-audit record of the action `session.signing-key` (API Activity, activity "Key Ring"): the site, the purpose, the kid, the change (`joined`, `activated`, `retired`, `dropped`, `forgotten`, `revoked`), and the state after it. `session ring revoke` sends its record through the audit switch before it exits. A pair that `session mint` makes is not audited (above).
 

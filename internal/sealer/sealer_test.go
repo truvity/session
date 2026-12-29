@@ -83,7 +83,7 @@ func TestTheWrapsLiveInSessionsStore(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(keys.Stop)
-		b, err := sealer.Open(ctx, sealer.Options{Keys: keys.Keys, Items: items, Installation: "session/docs", Site: "docs"})
+		b, err := sealer.Open(ctx, sealer.Options{Keys: keys.Keys, Items: items, Installation: "session/docs", Site: "docs", Wraps: seal.WrapsProven})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -119,7 +119,7 @@ func TestAKeyDriverWithoutTheWrappingPurposeIsRefused(t *testing.T) {
 		t.Cleanup(keys.Stop)
 		items, stop := storetest.New(nil).Client()
 		t.Cleanup(stop)
-		if _, err := sealer.Open(context.Background(), sealer.Options{Keys: keys.Keys, Items: items, Installation: "session/docs", Site: "docs"}); err == nil {
+		if _, err := sealer.Open(context.Background(), sealer.Options{Keys: keys.Keys, Items: items, Installation: "session/docs", Site: "docs", Wraps: seal.WrapsProven}); err == nil {
 			t.Fatal("the block started without its wrapping key")
 		}
 	}
@@ -144,7 +144,7 @@ func TestTheWrappingKeyOnAWSKMS(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(ks.Stop)
-		b, err := sealer.Open(ctx, sealer.Options{Keys: ks.For(sealer.WrappingPurpose("docs")), Items: items, Installation: "session/docs", Site: "docs"})
+		b, err := sealer.Open(ctx, sealer.Options{Keys: ks.For(sealer.WrappingPurpose("docs")), Items: items, Installation: "session/docs", Site: "docs", Wraps: seal.WrapsProven})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -167,7 +167,8 @@ func TestTheWrappingKeyOnAWSKMS(t *testing.T) {
 			t.Fatalf("open %d: %q %v", i, got, err)
 		}
 	}
-	if n := fake.Derives.Load() - before; n != 1 {
+	// Opening one data key takes two KMS calls.
+	if n := fake.Derives.Load() - before; n != 2 {
 		t.Fatalf("%d KMS calls for 100 opens", n)
 	}
 	// A KMS key that is not a key-agreement key fails the start.
@@ -180,7 +181,7 @@ func TestTheWrappingKeyOnAWSKMS(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(ks.Stop)
-	if _, err := sealer.Open(ctx, sealer.Options{Keys: ks.For(sealer.WrappingPurpose("docs")), Items: items, Installation: "session/docs", Site: "docs"}); err == nil {
+	if _, err := sealer.Open(ctx, sealer.Options{Keys: ks.For(sealer.WrappingPurpose("docs")), Items: items, Installation: "session/docs", Site: "docs", Wraps: seal.WrapsProven}); err == nil {
 		t.Fatal("a signing key served as the wrapping key")
 	}
 }
@@ -188,7 +189,7 @@ func TestTheWrappingKeyOnAWSKMS(t *testing.T) {
 // The seal block's rules allow Sign and PublicKey only under the token purposes they name: the token block's.
 func TestTheRulesAllowSigningOnlyUnderTheTokenPurposes(t *testing.T) {
 	ctx := context.Background()
-	r := sealer.Rules("docs", "client-assertion")
+	r := sealer.Rules("docs", nil, "client-assertion")
 	for _, op := range []seal.Op{seal.OpSign, seal.OpPublicKey} {
 		if _, err := r.Decide(ctx, seal.Request{Op: op, Purpose: "client-assertion"}); err != nil {
 			t.Fatalf("%s under a token purpose: %v", op, err)
@@ -196,7 +197,7 @@ func TestTheRulesAllowSigningOnlyUnderTheTokenPurposes(t *testing.T) {
 		if _, err := r.Decide(ctx, seal.Request{Op: op, Purpose: "identity-header"}); err == nil {
 			t.Fatalf("%s under a purpose not named", op)
 		}
-		if _, err := sealer.Rules("docs").Decide(ctx, seal.Request{Op: op, Purpose: "client-assertion"}); err == nil {
+		if _, err := sealer.Rules("docs", nil).Decide(ctx, seal.Request{Op: op, Purpose: "client-assertion"}); err == nil {
 			t.Fatalf("%s with no token purpose", op)
 		}
 	}
@@ -226,7 +227,7 @@ func TestThePseudonymKeyIsTheEpochsOwn(t *testing.T) {
 // Decision 0039, D6: the rules of a site's block allow its own scope and no other, and not the installation's own (empty) scope.
 func TestTheRulesAllowTheSitesScopeOnly(t *testing.T) {
 	ctx := context.Background()
-	r := sealer.Rules("docs")
+	r := sealer.Rules("docs", nil)
 	for _, op := range []seal.Op{seal.OpSeal, seal.OpOpen, seal.OpMac} {
 		if _, err := r.Decide(ctx, seal.Request{Op: op, Purpose: core.PurposeSessionRecord, Scope: "docs"}); err != nil {
 			t.Fatalf("%s in the site's scope: %v", op, err)
@@ -259,7 +260,7 @@ func TestTwoSitesShareTheWrappingKeyAndNothingElse(t *testing.T) {
 	items, stop := mem.Client()
 	t.Cleanup(stop)
 	open := func(site string) *sealer.Block {
-		b, err := sealer.Open(ctx, sealer.Options{Keys: keys.Keys, Items: items, Installation: "session/vendor", Site: site})
+		b, err := sealer.Open(ctx, sealer.Options{Keys: keys.Keys, Items: items, Installation: "session/vendor", Site: site, Wraps: seal.WrapsProven})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -308,7 +309,7 @@ func TestTwoSitesShareTheWrappingKeyAndNothingElse(t *testing.T) {
 	if _, err := other.Open(ctx, core.PurposeSessionRecord, []byte("alpha/s/x"), sealed); err == nil {
 		t.Fatal("a wrap copied under another site's prefix opened a value")
 	}
-	if _, err := sealer.Open(ctx, sealer.Options{Keys: keys.Keys, Items: items, Installation: "session/vendor", Site: "Bad_Site"}); err == nil {
+	if _, err := sealer.Open(ctx, sealer.Options{Keys: keys.Keys, Items: items, Installation: "session/vendor", Site: "Bad_Site", Wraps: seal.WrapsProven}); err == nil {
 		t.Fatal("a site name that is not one")
 	}
 }
@@ -354,7 +355,7 @@ func TestTwoInstallationsOnOneKeyDriverHaveTheirOwnWrappingKeys(t *testing.T) {
 	items, stop := storetest.New(nil).Client()
 	t.Cleanup(stop)
 	for _, inst := range []string{"one", "two"} {
-		b, err := sealer.Open(ctx, sealer.Options{Keys: keys.Keys, Items: items, Installation: sealer.InstallationPrefix + inst, Site: "docs"})
+		b, err := sealer.Open(ctx, sealer.Options{Keys: keys.Keys, Items: items, Installation: sealer.InstallationPrefix + inst, Site: "docs", Wraps: seal.WrapsProven})
 		if err != nil {
 			t.Fatalf("installation %s: %v", inst, err)
 		}
@@ -374,7 +375,7 @@ func TestTwoInstallationsOnOneKeyDriverHaveTheirOwnWrappingKeys(t *testing.T) {
 	only, err := atoomx.SoftwareKeys(t.TempDir(), sealer.KeyPurposes("other"))
 	if err == nil {
 		t.Cleanup(only.Stop)
-		if _, err := sealer.Open(ctx, sealer.Options{Keys: only.Keys, Items: items, Installation: sealer.InstallationPrefix + "one", Site: "docs"}); err == nil {
+		if _, err := sealer.Open(ctx, sealer.Options{Keys: only.Keys, Items: items, Installation: sealer.InstallationPrefix + "one", Site: "docs", Wraps: seal.WrapsProven}); err == nil {
 			t.Fatal("the block of one started on the wrapping key of other")
 		}
 	}

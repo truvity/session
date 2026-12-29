@@ -6,8 +6,9 @@ package sealer
 //   - The seal block of the site's data keys (Open) seals, opens and hashes, and refuses sign_wrapped and revoke_wrapped like every
 //     operation that is not its own: no call of session's code through its client can sign with a wrapped pair.
 //   - The seal block of the wrapped pairs (OpenWrapped) holds the installation of the root's encryption context, verbatim, and the
-//     rules of WrappedRules: sign_wrapped and revoke_wrapped for the site's scope and the ring purposes, nothing else. Its client is
-//     given to the token server mounted over it and to no other code, so the token server is its only caller (atoom's record 0050).
+//     rules of WrappedRules: sign_wrapped, revoke_wrapped and check_wrapped for the site's scope and the ring purposes, and mac of the
+//     rings' proofs, nothing else. Its client is given to the token server mounted over it and to no other code, so the token server
+//     is its only caller (atoom's record 0050, decision 0068).
 //
 // The two are separate because the installation of a seal block is part of every data key's wrap, which existing sessions depend on,
 // and the installation of the root's encryption context is the platform's string, used as it is (decision 0052).
@@ -50,8 +51,8 @@ func RootKeySlot(installation string, op purpose.Operation) atoomx.KeySlot {
 	return atoomx.KeySlot{Declaration: RootDeclaration(installation, op), Slot: RootSlot}
 }
 
-// WrappedSealPrefix is the start of every item the seal block of the wrapped pairs would write: <site>/seal-wrapped/. It writes none
-// (it keeps no data key), so the prefix only keeps it out of the data keys' place.
+// WrappedSealPrefix is the start of every item the seal block of the wrapped pairs writes: <site>/seal-wrapped/, the wraps of the
+// data keys of its rings' proofs.
 func WrappedSealPrefix(site string) string { return site + "/seal-wrapped/" }
 
 // WrappedRingPrefix is the prefix of a site's wrapped rings in session's store: <site>/token-ring-wrapped/. It is not the slot rings'
@@ -59,13 +60,19 @@ func WrappedSealPrefix(site string) string { return site + "/seal-wrapped/" }
 // old items (decision 0052).
 func WrappedRingPrefix(site string) string { return site + "/token-ring-wrapped/" }
 
-// WrappedRules are the rules of the seal block of a site's wrapped pairs: sign_wrapped and revoke_wrapped, for the site's scope and
-// the named ring purposes, and nothing else. A holder of a blob who could call the block would sign around the token block, its
-// ring, its revocations and its rules (atoom's record 0050): the block's client goes to the token server alone.
-func WrappedRules(site string, purposes ...string) seal.Rules {
+// WrappedRules are the rules of the seal block of a site's wrapped pairs: sign_wrapped, revoke_wrapped and check_wrapped, for the
+// site's scope and the named ring purposes, and mac of the rings' proofs in the rings' own scopes (ProofScopes), and nothing else.
+// A holder of a blob who could call the block would sign around the token block, its ring, its revocations and its rules (atoom's
+// record 0050): the block's client goes to the token server alone.
+func WrappedRules(site string, proofScopes []string, purposes ...string) seal.Rules {
 	return seal.RulesFunc(func(_ context.Context, r seal.Request) (seal.Decision, error) {
 		switch r.Op {
-		case seal.OpSignWrapped, seal.OpRevokeWrapped:
+		case seal.OpMac:
+			if r.Purpose == token.DefaultEntryPurpose && slices.Contains(proofScopes, r.Scope) {
+				return seal.Decision{MayCreate: true}, nil
+			}
+			return seal.Decision{}, fmt.Errorf("sealer: mac of %q in the scope %q is not the proof of a ring of the site", r.Purpose, r.Scope)
+		case seal.OpSignWrapped, seal.OpRevokeWrapped, seal.OpCheckWrapped:
 			if r.Scope != site {
 				return seal.Decision{}, fmt.Errorf("sealer: the scope %q is not the site's", r.Scope)
 			}
@@ -97,6 +104,12 @@ type WrappedOptions struct {
 	Observe func(context.Context, token.Event)
 	// Clock is the time of both blocks; nil is time.Now. For tests.
 	Clock func() time.Time
+	// Entries says which entries of the rings the token server accepts (--entries); required.
+	Entries token.Entries
+	// Revoked are kids that are always refused (--revoked-kid).
+	Revoked []string
+	// SealObserve receives the seal block's facts; nil observes nothing.
+	SealObserve func(context.Context, seal.Event)
 }
 
 // Wrapped is the token server over the wrapped rings of a site, and the seal block under it.
@@ -121,9 +134,12 @@ func OpenWrapped(ctx context.Context, o WrappedOptions) (*Wrapped, error) {
 	for _, p := range o.Purposes {
 		names = append(names, p.Name)
 	}
-	b, err := seal.New(ctx, seal.Options{Keys: o.Keys, Items: o.Items, Purposes: sp, Rules: WrappedRules(o.Site, names...),
+	proofs := ProofScopes(o.Installation, o.Site, WrappedRingPrefix(o.Site), o.Purposes)
+	// Always proven wraps, whatever --wraps says: this block's only data keys are those of the rings' proofs, which are new with
+	// atoom 0.38.0, so there is nothing to move, and a proof made before the switch stays valid after it (decision 0068).
+	b, err := seal.New(ctx, seal.Options{Keys: o.Keys, Items: o.Items, Purposes: sp, Rules: WrappedRules(o.Site, proofs, names...),
 		Installation: o.Installation, WrappingPurpose: WrappingPurpose(o.LocalInstallation), RootPurpose: RootPurpose(o.LocalInstallation),
-		KeyPrefix: WrappedSealPrefix(o.Site), Now: o.Clock})
+		KeyPrefix: WrappedSealPrefix(o.Site), Now: o.Clock, Wraps: seal.WrapsProven, Observe: o.SealObserve})
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +148,8 @@ func OpenWrapped(ctx context.Context, o WrappedOptions) (*Wrapped, error) {
 	w := &Wrapped{Seal: sealv1alpha1connect.NewSealServiceClient(hc, "http://seal", call.ClientOptions()...),
 		stops: []func(){func() { stop(); b.Close() }}}
 	tb, err := token.New(ctx, token.Options{Role: token.RoleServer, Installation: o.Installation, Seal: w.Seal, Purposes: o.Purposes,
-		Rules: token.AllowAll(), Items: o.Items, RingPrefix: WrappedRingPrefix(o.Site), Node: Node(o.Site), Observe: o.Observe, Clock: o.Clock})
+		Rules: token.AllowAll(), Items: o.Items, RingPrefix: WrappedRingPrefix(o.Site), Node: Node(o.Site), Observe: o.Observe, Clock: o.Clock,
+		EntryScope: o.Site, Entries: o.Entries, Revoked: o.Revoked})
 	if err != nil {
 		w.Stop()
 		return nil, err
@@ -165,6 +182,9 @@ type MinterOptions struct {
 	Purposes     []token.Purpose
 	Observe      func(context.Context, token.Event)
 	Clock        func() time.Time
+	// Entries and Revoked are as for WrappedOptions.
+	Entries token.Entries
+	Revoked []string
 }
 
 // Minter is the token block of the minter (atoom's RoleMinter) over the wrapped rings of a site.
@@ -177,7 +197,8 @@ type Minter struct {
 // Reconcile makes them again, so a loop or a scheduler keeps them ahead.
 func OpenMinter(ctx context.Context, o MinterOptions) (*Minter, error) {
 	tb, err := token.New(ctx, token.Options{Role: token.RoleMinter, Installation: o.Installation, Keys: o.Keys, Purposes: o.Purposes,
-		Rules: token.AllowAll(), Items: o.Items, RingPrefix: WrappedRingPrefix(o.Site), Node: Node(o.Site), Observe: o.Observe, Clock: o.Clock})
+		Rules: token.AllowAll(), Items: o.Items, RingPrefix: WrappedRingPrefix(o.Site), Node: Node(o.Site), Observe: o.Observe, Clock: o.Clock,
+		EntryScope: o.Site, Entries: o.Entries, Revoked: o.Revoked})
 	if err != nil {
 		return nil, err
 	}

@@ -102,6 +102,10 @@ So the order is:
 3. Start `session serve`.
 4. Keep `mint` scheduled hourly.
 
+Start `serve` on the day of the first `mint` ([key-rotation.md](key-rotation.md#moving-to-proven-wraps-and-entries) says what to do when it was later).
+
+**An installation that holds data of an earlier release** does not upgrade on the defaults: it moves in stages, with `--wraps` and `--entries`, or `keys.wraps` and `keys.entries` of the chart ([the move](key-rotation.md#moving-to-proven-wraps-and-entries)). With the chart, stage A is a `helm upgrade` with `keys.wraps: first-form` and `keys.entries: unproven`. For stage B, suspend the CronJob and stop the service with `replicaCount: 0` in the values (a manual scale is reverted under GitOps); then upgrade with `keys.wraps: proven`, `keys.entries: unproven` and the replicas back, run one `mint` Job, and resume the CronJob.
+
 Where the server and the minting job are applied together, the server fails and restarts until the first mint has run. Do not wait for the next hourly run: start the job by hand.
 
 ## Kubernetes with the chart
@@ -135,7 +139,7 @@ store:
       args: [serve, --socket, /run/session/store/store.sock, --rqlite-url, "http://rqlite:4001", --namespace, durable]
 ```
 
-A key driver that keeps keys in files needs state that all replicas share. **The driver of `serve` and the driver of `mint` must each have a state directory of its own**, on one volume or two: a driver does not start on a directory that holds a key of a purpose it does not declare. The pod has no `fsGroup` by default: with one, volumes are setgid, which atoom 0.37.0's file key driver refuses. A claim for key files must be writable by uid 65532.
+A key driver that keeps keys in files needs state that all replicas share. **The driver of `serve` and the driver of `mint` must each have a state directory of its own**, on one volume or two: a driver does not start on a directory that holds a key of a purpose it does not declare. The pod has no `fsGroup` by default: with one, volumes are setgid, which atoom 0.38.0's file key driver refuses. A claim for key files must be writable by uid 65532.
 
 To run a build of `master`, install from the git tree and set `images.session.tag` and `images.session.digest` to that image.
 

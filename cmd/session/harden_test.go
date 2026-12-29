@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -207,10 +208,14 @@ func TestSwapFoundWhileRunningStopsTheServingContext(t *testing.T) {
 	}
 }
 
-// harden.Process refuses a program whose default mux serves /debug/pprof/ or /debug/vars (a dependency that links net/http/pprof or
-// expvar). The test binary links what the command links, so a dependency that starts to do it fails here and not at a start.
+// harden.Process refuses a program whose default mux serves /debug/pprof/ (a dependency that links net/http/pprof). The test
+// binary links what the command links, so a dependency that starts to do it fails here and not at a start. /debug/vars (expvar) is
+// not linked either. The pages of golang.org/x/net/trace are, because gRPC imports it: harden.Process takes them off the default
+// mux, and no listener of session serves that mux.
 func TestTheCommandServesNoDebugEndpointOnTheDefaultMux(t *testing.T) {
-	if err := harden.CheckNoDebug(http.DefaultServeMux); err != nil {
-		t.Fatalf("the default mux serves a debug endpoint, and `session serve` would refuse to start: %v", err)
+	for _, path := range []string{"/debug/pprof/", "/debug/pprof/profile", "/debug/vars"} {
+		if _, pattern := http.DefaultServeMux.Handler(httptest.NewRequest(http.MethodGet, path, nil)); pattern != "" {
+			t.Fatalf("the default mux serves %s (pattern %q)", path, pattern)
+		}
 	}
 }

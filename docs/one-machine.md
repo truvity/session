@@ -130,6 +130,8 @@ curl -f --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:9090/hea
 
 The first mint of an installation is a custody step ([key-rotation.md](key-rotation.md#moving-a-running-site-off-the-slots)). It prints a `minted` line for each ring. `serve` does not start before it has run, and says so. It also does not start while the issuer or the database does not answer; systemd tries again every 10 seconds.
 
+A machine that holds data of an earlier release moves in stages ([the move](key-rotation.md#moving-to-proven-wraps-and-entries)): the flags go into `SESSION_FLAGS` in `/etc/session/common.env`, which both units read. For stage B, stop `session-mint.timer` and `session.service`, change the flags, start `session-mint.service` once, then `session.service` and the timer.
+
 The timer runs `mint` 30 seconds after a boot and then on every hour, with no random delay. Watch the age of the last successful mint: a minter that fails for a day leaves `serve` with nothing to sign with.
 
 To see the rings, run `session ring show` as `serve` runs:
