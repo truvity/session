@@ -57,7 +57,9 @@ When unsure whether a change touches a contract, ask for the review.
 
 ## Releasing
 
-A release is a pull request titled `chore: release vX.Y.Z` that turns the `Unreleased` section of `CHANGELOG.md` into `vX.Y.Z - <date>`. Before 1.0 a breaking change raises the minor version. After it merges, the tag `vX.Y.Z` goes on the merge commit with the maintainers' approval, and `release.yaml` publishes the images as `X.Y.Z`, the chart `oci://ghcr.io/truvity/charts/session` and a GitHub release. A tag is never moved.
+A release is a pull request titled `chore: release vX.Y.Z` that turns the `Unreleased` section of `CHANGELOG.md` into `vX.Y.Z - <date>`. Before 1.0 a breaking change raises the minor version. A release pull request whose title is `chore: release vX.Y.Z` is tagged when it merges. `release.yaml` publishes the images as `X.Y.Z`, the chart `oci://ghcr.io/truvity/charts/session` and a GitHub release. A tag is never moved.
+
+The release bot ([auto-release.yaml](.github/workflows/auto-release.yaml), decision [0067](docs/decisions/0067-goreleaser-ko-and-a-chart.md)) also releases without such a pull request: the next patch version, at once after a `fix:` or `security` merge and otherwise on Monday, writing the CHANGELOG heading by a pull request of its own. It holds back while `## Unreleased` marks a change `**Breaking**`, so **always mark a breaking change that way**; release it with `chore: release vX.Y.0`.
 
 `devbox run -- just snapshot` builds the images and the chart as a release does, into a registry on your machine; `just chart` checks the chart and `just golden` rewrites its committed renders.
 

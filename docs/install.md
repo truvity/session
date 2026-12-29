@@ -122,6 +122,10 @@ You must say: `store.type`, `keys.rootInstallation`, `keys.wrapping`, `keys.root
 - With `keys.wrapping: software`, every replica must mount the same claim.
 - After `session ring revoke`, make a new pair at once: `kubectl create job --from=cronjob/<name>-mint mint-now`. Until then sign-in and the identity header answer 503.
 
+A store, key or audit driver as a sidecar (`store.type: socket`, `keys.*: socket`, `audit.transport: socket`) is a container you give, its image by digest, sharing a volume for the socket with session. The pod runs as uid 65532; a driver that runs as another user needs `--allow-uid 65532` or `--socket-gid`. **The driver's atoom version must be session's** (the version of the atoom modules in [go.mod](../go.mod)): before atoom 1.0 nothing but the key and seal contracts is promised to stay compatible.
+
+The pod has no `fsGroup` by default: with one, volumes are setgid, which atoom 0.37.0's file key driver refuses. A claim for key files must be writable by uid 65532.
+
 To run a build of `master`, install from the git tree and set `images.session.tag` and `images.session.digest` to that image.
 
 ## Envoy

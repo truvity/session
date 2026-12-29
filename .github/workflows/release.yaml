@@ -1,8 +1,8 @@
-# A release (decision 0067), on a tag vX.Y.Z, made on the owner's approval (decision 0025). No workflow makes a tag.
+# A release (decision 0067), on a tag vX.Y.Z: made by auto-release.yaml, or by a person. This workflow makes none.
 #
 # The shared workflow builds and pushes ghcr.io/truvity/session, session-echo and session-signin as X.Y.Z (.goreleaser.yaml),
-# makes the GitHub release, then packages charts/session with the digest of the image it just pushed and pushes it to
-# oci://ghcr.io/truvity/charts/session. Hosted runner, GHCR through the repository's own GITHUB_TOKEN.
+# makes the GitHub release (the executables, the one-machine archives, the Lambda zips, SHA256SUMS), then packages
+# charts/session with the digest of the image it just pushed and pushes it to oci://ghcr.io/truvity/charts/session. Hosted runner, GHCR through the repository's own GITHUB_TOKEN.
 name: Release
 
 on:

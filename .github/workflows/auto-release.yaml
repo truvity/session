@@ -1,0 +1,59 @@
+# Releases cut by truvity-ci-automation through the shared auto-release (decision 0067). A merge titled
+# `chore: release vX.Y.Z` whose CHANGELOG.md has `## vX.Y.Z` on top is released at once, exactly that version; a `fix:` or
+# `security`-labelled merge at once, as the next patch; anything else on Monday (the cron below). A push of the tag runs
+# release.yaml.
+#
+# One rule of session's own: while `## Unreleased` marks a change **Breaking**, nothing is released automatically
+# (hack/release-hold.sh), because the shared workflow would call it a patch. A person releases it with `chore: release vX.Y.0`.
+#
+# Guarded, off by default: it runs only when the organisation gives this repository the variables ACCESS_ROSTER_ISSUER and
+# AUTO_RELEASE="true", and the issuer grants its job a token of the App. Unset AUTO_RELEASE to pause.
+#
+# NO APP KEY HERE: the job exchanges its own GitHub identity token at the issuer for an installation token of the App,
+# narrowed to this repository. `id-token: write` is what the exchange needs.
+name: Auto Release
+
+on:
+  schedule:
+    - cron: "37 7 * * 1"
+  workflow_dispatch:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+  id-token: write # the token exchange, in the shared workflow's job
+
+jobs:
+  hold:
+    name: no unreleased breaking change
+    if: vars.AUTO_RELEASE == 'true' && vars.ACCESS_ROSTER_ISSUER != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      hold: ${{ steps.read.outputs.hold }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: read
+        run: |
+          set -euo pipefail
+          result=$(bash hack/release-hold.sh CHANGELOG.md)
+          echo "$result" >>"$GITHUB_OUTPUT"
+          if [ "$result" = "hold=true" ]; then
+            echo "Held: \`## Unreleased\` marks a breaking change. Release it with a pull request \`chore: release vX.Y.0\`." >>"$GITHUB_STEP_SUMMARY"
+          fi
+
+  tag:
+    needs: hold
+    if: needs.hold.outputs.hold == 'false'
+    uses: truvity/ci-workflows/.github/workflows/auto-release.yaml@0fc93705d2cc89fb3dfa2184a09ad0c6b26da483 # v7.2.5
+    with:
+      token-source: access-roster
+      access-roster-issuer: ${{ vars.ACCESS_ROSTER_ISSUER }}
+      github-app: truvity-ci-automation
+      # Every release has a heading of its own in the CHANGELOG, written by pull request before the tag.
+      changelog-heading: always

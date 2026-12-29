@@ -25,6 +25,6 @@ Some files are a contract with the deployments that run session: the deployment'
 - The keys: the key purposes, slot names and KMS aliases (`internal/signin/assertion.go`, `internal/atoomx/keys.go`, `internal/sealer/`), the rings' figures and store items, and [docs/key-rotation.md](docs/key-rotation.md).
 - The policy document the deployment publishes, unsigned: its entities and schema, `internal/policy/` and `examples/policy-bundle.json`.
 - The remote runner the deployment runs against its sites: `conformance/remote/` and the `test-remote` recipe in the `Justfile`.
-- The release flow: how a version is named and tagged, the `CHANGELOG.md` release entry, `release.yaml` and `image.yaml`.
+- The release flow: how a version is named and tagged, the `CHANGELOG.md` release entry (the release bot reads it: a breaking change is marked `**Breaking**`), `auto-release.yaml`, `release.yaml` and `image.yaml`.
 
 When unsure whether a change touches a contract, ask for the review.
