@@ -117,12 +117,13 @@ It installs the service (two replicas), `session mint` as a CronJob every hour a
 You must say: `store.type`, `keys.rootInstallation`, `keys.wrapping`, `keys.root.driver`, `audit.transport`, a source of the site file (`config.*`) and who the proxy is (`networkPolicy.proxyFrom`). [charts/testdata](../charts/testdata) has an example for DynamoDB, PostgreSQL and drivers over sockets, and [values.yaml](../charts/session/values.yaml) says what each value is. A misspelled value fails the install.
 
 - The nodes need no swap: `serve` and `mint` lock their memory, and the chart adds no capability.
-- Sidecars are native ones, so Kubernetes 1.29 or newer (the wait before a stop needs 1.30).
+- Kubernetes 1.30 or newer (native sidecars, and the wait before a stop).
+- The server and `mint` must have two different ServiceAccounts. `mint.extraEnv`, `mint.extraVolumes` and `mint.extraVolumeMounts` add to the minter's pods only.
 - A change in a Secret or in a ConfigMap of your own does not restart the pods: `kubectl rollout restart`.
-- With `keys.wrapping: software`, every replica must mount the same claim.
+- With `keys.wrapping: software`, every replica must mount the same claim: make it `ReadWriteMany`, and prepare it before the install (writable by uid 65532, not setgid). The chart adds no step that prepares it, and refuses an `fsGroup` with it.
 - After `session ring revoke`, make a new pair at once: `kubectl create job --from=cronjob/<name>-mint mint-now`. Until then sign-in and the identity header answer 503.
 
-A store, key or audit driver as a sidecar (`store.type: socket`, `keys.*: socket`, `audit.transport: socket`) is a container you describe, its image by digest, sharing a volume for the socket with session. [values.yaml](../charts/session/values.yaml) says which have a default image; you always give the arguments. The pod runs as uid 65532; a driver that runs as another user needs `--allow-uid 65532` or `--socket-gid`. **The driver's atoom version must be session's** (the version of the atoom modules in [go.mod](../go.mod)): before atoom 1.0 nothing but the key and seal contracts is promised to stay compatible.
+A store, key or audit driver as a sidecar (`store.type: socket`, `keys.*: socket`, `audit.transport: socket`) is a container you describe, its image by digest, sharing a volume for the socket with session. The store sidecar has a default image; a key sidecar and the audit sidecar have none. You always give the arguments of the store and key drivers. A software (file) key driver that holds the root is atoom's lab mode, for development only; a driver that keeps keys in files needs a state volume that all replicas share. The pod runs as uid 65532; a driver that runs as another user needs `--allow-uid 65532` or `--socket-gid`. **The driver's atoom version must be session's** (the version of the atoom modules in [go.mod](../go.mod)): before atoom 1.0 nothing but the key and seal contracts is promised to stay compatible.
 
 The pod has no `fsGroup` by default: with one, volumes are setgid, which atoom 0.37.0's file key driver refuses. A claim for key files must be writable by uid 65532.
 

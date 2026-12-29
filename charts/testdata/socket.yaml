@@ -6,8 +6,8 @@ keys:
   wrapping: socket
   root: {driver: socket}
   socket:
-    serveSidecar: {args: [serve, --socket, /run/session/key/key.sock]}
-    mintSidecar: {args: [serve, --socket, /run/session/key/key.sock]}
+    serveSidecar: {image: "example.com/key-driver:1@sha256:0000000000000000000000000000000000000000000000000000000000000000", args: [serve, --socket, /run/session/key/key.sock]}
+    mintSidecar: {image: "example.com/key-driver:1@sha256:0000000000000000000000000000000000000000000000000000000000000000", args: [serve, --socket, /run/session/key/key.sock]}
 audit: {transport: socket, socket: {sidecar: {image: "example.com/audit-spool:1@sha256:0000000000000000000000000000000000000000000000000000000000000000"}}}
 extraEnv: [{name: AWS_REGION, value: eu-example-1}]
 serviceAccount: {annotations: {eks.amazonaws.com/role-arn: "arn:aws:iam::000000000000:role/session-serve"}}

@@ -17,9 +17,6 @@ spec:
     metadata: {{- include "session.podMeta" (dict "root" . "component" "server") | nindent 6 }}
     spec:
       terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
-      {{- with .Values.affinity }}
-      affinity: {{- toYaml . | nindent 8 }}
-      {{- end }}
       topologySpreadConstraints:
         {{- if .Values.topologySpreadConstraints }}
         {{- toYaml .Values.topologySpreadConstraints | nindent 8 }}

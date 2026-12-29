@@ -5,7 +5,7 @@ type: application
 # Both are the placeholder a release stamps.
 version: 0.0.0
 appVersion: "0.0.0"
-kubeVersion: ">=1.29.0-0"
+kubeVersion: ">=1.30.0-0"
 home: https://github.com/truvity/session
 sources:
   - https://github.com/truvity/session

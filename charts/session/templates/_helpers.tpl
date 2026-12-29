@@ -33,22 +33,37 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- if not (regexMatch "@sha256:[0-9a-f]{64}$" (.spec.image | default "")) }}{{ fail (printf "%s is required, by digest (name@sha256:...)" .at) }}{{ end }}
 {{- end }}
 
+{{/* A driver does nothing without its arguments, and the chart does not guess them. */}}
+{{- define "session.withArgs" -}}
+{{- if not .spec.args }}{{ fail (printf "%s is required: the driver's arguments, e.g. [serve, --socket, PATH, ...]" .at) }}{{ end }}
+{{- end }}
+
 {{- define "session.validate" -}}
 {{- $v := .Values }}
+{{- if eq (include "session.saName" .) (include "session.mintSaName" .) }}{{ fail "serviceAccount.name and mint.serviceAccount.name are the same: the server and the minter need identities of their own" }}{{ end }}
 {{- if not (has $v.store.type (list "dynamodb" "postgres" "socket")) }}{{ fail "store.type is required: dynamodb, postgres or socket" }}{{ end }}
 {{- if and (eq $v.store.type "dynamodb") (not $v.store.dynamodb.table) }}{{ fail "store.dynamodb.table is required" }}{{ end }}
 {{- if eq $v.store.type "postgres" }}
 {{- if not $v.store.postgres.existingSecret }}{{ fail "store.postgres.existingSecret is required" }}{{ end }}
 {{- end }}
-{{- if eq $v.store.type "socket" }}{{ include "session.byDigest" (dict "at" "store.socket.sidecar.image" "spec" $v.store.socket.sidecar) }}{{ end }}
+{{- if eq $v.store.type "socket" }}
+{{- include "session.byDigest" (dict "at" "store.socket.sidecar.image" "spec" $v.store.socket.sidecar) }}
+{{- include "session.withArgs" (dict "at" "store.socket.sidecar.args" "spec" $v.store.socket.sidecar) }}
+{{- end }}
 {{- if not $v.keys.rootInstallation }}{{ fail "keys.rootInstallation is required" }}{{ end }}
 {{- if not (has $v.keys.wrapping (list "awskms" "socket" "software")) }}{{ fail "keys.wrapping is required: awskms, socket or software" }}{{ end }}
 {{- if not (has $v.keys.root.driver (list "awskms" "socket")) }}{{ fail "keys.root.driver is required: awskms or socket" }}{{ end }}
 {{- if and (eq $v.keys.wrapping "software") (not $v.keys.software.existingClaim) }}{{ fail "keys.wrapping=software needs keys.software.existingClaim: every replica must use the same key files" }}{{ end }}
 {{- if eq (include "session.usesKeySocket" .) "true" }}
 {{- include "session.byDigest" (dict "at" "keys.socket.serveSidecar.image" "spec" $v.keys.socket.serveSidecar) }}
-{{- if eq $v.keys.root.driver "socket" }}{{ include "session.byDigest" (dict "at" "keys.socket.mintSidecar.image" "spec" $v.keys.socket.mintSidecar) }}{{ end }}
+{{- include "session.withArgs" (dict "at" "keys.socket.serveSidecar.args" "spec" $v.keys.socket.serveSidecar) }}
+{{- if eq $v.keys.root.driver "socket" }}
+{{- include "session.byDigest" (dict "at" "keys.socket.mintSidecar.image" "spec" $v.keys.socket.mintSidecar) }}
+{{- include "session.withArgs" (dict "at" "keys.socket.mintSidecar.args" "spec" $v.keys.socket.mintSidecar) }}
 {{- end }}
+{{- end }}
+{{- if and (eq $v.keys.wrapping "software") (not (kindIs "invalid" $v.fsGroup)) }}{{ fail "keys.wrapping=software cannot have an fsGroup: it makes the key directory setgid, which the key files refuse. Prepare the claim for uid 65532 instead" }}{{ end }}
+{{- if contains "@" $v.audit.nats.url }}{{ fail "audit.nats.url must not hold credentials (\"@\"): it becomes an argument of the pod. Use credsSecret or tokenSecret" }}{{ end }}
 {{- if not (has $v.audit.transport (list "nats" "sqs" "socket" "stdout")) }}{{ fail "audit.transport is required: nats, sqs, socket or stdout" }}{{ end }}
 {{- if and (eq $v.audit.transport "nats") (not (and $v.audit.nats.url $v.audit.nats.stream $v.audit.nats.subject)) }}{{ fail "audit.nats needs url, stream and subject" }}{{ end }}
 {{- if and (eq $v.audit.transport "sqs") (not $v.audit.sqs.queueUrl) }}{{ fail "audit.sqs.queueUrl is required" }}{{ end }}
@@ -168,7 +183,14 @@ capabilities:
 {{- $c := deepCopy .spec }}
 {{- $_ := set $c "name" .name }}
 {{- $_ := set $c "restartPolicy" "Always" }}
-{{- if not $c.securityContext }}{{ $_ := set $c "securityContext" (include "session.containerSecurity" .root | fromYaml) }}{{ end }}
+{{- /* The installer's securityContext adds to the hardened one, field by field, capabilities too. */}}
+{{- $sc := include "session.containerSecurity" .root | fromYaml }}
+{{- range $k, $val := $c.securityContext }}
+{{- if eq $k "capabilities" }}
+{{- range $ck, $cv := $val }}{{ $_ := set $sc.capabilities $ck $cv }}{{ end }}
+{{- else }}{{ $_ := set $sc $k $val }}{{ end }}
+{{- end }}
+{{- $_ := set $c "securityContext" $sc }}
 {{- $_ := set $c "volumeMounts" (append ($c.volumeMounts | default list) (dict "name" .volume "mountPath" (dir .path))) }}
 {{- toYaml (list $c) }}
 {{- end }}
@@ -246,7 +268,7 @@ containers:
       - {{ . | quote }}
       {{- end }}
       {{- end }}
-    {{- with $v.extraEnv }}
+    {{- with concat $v.extraEnv (ternary $v.mint.extraEnv list $mint) }}
     env: {{- toYaml . | nindent 6 }}
     {{- end }}
     securityContext: {{- include "session.containerSecurity" $root | nindent 6 }}
@@ -313,7 +335,7 @@ containers:
       - {name: actor-token, mountPath: /var/run/session-actor, readOnly: true}
       {{- end }}
       {{- end }}
-      {{- with $v.extraVolumeMounts }}
+      {{- with concat $v.extraVolumeMounts (ternary $v.mint.extraVolumeMounts list $mint) }}
       {{- toYaml . | nindent 6 }}
       {{- end }}
 volumes:
@@ -366,9 +388,12 @@ volumes:
             path: token
   {{- end }}
   {{- end }}
-  {{- with $v.extraVolumes }}
+  {{- with concat $v.extraVolumes (ternary $v.mint.extraVolumes list $mint) }}
   {{- toYaml . | nindent 2 }}
   {{- end }}
+{{- with $v.affinity }}
+affinity: {{- toYaml . | nindent 2 }}
+{{- end }}
 {{- with $v.nodeSelector }}
 nodeSelector: {{- toYaml . | nindent 2 }}
 {{- end }}
