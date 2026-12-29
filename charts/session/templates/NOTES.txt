@@ -1,0 +1,17 @@
+session is installed as {{ include "session.fullname" . }}. It does not start until `session mint` has made the signing pairs:
+
+  kubectl -n {{ .Release.Namespace }} logs -l app.kubernetes.io/instance={{ .Release.Name }},app.kubernetes.io/component=mint --tail=50
+
+Make the pairs again now (after a revocation):
+
+  kubectl -n {{ .Release.Namespace }} create job --from=cronjob/{{ include "session.fullname" . }}-mint mint-now
+
+The signing keys, from inside a server pod:
+
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "session.fullname" . }} -c session -- session ring show \
+{{- range (concat (include "session.commonArgs" . | fromYamlArray) (include "session.auditArgs" . | fromYamlArray)) }}
+    {{ . | squote }} \
+{{- end }}
+    </dev/null
+
+The proxy asks {{ include "session.fullname" . }}.{{ .Release.Namespace }}.svc and routes /_session/ to its port 8080. The chart makes no route and no policy of your gateway.

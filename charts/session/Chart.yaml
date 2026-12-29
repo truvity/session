@@ -1,0 +1,14 @@
+apiVersion: v2
+name: session
+description: Browser sessions in front of a site, as the external authorisation of its proxy. The service only; it runs no store.
+type: application
+# Both are the placeholder a release stamps.
+version: 0.0.0
+appVersion: "0.0.0"
+kubeVersion: ">=1.29.0-0"
+home: https://github.com/truvity/session
+sources:
+  - https://github.com/truvity/session
+# Required, with no default: images.session.digest (a published chart has it), store.type, keys.rootInstallation,
+# keys.wrapping, keys.root.driver, audit.transport, a source of configuration (config.*) and networkPolicy.proxyFrom.
+# https://github.com/truvity/session/tree/master/charts/testdata has complete examples.

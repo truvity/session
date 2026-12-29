@@ -1,0 +1,29 @@
+store:
+  type: socket
+  socket: {sidecar: {image: example.com/store-driver:1, args: [serve, --socket, /run/session/store/store.sock]}}
+keys:
+  rootInstallation: devel/example-session-internal
+  wrapping: socket
+  root: {driver: socket}
+  socket:
+    serveSidecar: {image: example.com/key-driver:1, args: [serve, --socket, /run/session/key/key.sock]}
+    mintSidecar: {image: example.com/key-driver:1, args: [serve, --socket, /run/session/key/key.sock]}
+audit: {transport: socket, socket: {sidecar: {image: example.com/audit-spool:1}}}
+extraEnv: [{name: AWS_REGION, value: eu-example-1}]
+serviceAccount: {annotations: {eks.amazonaws.com/role-arn: "arn:aws:iam::000000000000:role/session-serve"}}
+mint: {serviceAccount: {annotations: {eks.amazonaws.com/role-arn: "arn:aws:iam::000000000000:role/session-mint"}}}
+networkPolicy: {proxyFrom: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: gateway}}}]}
+config:
+  documents:
+    site: |
+      site: docs
+      host: docs.example.com
+      issuers:
+        - id: corp
+          label: Example Corp
+          issuer: https://issuer.example.com/realms/staff
+          client: {id: session-docs, auth: private_key_jwt}
+          scopes: [openid]
+      session: {idle: 30m, max: 8h}
+      routes:
+        - {match: {prefix: /}, mode: session}

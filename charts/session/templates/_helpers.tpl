@@ -1,0 +1,385 @@
+{{- define "session.name" -}}{{ default .Chart.Name .Values.nameOverride | trunc 40 | trimSuffix "-" }}{{- end }}
+{{- define "session.fullname" -}}
+{{- if .Values.fullnameOverride }}{{ .Values.fullnameOverride | trunc 40 | trimSuffix "-" }}
+{{- else if contains (include "session.name" .) .Release.Name }}{{ .Release.Name | trunc 40 | trimSuffix "-" }}
+{{- else }}{{ printf "%s-%s" .Release.Name (include "session.name" .) | trunc 40 | trimSuffix "-" }}{{ end }}
+{{- end }}
+{{- define "session.selector" -}}
+app.kubernetes.io/name: {{ include "session.name" . }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}
+{{- define "session.labels" -}}
+{{ include "session.selector" . }}
+app.kubernetes.io/version: {{ .Values.images.session.tag | default .Chart.AppVersion | quote }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
+{{- end }}
+{{- define "session.image" -}}
+{{- $i := .Values.images.session }}
+{{- $digest := required "images.session.digest is required: the sha256:... of the image (a published chart carries it)" $i.digest }}
+{{- $i.registry }}/{{ $i.repository }}@{{ $digest }}
+{{- end }}
+{{- define "session.saName" -}}
+{{- if .Values.serviceAccount.create }}{{ .Values.serviceAccount.name | default (include "session.fullname" .) }}
+{{- else }}{{ required "serviceAccount.name is required with serviceAccount.create=false" .Values.serviceAccount.name }}{{ end }}
+{{- end }}
+{{- define "session.mintSaName" -}}
+{{- if .Values.mint.serviceAccount.create }}{{ .Values.mint.serviceAccount.name | default (printf "%s-mint" (include "session.fullname" .)) }}
+{{- else }}{{ required "mint.serviceAccount.name is required with mint.serviceAccount.create=false" .Values.mint.serviceAccount.name }}{{ end }}
+{{- end }}
+
+{{- define "session.validate" -}}
+{{- $v := .Values }}
+{{- if not (has $v.store.type (list "dynamodb" "postgres" "socket")) }}{{ fail "store.type is required: dynamodb, postgres or socket" }}{{ end }}
+{{- if and (eq $v.store.type "dynamodb") (not $v.store.dynamodb.table) }}{{ fail "store.dynamodb.table is required" }}{{ end }}
+{{- if eq $v.store.type "postgres" }}
+{{- if not $v.store.postgres.existingSecret }}{{ fail "store.postgres.existingSecret is required" }}{{ end }}
+{{- end }}
+{{- if and (eq $v.store.type "socket") (not $v.store.socket.sidecar.image) }}{{ fail "store.socket.sidecar.image is required" }}{{ end }}
+{{- if not $v.keys.rootInstallation }}{{ fail "keys.rootInstallation is required" }}{{ end }}
+{{- if not (has $v.keys.wrapping (list "awskms" "socket" "software")) }}{{ fail "keys.wrapping is required: awskms, socket or software" }}{{ end }}
+{{- if not (has $v.keys.root.driver (list "awskms" "socket")) }}{{ fail "keys.root.driver is required: awskms or socket" }}{{ end }}
+{{- if and (eq $v.keys.wrapping "software") (not $v.keys.software.existingClaim) }}{{ fail "keys.wrapping=software needs keys.software.existingClaim: every replica must use the same key files" }}{{ end }}
+{{- if eq (include "session.usesKeySocket" .) "true" }}
+{{- if not $v.keys.socket.serveSidecar.image }}{{ fail "keys.socket.serveSidecar.image is required" }}{{ end }}
+{{- if and (eq $v.keys.root.driver "socket") (not $v.keys.socket.mintSidecar.image) }}{{ fail "keys.socket.mintSidecar.image is required with keys.root.driver=socket" }}{{ end }}
+{{- end }}
+{{- if not (has $v.audit.transport (list "nats" "sqs" "socket" "stdout")) }}{{ fail "audit.transport is required: nats, sqs, socket or stdout" }}{{ end }}
+{{- if and (eq $v.audit.transport "nats") (not (and $v.audit.nats.url $v.audit.nats.stream $v.audit.nats.subject)) }}{{ fail "audit.nats needs url, stream and subject" }}{{ end }}
+{{- if and (eq $v.audit.transport "sqs") (not $v.audit.sqs.queueUrl) }}{{ fail "audit.sqs.queueUrl is required" }}{{ end }}
+{{- if and (eq $v.audit.transport "socket") (not $v.audit.socket.sidecar.image) }}{{ fail "audit.socket.sidecar.image is required" }}{{ end }}
+{{- $src := 0 }}
+{{- if $v.config.documents }}{{ $src = add1 $src }}{{ end }}
+{{- if $v.config.existingConfigMap }}{{ $src = add1 $src }}{{ end }}
+{{- if $v.config.appConfig }}{{ $src = add1 $src }}{{ end }}
+{{- if ne (int $src) 1 }}{{ fail "exactly one of config.documents, config.existingConfigMap and config.appConfig" }}{{ end }}
+{{- if and (gt (len $v.sites) 1) (not $v.installation) }}{{ fail "installation is required with two or more sites" }}{{ end }}
+{{- if $v.config.documents }}
+{{- if not $v.sites }}{{ if not (hasKey $v.config.documents "site") }}{{ fail "config.documents.site is required" }}{{ end }}{{ end }}
+{{- range $v.sites }}{{ if not (hasKey $v.config.documents (printf "site-%s" .)) }}{{ fail (printf "config.documents.site-%s is required" .) }}{{ end }}{{ end }}
+{{- end }}
+{{- if not (or $v.checks.grpc $v.checks.http $v.checks.nginx) }}{{ fail "turn on at least one of checks.grpc, checks.http, checks.nginx" }}{{ end }}
+{{- if and $v.actorToken.enabled (not $v.actorToken.audience) }}{{ fail "actorToken.audience is required" }}{{ end }}
+{{- if and $v.networkPolicy.enabled (not $v.networkPolicy.proxyFrom) }}{{ fail "networkPolicy.proxyFrom is required: the peers of your proxy (or networkPolicy.enabled=false)" }}{{ end }}
+{{- end }}
+
+{{- define "session.usesKeySocket" -}}
+{{- $s := or (eq .Values.keys.wrapping "socket") (eq .Values.keys.root.driver "socket") }}
+{{- range .Values.keys.extra }}{{ if hasSuffix "=socket" . }}{{ $s = true }}{{ end }}{{ end }}
+{{- $s }}
+{{- end }}
+
+{{/* The flags that `serve`, `mint` and `ring` share. */}}
+{{- define "session.commonArgs" -}}
+{{- $v := .Values }}
+{{- if $v.config.appConfig }}
+- --source-appconfig={{ $v.config.appConfig }}
+{{- else }}
+- --config-dir=/etc/session
+{{- end }}
+{{- if $v.installation }}
+- --installation={{ $v.installation }}
+{{- end }}
+{{- range $v.sites }}
+- --site={{ . }}
+{{- end }}
+{{- if eq $v.store.type "dynamodb" }}
+- --dynamodb-table={{ $v.store.dynamodb.table }}
+{{- with $v.store.dynamodb.endpoint }}
+- --dynamodb-endpoint={{ . }}
+{{- end }}
+{{- else if eq $v.store.type "postgres" }}
+- --postgres-dsn-file=/etc/session-postgres/dsn
+{{- with $v.store.postgres.schema }}
+- --postgres-schema={{ . }}
+{{- end }}
+{{- else }}
+- --store-socket={{ $v.store.socket.path }}
+{{- end }}
+- --root-installation={{ $v.keys.rootInstallation }}
+- --root-key={{ $v.keys.root.driver }}{{ if and (eq $v.keys.root.driver "awskms") $v.keys.root.key }}:{{ $v.keys.root.key }}{{ end }}
+{{- /* With --key-socket, a slot that --key does not name is on the socket, so the wrapping driver is always said. */}}
+- --key=wrapping={{ $v.keys.wrapping }}
+{{- range $v.keys.extra }}
+- --key={{ . }}
+{{- end }}
+{{- if eq (include "session.usesKeySocket" .) "true" }}
+- --key-socket={{ $v.keys.socket.path }}
+{{- end }}
+{{- if eq $v.keys.wrapping "software" }}
+- --key-dir=/var/lib/session-keys/state
+{{- end }}
+{{- range $v.keys.anchorClientAssertion }}
+- --anchor-client-assertion={{ . }}
+{{- end }}
+{{- range $v.keys.overlapKeys }}
+- --overlap-key={{ . }}
+{{- end }}
+{{- with $v.keys.kmsAliasPrefix }}
+- --kms-alias-prefix={{ . }}
+{{- end }}
+{{- with $v.keys.kmsEndpoint }}
+- --kms-endpoint={{ . }}
+{{- end }}
+{{- end }}
+
+{{- define "session.auditArgs" -}}
+{{- $a := .Values.audit }}
+{{- if eq $a.transport "nats" }}
+- --audit-nats={{ $a.nats.url }}
+- --audit-nats-stream={{ $a.nats.stream }}
+- --audit-nats-subject={{ $a.nats.subject }}
+{{- with $a.nats.credsSecret.name }}
+- --audit-nats-creds=/etc/session-nats/creds/file
+{{- end }}
+{{- with $a.nats.tokenSecret.name }}
+- --audit-nats-token-file=/etc/session-nats/token/file
+{{- end }}
+{{- with $a.nats.caSecret.name }}
+- --audit-nats-tls-ca=/etc/session-nats/ca/file
+{{- end }}
+{{- else if eq $a.transport "sqs" }}
+- --audit-sqs={{ $a.sqs.queueUrl }}
+{{- else if eq $a.transport "socket" }}
+- --audit-socket={{ $a.socket.path }}
+{{- else }}
+- --audit-stdout
+{{- end }}
+{{- with $a.scope }}
+- --audit-scope={{ . }}
+{{- end }}
+{{- end }}
+
+{{- define "session.containerSecurity" -}}
+allowPrivilegeEscalation: false
+readOnlyRootFilesystem: true
+runAsNonRoot: true
+capabilities:
+  drop: [ALL]
+{{- end }}
+
+{{/* A sidecar as a native one (an init container that restarts), so that a Job ends when its main container does. */}}
+{{- define "session.sidecar" -}}
+{{- $c := deepCopy .spec }}
+{{- $_ := set $c "name" .name }}
+{{- $_ := set $c "restartPolicy" "Always" }}
+{{- if not $c.securityContext }}{{ $_ := set $c "securityContext" (include "session.containerSecurity" .root | fromYaml) }}{{ end }}
+{{- $_ := set $c "volumeMounts" (append ($c.volumeMounts | default list) (dict "name" .volume "mountPath" (dir .path))) }}
+{{- toYaml (list $c) }}
+{{- end }}
+
+{{/* The pod of `serve` (mint false) or of `mint` (mint true). */}}
+{{- define "session.podSpec" -}}
+{{- $root := .root }}
+{{- $v := $root.Values }}
+{{- $mint := .mint }}
+{{- $keySocket := eq (include "session.usesKeySocket" $root) "true" }}
+{{- /* A minter opens no key but the root, so it needs a key sidecar only when the root is on the socket. */}}
+{{- $keySidecar := and $keySocket (or (not $mint) (eq $v.keys.root.driver "socket")) }}
+{{- $sa := ternary $v.mint.serviceAccount $v.serviceAccount $mint }}
+serviceAccountName: {{ ternary (include "session.mintSaName" $root) (include "session.saName" $root) $mint }}
+automountServiceAccountToken: {{ $sa.automountToken }}
+enableServiceLinks: false
+{{- with $v.imagePullSecrets }}
+imagePullSecrets: {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with $v.priorityClassName }}
+priorityClassName: {{ . }}
+{{- end }}
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+{{- if or (eq $v.store.type "socket") $keySidecar (and (not $mint) (eq $v.audit.transport "socket")) }}
+initContainers:
+{{- if eq $v.store.type "socket" }}
+  {{- include "session.sidecar" (dict "root" $root "name" "store" "volume" "store-socket" "path" $v.store.socket.path "spec" $v.store.socket.sidecar) | nindent 2 }}
+{{- end }}
+{{- if $keySidecar }}
+  {{- include "session.sidecar" (dict "root" $root "name" "key" "volume" "key-socket" "path" $v.keys.socket.path "spec" (ternary $v.keys.socket.mintSidecar $v.keys.socket.serveSidecar $mint)) | nindent 2 }}
+{{- end }}
+{{- if and (not $mint) (eq $v.audit.transport "socket") }}
+  {{- include "session.sidecar" (dict "root" $root "name" "audit" "volume" "audit-socket" "path" $v.audit.socket.path "spec" $v.audit.socket.sidecar) | nindent 2 }}
+{{- end }}
+{{- end }}
+containers:
+  - name: {{ ternary "mint" "session" $mint }}
+    image: {{ include "session.image" $root | quote }}
+    imagePullPolicy: {{ $v.imagePullPolicy }}
+    args:
+      - {{ ternary "mint" "serve" $mint }}
+      {{- include "session.commonArgs" $root | nindent 6 }}
+      {{- if not $mint }}
+      {{- include "session.auditArgs" $root | nindent 6 }}
+      - --listen=:8080
+      - --admin=:9090
+      - --check-grpc={{ if $v.checks.grpc }}:9001{{ end }}
+      {{- if $v.checks.http }}
+      - --check-http=:9002
+      {{- end }}
+      {{- if $v.checks.nginx }}
+      - --check-nginx=:9003
+      {{- end }}
+      {{- with $v.storeTimeout }}
+      - --store-timeout={{ . }}
+      {{- end }}
+      {{- with $v.exchangeTimeout }}
+      - --exchange-timeout={{ . }}
+      {{- end }}
+      {{- if $v.siteMaxInflight }}
+      - --site-max-inflight={{ int $v.siteMaxInflight }}
+      {{- end }}
+      {{- if $v.actorToken.enabled }}
+      - --actor-token-file=/var/run/session-actor/token
+      {{- end }}
+      {{- range $v.extraArgs }}
+      - {{ . | quote }}
+      {{- end }}
+      {{- end }}
+    {{- with $v.extraEnv }}
+    env: {{- toYaml . | nindent 6 }}
+    {{- end }}
+    securityContext: {{- include "session.containerSecurity" $root | nindent 6 }}
+    {{- if not $mint }}
+    ports:
+      - {name: http, containerPort: 8080}
+      {{- if $v.checks.grpc }}
+      - {name: check-grpc, containerPort: 9001}
+      {{- end }}
+      {{- if $v.checks.http }}
+      - {name: check-http, containerPort: 9002}
+      {{- end }}
+      {{- if $v.checks.nginx }}
+      - {name: check-nginx, containerPort: 9003}
+      {{- end }}
+      - {name: admin, containerPort: 9090}
+    startupProbe:
+      httpGet: {path: /healthz, port: admin}
+      periodSeconds: 5
+      failureThreshold: 30
+    readinessProbe:
+      httpGet: {path: /healthz, port: admin}
+      periodSeconds: 5
+    livenessProbe:
+      httpGet: {path: /healthz, port: admin}
+      periodSeconds: 10
+      failureThreshold: 6
+    {{- if $v.preStopSleepSeconds }}
+    lifecycle:
+      preStop:
+        sleep:
+          seconds: {{ $v.preStopSleepSeconds }}
+    {{- end }}
+    {{- end }}
+    resources: {{- toYaml (ternary $v.mint.resources $v.resources $mint) | nindent 6 }}
+    volumeMounts:
+      {{- if not $v.config.appConfig }}
+      - {name: config, mountPath: /etc/session, readOnly: true}
+      {{- end }}
+      {{- if eq $v.store.type "postgres" }}
+      - {name: postgres, mountPath: /etc/session-postgres, readOnly: true}
+      {{- end }}
+      {{- if eq $v.store.type "socket" }}
+      - {name: store-socket, mountPath: {{ dir $v.store.socket.path }}}
+      {{- end }}
+      {{- if $keySidecar }}
+      - {name: key-socket, mountPath: {{ dir $v.keys.socket.path }}}
+      {{- end }}
+      {{- if and (not $mint) (eq $v.keys.wrapping "software") }}
+      - {name: software-keys, mountPath: /var/lib/session-keys}
+      {{- end }}
+      {{- if not $mint }}
+      {{- if eq $v.audit.transport "socket" }}
+      - {name: audit-socket, mountPath: {{ dir $v.audit.socket.path }}}
+      {{- end }}
+      {{- if eq $v.audit.transport "nats" }}
+      {{- range $n, $s := dict "creds" $v.audit.nats.credsSecret "token" $v.audit.nats.tokenSecret "ca" $v.audit.nats.caSecret }}
+      {{- if $s.name }}
+      - {name: nats-{{ $n }}, mountPath: /etc/session-nats/{{ $n }}, readOnly: true}
+      {{- end }}
+      {{- end }}
+      {{- end }}
+      {{- if $v.actorToken.enabled }}
+      - {name: actor-token, mountPath: /var/run/session-actor, readOnly: true}
+      {{- end }}
+      {{- end }}
+      {{- with $v.extraVolumeMounts }}
+      {{- toYaml . | nindent 6 }}
+      {{- end }}
+volumes:
+  {{- if not $v.config.appConfig }}
+  - name: config
+    configMap:
+      name: {{ $v.config.existingConfigMap | default (include "session.fullname" $root) }}
+  {{- end }}
+  {{- if eq $v.store.type "postgres" }}
+  - name: postgres
+    secret:
+      secretName: {{ $v.store.postgres.existingSecret }}
+      defaultMode: 0440
+      items: [{key: {{ $v.store.postgres.key }}, path: dsn}]
+  {{- end }}
+  {{- if eq $v.store.type "socket" }}
+  - {name: store-socket, emptyDir: {}}
+  {{- end }}
+  {{- if $keySidecar }}
+  - {name: key-socket, emptyDir: {}}
+  {{- end }}
+  {{- if and (not $mint) (eq $v.keys.wrapping "software") }}
+  - name: software-keys
+    persistentVolumeClaim:
+      claimName: {{ $v.keys.software.existingClaim }}
+  {{- end }}
+  {{- if not $mint }}
+  {{- if eq $v.audit.transport "socket" }}
+  - {name: audit-socket, emptyDir: {}}
+  {{- end }}
+  {{- if eq $v.audit.transport "nats" }}
+  {{- range $n, $s := dict "creds" $v.audit.nats.credsSecret "token" $v.audit.nats.tokenSecret "ca" $v.audit.nats.caSecret }}
+  {{- if $s.name }}
+  - name: nats-{{ $n }}
+    secret:
+      secretName: {{ $s.name }}
+      defaultMode: 0440
+      items: [{key: {{ $s.key }}, path: file}]
+  {{- end }}
+  {{- end }}
+  {{- end }}
+  {{- if $v.actorToken.enabled }}
+  - name: actor-token
+    projected:
+      defaultMode: 0440
+      sources:
+        - serviceAccountToken:
+            audience: {{ $v.actorToken.audience | quote }}
+            expirationSeconds: {{ int $v.actorToken.expirationSeconds }}
+            path: token
+  {{- end }}
+  {{- end }}
+  {{- with $v.extraVolumes }}
+  {{- toYaml . | nindent 2 }}
+  {{- end }}
+{{- with $v.nodeSelector }}
+nodeSelector: {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with $v.tolerations }}
+tolerations: {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end }}
+
+{{- define "session.podMeta" -}}
+labels:
+  {{- include "session.selector" .root | nindent 2 }}
+  app.kubernetes.io/component: {{ .component }}
+  {{- with .root.Values.podLabels }}
+  {{- toYaml . | nindent 2 }}
+  {{- end }}
+annotations:
+  checksum/documents: {{ .root.Values.config.documents | toJson | sha256sum }}
+  {{- with .root.Values.podAnnotations }}
+  {{- toYaml . | nindent 2 }}
+  {{- end }}
+{{- end }}
