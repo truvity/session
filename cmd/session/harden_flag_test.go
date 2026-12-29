@@ -97,7 +97,8 @@ func TestRefuseSoftwareKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A slot with no choice is on the software driver, as atoomx.OpenKeys takes it.
-	for _, choices := range []map[string]atoomx.KeyChoice{{"a": kms}, {"a": kms, "b": {Driver: atoomx.DriverSoftware}}} {
+	for _, choices := range []map[string]atoomx.KeyChoice{{"a": kms}, {"a": kms, "b": {Driver: atoomx.DriverSoftware}},
+		{"a": kms, "b": {Driver: atoomx.DriverLab}}} {
 		if err := refuseSoftwareKeys(slots, choices); err == nil || !strings.Contains(err.Error(), "on it: b ") {
 			t.Fatalf("%v: %v", choices, err)
 		}

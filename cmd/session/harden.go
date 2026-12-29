@@ -56,7 +56,9 @@ func hardenStart(cmd string, o harden.Options, onSwapLoss func(reason error)) (h
 func refuseSoftwareKeys(slots []atoomx.KeySlot, choices map[string]atoomx.KeyChoice) error {
 	var on []string
 	for _, k := range slots {
-		if c, named := choices[k.Declaration.Name]; !named || c.Driver == atoomx.DriverSoftware {
+		// The lab root (decision 0065) is a file that the software driver holds. It is for the store in memory, which is refused on
+		// Lambda, so it cannot come this far; it is refused here as well, so that this does not rest on that.
+		if c, named := choices[k.Declaration.Name]; !named || c.Driver == atoomx.DriverSoftware || c.Driver == atoomx.DriverLab {
 			on = append(on, k.Declaration.Name)
 		}
 	}
@@ -64,5 +66,6 @@ func refuseSoftwareKeys(slots []atoomx.KeySlot, choices map[string]atoomx.KeyCho
 		return nil
 	}
 	return fmt.Errorf("--%s: this process is not closed to its user, so it opens no key on the software driver, and these are on it: %s "+
-		"(a slot that --key does not name is on software): put each on AWS KMS with --key SLOT=awskms", harden.AllowFlag, strings.Join(on, ", "))
+		"(a slot that --key does not name is on software, and the lab root is a file of that driver): put each on AWS KMS with --key SLOT=awskms "+
+		"and --root-key awskms", harden.AllowFlag, strings.Join(on, ", "))
 }
