@@ -6,6 +6,7 @@
 /bin/*
 !/bin/helmctl
 /dist/
+/dist-assets/
 *.test
 *.out
 coverage.*
