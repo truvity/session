@@ -227,7 +227,7 @@ test-lambda:
             unzip -q "$zip" -d "$dir"
         done
     done
-    # The emulator alone accepts PR_SET_DUMPABLE, which AWS Lambda refuses (decision 0065). Both functions are started through
+    # The emulator alone accepts PR_SET_DUMPABLE, which AWS Lambda refuses (decision 0066). Both functions are started through
     # lambda/testdata/refusedumpable, a seccomp filter that makes the kernel refuse it with the same EPERM.
     CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -o "$work/refusedumpable" ./lambda/testdata/refusedumpable
     chmod -R go+rX "$work"

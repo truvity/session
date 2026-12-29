@@ -287,6 +287,12 @@ func (a *app) openInstallation(ctx context.Context) error {
 	for _, o := range overlap {
 		choices[o.name] = atoomx.KeyChoice{Driver: atoomx.DriverAWSKMS, Key: o.key}
 	}
+	// The hardening went on without a step (decision 0066): no key that lasts long is opened in such a process.
+	if f.memoryReadable {
+		if err := refuseSoftwareKeys(slots, choices); err != nil {
+			return err
+		}
+	}
 	prefix := f.kmsAliasPrefix
 	if prefix == "" {
 		prefix = "session"

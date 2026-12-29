@@ -6,7 +6,7 @@
 // authorizer is `session authorizer`, a native Go handler of the same check (decision 0014). `session serve`, `session mint` and
 // `session authorizer` harden their process (atoom's common/harden) after their flags are checked and before they read anything,
 // and do not start when a step fails (decision 0052). On AWS Lambda, `serve` and `authorizer` go on without the one step that
-// Lambda refuses only with --allow-memory-read-by-same-user (decision 0065).
+// Lambda refuses only with --allow-memory-read-by-same-user (decision 0066).
 //
 //	session serve --config-dir DIR|--source-appconfig APP/ENV[/PROFILE] --dynamodb-table NAME|--store-socket PATH|--postgres-dsn-file FILE|--postgres-dsn-env NAME|--memory-store-loses-everything [--site NAME ... --installation NAME]
 //	              --root-installation STRING --root-key awskms[:KEY]|socket|lab (lab: serve on the store in memory only, decision 0065)
@@ -186,8 +186,10 @@ type serveFlags struct {
 	actorTokenFile string
 	// makeLabRoot lets the local run of `session serve` make the lab root that --root-key lab names (decision 0065).
 	makeLabRoot bool
-	// harden is what `serve` and `authorizer` accept of the process hardening (--allow-memory-read-by-same-user, decision 0065).
-	harden harden.Options
+	// harden is what `serve` and `authorizer` accept of the process hardening (--allow-memory-read-by-same-user, decision 0066);
+	// memoryReadable is set when the start went on without the step, and then no key on the software driver is opened.
+	harden         harden.Options
+	memoryReadable bool
 }
 
 // auditFlags are the start-up switches of the audit transport (decisions 0024 and 0032): exactly one place for the records.
@@ -493,12 +495,14 @@ func serveContext(parent context.Context, args []string) error {
 	// The flags are parsed and checked, and nothing is read yet: the process is hardened now, before the site file, a key or the
 	// store is opened (atoom's record 0049). A failed step ends the start. On the no-swap path the watcher of atoom's harden stops
 	// the serving context when swap appears, so that the deferred close of the app wipes what it can; the process exits right after.
-	if err := hardenStart("serve", f.harden, func(reason error) {
+	report, err := hardenStart("serve", f.harden, func(reason error) {
 		slog.Error("swap found while running without a memory lock, stopping", "reason", reason.Error())
 		stop()
-	}); err != nil {
+	})
+	if err != nil {
 		return err
 	}
+	f.memoryReadable = len(report.Missing) > 0
 	if f.memoryStore {
 		stopStore, err := startMemoryStore(ctx, &f)
 		if err != nil {
@@ -553,13 +557,15 @@ func authorizer(args []string) error {
 		return errors.New("session authorizer serves one site: on API Gateway an installation is one site (decision 0039, D8)")
 	}
 	// The authorizer signs the identity header, so it opens wrapped pairs: it is hardened like serve (decision 0052), and does not
-	// start when a step fails (decision 0065 has the one exception). session has not run in a real Lambda account.
-	if err := hardenStart("authorizer", f.harden, func(reason error) {
+	// start when a step fails (decision 0066 has the one exception). session has not run in a real Lambda account.
+	report, err := hardenStart("authorizer", f.harden, func(reason error) {
 		slog.Error("swap found while running without a memory lock, stopping", "reason", reason.Error())
 		stop()
-	}); err != nil {
+	})
+	if err != nil {
 		return err
 	}
+	f.memoryReadable = len(report.Missing) > 0
 	app, err := buildApp(ctx, f, false)
 	if err != nil {
 		return err

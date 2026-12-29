@@ -53,7 +53,7 @@ Each record stands alone: status and date, context, decision, consequences and r
 | [0049](0049-csrf-by-origin-alone-on-a-route-whose-upstream-has-its-own-forms.md) | CSRF by origin alone on a route whose upstream has its own forms: the route setting `csrf: same-origin` |
 | [0050](0050-an-interim-with-no-spare-signing-slot.md) | An interim: a signing purpose with no spare slot (`--key SLOT=none`), until the root key scheme; suspends 0038's two-slot rule for login sites (proposed; superseded by 0052, whose code retires `--key SLOT=none`) |
 | [0051](0051-no-configuration-is-signed.md) | No configuration is signed: a plain policy document (`policy.document`), a plain site file, a plain audit catalogue; supersedes the signed parts of 0007, 0021, 0036 and 0039 (T3 B) |
-| [0052](0052-session-moves-to-wrapped-signing-rings-under-one-root-key-per-installation.md) | session moves to wrapped signing rings under one root key per installation: `session mint` and `session serve` as two workloads, the seal rules, hardening, and the retirement of the slots; supersedes 0050 and the slots of 0038; built in the unreleased changes (proposed) |
+| [0052](0052-session-moves-to-wrapped-signing-rings-under-one-root-key-per-installation.md) | session moves to wrapped signing rings under one root key per installation: `session mint` and `session serve` as two workloads, the seal rules, hardening, and the retirement of the slots; supersedes 0050 and the slots of 0038; built in the unreleased changes (proposed); its hardening is amended by 0066 |
 | [0053](0053-a-back-channel-logout-is-safe-to-retry.md) | A back-channel logout is safe to retry: the sessions end first and the `jti` is claimed after; a logout by subject reaches only the sessions created up to its `iat` plus one minute; a tombstone never moves back (proposed) |
 | [0054](0054-a-sign-out-page.md) | A sign-out page, `GET /_session/signout`: one button that makes the logout of S6, for an app with no sign-out of its own (proposed) |
 | [0055](0055-the-id-token-of-a-refresh.md) | The ID token of a refresh is checked before it is stored; one that names another person ends the session (proposed) |
@@ -67,7 +67,7 @@ Each record stands alone: status and date, context, decision, consequences and r
 | [0063](0063-error-answers-are-problem-json.md) | Error answers are `application/problem+json` with the members of before; a 503 carries `Retry-After` (proposed) |
 | [0064](0064-postgresql-and-a-memory-store-in-the-process.md) | PostgreSQL linked into the process, and a memory store for a developer's local run only: the switches and the refusals (proposed) |
 | [0065](0065-the-lab-root-on-a-developers-local-run.md) | A developer's local run may use atoom's lab root, `--root-key lab`, only with the store in memory: no KMS emulator needed; adds to 0064 (proposed) |
-| [0065](0065-on-lambda-the-one-refused-hardening-step-may-be-accepted.md) | On AWS Lambda, the one hardening step that Lambda refuses is accepted only with `--allow-memory-read-by-same-user`, off by default; every extension of the function can then read the process; amends 0052 (proposed) |
+| [0066](0066-on-lambda-the-one-refused-hardening-step-may-be-accepted.md) | On AWS Lambda, the one hardening step that Lambda refuses is accepted only with `--allow-memory-read-by-same-user`, off by default; every extension of the function can then read the process; amends 0052 (proposed) |
 
 ## How the records are kept
 
