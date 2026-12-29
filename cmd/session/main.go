@@ -431,6 +431,15 @@ func appConfigPath(v string, sites bool) (app, env, profile string, err error) {
 // newFlagSet is the flag set of a command; a test makes its own, so that a bad flag is an error to read, not an exit.
 func newFlagSet(name string) *flag.FlagSet { return flag.NewFlagSet(name, flag.ContinueOnError) }
 
+// refuseArguments refuses anything after the flags: parsing stops at the first such word, so every flag behind it would be
+// dropped without a word, as with a value that holds an unquoted blank. The words are not repeated: one may be a secret.
+func refuseArguments(command string, fs *flag.FlagSet) error {
+	if fs.NArg() != 0 {
+		return fmt.Errorf("%s: %d unexpected arguments after the flags (their values are not shown)", command, fs.NArg())
+	}
+	return nil
+}
+
 func serve(args []string) error { return serveContext(context.Background(), args) }
 
 // serveContext is `session serve` until parent ends (or a signal does): the tests stop it by ending parent.
@@ -444,6 +453,9 @@ func serveContext(parent context.Context, args []string) error {
 	fs.StringVar(&f.checkNginx, "check-nginx", "", "the address of nginx's auth_request check (paths /auth and /error-page); empty turns it off")
 	fs.StringVar(&f.admin, "admin", "127.0.0.1:9090", "the address of /metrics and /healthz")
 	_ = fs.Parse(args)
+	if err := refuseArguments("serve", fs); err != nil {
+		return err
+	}
 	if err := f.required(); err != nil {
 		return err
 	}
@@ -495,6 +507,9 @@ func authorizer(args []string) error {
 	var f serveFlags
 	commonFlags(fs, &f)
 	_ = fs.Parse(args)
+	if err := refuseArguments("authorizer", fs); err != nil {
+		return err
+	}
 	if err := f.required(); err != nil {
 		return err
 	}

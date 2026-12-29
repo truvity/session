@@ -29,7 +29,7 @@ A site file or policy document may instead come from AWS AppConfig: give `--sour
 
 ## The functions
 
-[`lambda/functions.json`](../lambda/functions.json) has the runtime (`provided.al2023`), each function's handler, layers and environment; the test reads them from it. The handler names the command (`serve`, `authorizer`), and `SESSION_FLAGS` holds its flags, split at blanks. The values there are examples: the table, the root's installation and the queue are the deployment's.
+[`lambda/functions.json`](../lambda/functions.json) has the runtime (`provided.al2023`) and each function's handler, zip, layers and environment. `just test-lambda` reads all of them from it, and refuses an emulator image of another runtime. The handler names the command (`serve`, `authorizer`), and `SESSION_FLAGS` holds its flags, split at blanks; a value with a blank makes the start fail, because `serve` and `authorizer` refuse anything after their flags. The values there are examples: the table, the root's installation and the queue are the deployment's.
 
 | Setting | On Lambda |
 | --- | --- |

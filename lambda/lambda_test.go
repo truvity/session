@@ -19,6 +19,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-jose/go-jose/v4"
+
+	"github.com/truvity/session/core"
 	"github.com/truvity/session/internal/kctest"
 	"github.com/truvity/session/internal/kmstest"
 )
@@ -232,6 +235,59 @@ func TestSignInAndAuthorizerInTheEmulator(t *testing.T) {
 		t.Fatalf("no session cookie after the callback: %v", cb.Cookies)
 	}
 
+	// What an allow carries, in both shapes. The integration's parameter mapping, which is API Gateway's and not run here,
+	// overwrites the browser's headers with these keys, so each has to be there, and the identity has to be session's own.
+	var set jose.JSONWebKeySet
+	if err := json.Unmarshal(jwks, &set); err != nil {
+		t.Fatal(err)
+	}
+	allowed := func(shape string, context map[string]any) {
+		t.Helper()
+		value := func(key string) string {
+			t.Helper()
+			v, ok := context[key].(string)
+			if !ok {
+				t.Fatalf("%s: the context has no string %q: %v", shape, key, context)
+			}
+			return v
+		}
+		subject, identity := value("subject"), value("identity")
+		if subject == "" || identity == "" {
+			t.Fatalf("%s: an empty subject or identity: %v", shape, context)
+		}
+		if v := value("authorization"); v != "" {
+			t.Fatalf("%s: a token on a route that exchanges none: %q", shape, v)
+		}
+		if v := value("cookie"); v != "theme=dark" {
+			t.Fatalf("%s: the site's cookies are %q", shape, v)
+		}
+		jws, err := jose.ParseSignedCompact(identity, []jose.SignatureAlgorithm{jose.ES256})
+		if err != nil {
+			t.Fatalf("%s: the identity is no JWS: %v", shape, err)
+		}
+		head := jws.Signatures[0].Protected
+		keys := set.Key(head.KeyID)
+		if len(keys) != 1 || head.ExtraHeaders["typ"] != core.IdentityType {
+			t.Fatalf("%s: the identity's kid %q and typ %v", shape, head.KeyID, head.ExtraHeaders["typ"])
+		}
+		payload, err := jws.Verify(keys[0])
+		if err != nil {
+			t.Fatalf("%s: the identity is not signed by the site's key: %v", shape, err)
+		}
+		var claims struct {
+			Iss, Aud, Sub, Email string
+			Exp                  int64
+		}
+		if err := json.Unmarshal(payload, &claims); err != nil {
+			t.Fatal(err)
+		}
+		if claims.Iss != "https://"+siteHost || claims.Aud != "product" || claims.Sub != subject || claims.Email != person.Email ||
+			claims.Exp <= time.Now().Unix() {
+			t.Fatalf("%s: the identity's claims %s", shape, payload)
+		}
+	}
+	withOwn := append([]string{"theme=dark"}, sent...)
+
 	// The HTTP API's authorizer, payload 2.0.
 	check := func(cookies []string) (map[string]any, string) {
 		ev := httpEvent("GET", "/api/x", map[string]string{"x-session-identity": "forged"}, cookies)
@@ -245,21 +301,31 @@ func TestSignInAndAuthorizerInTheEmulator(t *testing.T) {
 		}
 		return out, fnError
 	}
-	out, fnError := check(sent)
+	out, fnError := check(withOwn)
 	allowContext, _ := out["context"].(map[string]any)
-	if fnError != "" || out["isAuthorized"] != true || allowContext["subject"] == "" || allowContext["identity"] == "" {
+	if fnError != "" || out["isAuthorized"] != true {
 		t.Fatalf("authorizer with a session: %v %q", out, fnError)
 	}
+	allowed("HTTP API", allowContext)
 
 	// The REST API's REQUEST authorizer.
 	answer, fnError := invoke(t, e.authorizer, map[string]any{
-		"type": "REQUEST", "methodArn": "arn:aws:execute-api:eu-west-1:111122223333:api123/prod/GET/app/x", "path": "/app/x",
-		"httpMethod": "GET", "headers": map[string]string{"Host": siteHost, "Cookie": strings.Join(sent, "; ")},
+		"type": "REQUEST", "methodArn": "arn:aws:execute-api:eu-west-1:111122223333:api123/prod/GET/api/x", "path": "/api/x",
+		"httpMethod": "GET", "headers": map[string]string{"Host": siteHost, "Cookie": strings.Join(withOwn, "; "), "X-Session-Identity": "forged"},
 		"requestContext": map[string]any{"stage": "prod", "httpMethod": "GET"},
 	})
-	if fnError != "" || !strings.Contains(string(answer), `"Effect":"Allow"`) {
+	var rest struct {
+		PrincipalID    string         `json:"principalId"`
+		Context        map[string]any `json:"context"`
+		PolicyDocument struct {
+			Statement []struct{ Effect string }
+		} `json:"policyDocument"`
+	}
+	if fnError != "" || json.Unmarshal(answer, &rest) != nil || len(rest.PolicyDocument.Statement) != 1 ||
+		rest.PolicyDocument.Statement[0].Effect != "Allow" || rest.PrincipalID == "" || rest.PrincipalID != rest.Context["subject"] {
 		t.Fatalf("REST authorizer with a session: %s %q", answer, fnError)
 	}
+	allowed("REST API", rest.Context)
 
 	// The logout, then the same cookie is no session.
 	out2 := proxy(t, e, "POST", "/_session/logout", map[string]string{"x-requested-with": "XMLHttpRequest",
