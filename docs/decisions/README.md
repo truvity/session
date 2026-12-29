@@ -32,7 +32,7 @@ Each record stands alone: status and date, context, decision, consequences and r
 | [0025](0025-first-version-for-the-first-sites.md) | The first version for the first sites: step 4, and what step 5 waits for |
 | [0026](0026-exchange-targets-what-the-issuer-allows.md) | The route mode `exchange` targets what the site's issuer allows: with sluis v2, resource clients only |
 | [0027](0027-atoom-0.7.0-and-the-audit-scope-flag.md) | atoom 0.7.0 and `--audit-scope`: the key drivers are told no installation (partly supersedes 0024) |
-| [0028](0028-the-image.md) | The image of session, and what else a deployed first site needs from this repository |
+| [0028](0028-the-image.md) | The image of session, and what else a deployed first site needs from this repository (how it is built superseded by 0067) |
 | [0029](0029-the-remote-runner.md) | The remote runner: the conformance scenarios against a deployed site, and the echo test backend |
 | [0030](0030-lambda-handlers-step-5-choices.md) | The Lambda handlers: the choices of step 5 before atoom's B9 |
 | [0031](0031-logout-across-hosts.md) | Logout across hosts: end-session, back-channel logout, the lookup, cookies and audit (partly supersedes 0010) |
@@ -68,6 +68,7 @@ Each record stands alone: status and date, context, decision, consequences and r
 | [0064](0064-postgresql-and-a-memory-store-in-the-process.md) | PostgreSQL linked into the process, and a memory store for a developer's local run only: the switches and the refusals (proposed) |
 | [0065](0065-the-lab-root-on-a-developers-local-run.md) | A developer's local run may use atoom's lab root, `--root-key lab`, only with the store in memory: no KMS emulator needed; adds to 0064 (proposed) |
 | [0066](0066-on-lambda-the-one-refused-hardening-step-may-be-accepted.md) | On AWS Lambda, the one hardening step that Lambda refuses is accepted only with `--allow-memory-read-by-same-user`, off by default; every extension of the function can then read the process; amends 0052 (proposed) |
+| [0067](0067-goreleaser-ko-and-a-chart.md) | Images by GoReleaser and ko, and a Helm chart `charts/session`, released through the shared workflow; supersedes the build of 0028 (proposed) |
 
 ## How the records are kept
 

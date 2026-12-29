@@ -7,7 +7,7 @@ product and, for the tests, a headless Chromium. No cloud account. Test keys and
 From the repository root, with Docker (Engine 25 or later, Compose v2):
 
 ```sh
-just test-stack        # builds session and signin, starts the stack, runs the checks, removes it
+just test-stack        # builds session and session-signin with ko, starts the stack, runs the checks, removes it
 ```
 
 Nothing in the stack has a route to another network: the test runs inside it, so no port is published on the host.
