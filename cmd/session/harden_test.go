@@ -111,7 +111,7 @@ func stubHarden(t *testing.T, process func() (harden.Report, error)) (events *[]
 	errStop = errors.New("the build was reached")
 	events = new([]string)
 	hardenOnSwapLoss = func(func(error)) { *events = append(*events, "swap-hook") }
-	hardenProcess = func() (harden.Report, error) {
+	hardenProcess = func(harden.Options) (harden.Report, error) {
 		*events = append(*events, "harden")
 		return process()
 	}

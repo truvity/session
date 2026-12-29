@@ -6,6 +6,7 @@ What changed in session, newest first. Each entry names the pull request's step 
 ## Unreleased
 
 - A developer's local run needs no KMS emulator: `session serve --memory-store-loses-everything --root-key lab` keeps the root in a file of `--key-dir` (atoom's lab root), a directory of its own, makes it when there is none, and warns that it is **not for real use** ([decision 0065](docs/decisions/0065-the-lab-root-on-a-developers-local-run.md)). `--root-key lab` is refused with every other store and command and wherever the store in memory is refused. The KMS emulator way is unchanged. Not breaking: a flag value is added.
+- A new flag of `session serve` and `session authorizer`, `--allow-memory-read-by-same-user`, off by default ([decision 0065](docs/decisions/0065-on-lambda-the-one-refused-hardening-step-may-be-accepted.md), proposed). Every hardening step is still tried; the flag accepts one refusal only: `prctl(PR_SET_DUMPABLE)` answered with `EPERM` on AWS Lambda. **With it, every other process of the function, every extension included, can read the opened keys** ([docs/lambda.md](docs/lambda.md)). The start line is then a warning, and every start line has a `missing` field. `session` has not been run on real AWS Lambda. Not breaking: a flag is added; without it, nothing changes, and `session mint` is as before. A deployment on Lambda adds the flag to `SESSION_FLAGS` of both functions if it accepts that.
 
 ## v0.10.0 - 2026-12-29
 
