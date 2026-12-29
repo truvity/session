@@ -3,7 +3,7 @@
 What changed in session, newest first. Each entry names the pull request's step of the
 [plan](docs/design.md#16-status-and-next-steps).
 
-## Unreleased
+## v0.11.0 - 2026-12-29
 
 - **Breaking** for a deployment that runs the images in its own way: the images are built by GoReleaser with ko, and there is a Helm chart, `charts/session` ([decision 0067](docs/decisions/0067-goreleaser-ko-and-a-chart.md), proposed; [install](docs/install.md#kubernetes-with-the-chart)). The names and tags are unchanged: `ghcr.io/truvity/session` and `session-echo` as `X.Y.Z` and `master-<commit>`, `session-signin` as `X.Y.Z`; both architectures, the same distroless base by digest, user 65532, no `RUN`. **Check before moving a pin to an image built this way:**
   - The executable is `/ko-app/<image name>` (`/ko-app/session`), no longer `/usr/bin/...`. It is on the `PATH`, so `session` by name works in the old and the new image. Change a `command` or an exec that names `/usr/bin/session`, `/usr/bin/session-echo` or `/usr/bin/signin`.
