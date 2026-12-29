@@ -44,6 +44,7 @@ func mint(args []string, w io.Writer) error {
 	for _, name := range []string{"listen", "check-grpc", "check-http", "check-nginx", "admin"} {
 		fs.StringVar(&ignored, name, "", "ignored: a flag of session serve")
 	}
+	fs.Bool(harden.AllowFlag, false, "ignored: a flag of session serve")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -64,7 +65,7 @@ func mint(args []string, w io.Writer) error {
 	defer stop()
 	// The flags are parsed and checked and nothing is read yet: the process is hardened now, before the site file, the root or the
 	// store is opened. A minter opens no pair, but it holds the one credential that makes them, so it takes the same steps.
-	if err := hardenStart("mint", harden.Options{}, func(reason error) {
+	if _, err := hardenStart("mint", harden.Options{}, func(reason error) {
 		slog.Error("swap found while running without a memory lock, stopping", "reason", reason.Error())
 		stop()
 	}); err != nil {

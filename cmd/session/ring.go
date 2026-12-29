@@ -20,6 +20,7 @@ import (
 
 	tokenv1 "atoom.id/blocks/token/gen/atoom/token/v1alpha1"
 	"atoom.id/blocks/token/gen/atoom/token/v1alpha1/tokenv1alpha1connect"
+	"atoom.id/common/harden"
 
 	"github.com/truvity/session/internal/site"
 )
@@ -88,6 +89,7 @@ func ring(args []string, w io.Writer) error {
 	for _, name := range []string{"listen", "check-grpc", "check-http", "check-nginx", "admin"} {
 		fs.StringVar(&ignored, name, "", "ignored: a flag of session serve")
 	}
+	fs.Bool(harden.AllowFlag, false, "ignored: a flag of session serve")
 	_ = fs.Parse(args[1:])
 	if fs.NArg() != 0 {
 		// The values are not repeated: one may be a part of a connection string that was not quoted.

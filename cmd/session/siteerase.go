@@ -13,6 +13,8 @@ import (
 
 	"connectrpc.com/connect"
 
+	"atoom.id/common/harden"
+
 	"github.com/truvity/session/core"
 	"github.com/truvity/session/internal/audit"
 	"github.com/truvity/session/internal/offboard"
@@ -62,6 +64,7 @@ func siteErase(args []string, w, auditOut io.Writer) error {
 	for _, n := range []string{"listen", "check-grpc", "check-http", "check-nginx", "admin"} {
 		fs.StringVar(&ignored, n, "", "ignored: a flag of session serve")
 	}
+	fs.Bool(harden.AllowFlag, false, "ignored: a flag of session serve")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
