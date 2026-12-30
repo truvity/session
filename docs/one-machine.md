@@ -1,6 +1,6 @@
 # One machine, no cluster
 
-For operators: session as a systemd service on one Linux machine, with PostgreSQL on the same machine and nginx or Envoy in front. The files are in [deploy/one-machine](../deploy/one-machine). What every installation needs, whatever its shape, is in [install.md](install.md).
+For operators: session as a systemd service on one Linux machine, with PostgreSQL on the same machine and nginx or Envoy in front. The files are in [deploy/one-machine](../deploy/one-machine). What every installation needs, whatever its shape, is in [install.md](install.md); the other shapes are in [choose-installation.md](choose-installation.md).
 
 ```
 browser ── https ──> nginx or Envoy ──> your app
@@ -27,7 +27,7 @@ The rest of this guide is the AWS KMS root. The [test machine](#a-test-machine-w
 ## What you need
 
 - A Linux machine with systemd and PostgreSQL. The unit files are written for systemd 250 or newer.
-- **The one-machine archive of a [release](https://github.com/truvity/session/releases)**, `session-one-machine_<version>_linux_<arch>.tar.gz`: the binary and the files below. Install the binary as `/usr/local/bin/session`, owned by root, mode 0755. The archives up to 0.12.0 lack one file, [sysusers.conf](../deploy/one-machine/sysusers.conf): take it from the repository.
+- **The one-machine archive of a [release](https://github.com/truvity/session/releases)**, `session-one-machine_<version>_linux_<arch>.tar.gz`: the binary and the files below. Install the binary as `/usr/local/bin/session`, owned by root, mode 0755. The archives up to 0.12.0 lack one file, [sysusers.conf](../deploy/one-machine/sysusers.conf): take it from the repository. Check the archive first: `sha256sum -c --ignore-missing SHA256SUMS`.
 - An issuer with a confidential client for session, `private_key_jwt`, PKCE S256 and pushed authorization requests ([install.md](install.md#register-the-client-at-the-issuer)). An issuer without pushed authorization requests needs `client.par: unavailable` in the site file.
 - In AWS KMS, the root under `alias/session/<site>/root`, and two identities: one that may only make pairs under it (`mint`), one that may only open them (`serve`). The key spec, the calls and the encryption context are in [key-rotation.md](key-rotation.md#what-the-deployment-provides).
 - A TLS certificate for the site, and a place for the audit records.
@@ -146,11 +146,17 @@ With nginx, set `--check-grpc=` in `serve.env` in place of `--check-grpc 127.0.0
 
 ## Losing the database
 
-The database holds the sessions **and the signing rings**. If it is lost or emptied, everybody is signed out, and `serve` signs nothing and cannot start until new generations are made: make the role and the database again (above), then
+The database holds the sessions **and the signing rings**. If it is lost or emptied, everybody is signed out, and `serve` signs nothing and cannot start until new generations are made. Stop `serve` first ([the order](choose-installation.md#when-the-store-is-lost)):
+
+```
+systemctl stop session.service
+```
+
+Make the role and the database again (above). When `serve` or `mint` has already run on the new database (the timer starts `mint` every hour), empty it: `runuser -u postgres -- psql -d session -qc 'DROP SCHEMA atoom_store CASCADE'`. Then, both on the same UTC day:
 
 ```
 systemctl start session-mint.service
-systemctl restart session.service
+systemctl start session.service
 ```
 
 ## A stolen disk, or a copy of it

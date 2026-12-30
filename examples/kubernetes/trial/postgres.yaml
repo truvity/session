@@ -1,0 +1,28 @@
+# The database of the trial: one pod that keeps its data for as long as it lives, without TLS. Not for a real installation.
+# It reads its password from the Secret `session-postgres`, which README.md makes.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: postgres}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: postgres}}
+  template:
+    metadata: {labels: {app: postgres}}
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:17-alpine
+          env:
+            - {name: POSTGRES_USER, value: session}
+            - {name: POSTGRES_PASSWORD, valueFrom: {secretKeyRef: {name: session-postgres, key: password}}}
+          ports: [{containerPort: 5432}]
+          # Over TCP: the first start runs a server on the socket only, and then starts again.
+          readinessProbe: {exec: {command: [pg_isready, -q, -h, 127.0.0.1, -U, session]}, periodSeconds: 2}
+          volumeMounts: [{name: data, mountPath: /var/lib/postgresql/data}]
+      volumes: [{name: data, emptyDir: {}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: postgres}
+spec: {selector: {app: postgres}, ports: [{port: 5432}]}

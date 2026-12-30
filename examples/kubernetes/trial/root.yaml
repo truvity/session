@@ -1,0 +1,31 @@
+# The test-only root key of the trial, made once and before the first install. It is not part of an upgrade.
+# The first directory is the minter's, the second one the server's: each key driver has its own.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: session-keys}
+spec:
+  accessModes: [ReadWriteOnce]   # ReadWriteMany when the pods run on more than one node
+  resources: {requests: {storage: 64Mi}}
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: session-root}
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      securityContext: {runAsUser: 65532, runAsGroup: 65532}
+      initContainers:
+        - name: root
+          image: KEY_DRIVER_IMAGE
+          args: [root-version, --state-dir, /var/lib/atoom-keys/mint, --purposes, /etc/atoom/purposes.json, --purpose, root-docs]
+          volumeMounts: [{name: keys, mountPath: /var/lib/atoom-keys}, {name: purposes, mountPath: /etc/atoom}]
+      containers:
+        - name: copy
+          image: busybox:1.37
+          command: [sh, -ec, "umask 077; mkdir -p /keys/serve; cp /keys/mint/root-docs.root /keys/serve/"]
+          volumeMounts: [{name: keys, mountPath: /keys}]
+      volumes:
+        - {name: keys, persistentVolumeClaim: {claimName: session-keys}}
+        - {name: purposes, configMap: {name: purposes-mint}}

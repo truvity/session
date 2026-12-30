@@ -91,6 +91,7 @@ extra:
   # What a search engine shows under a page's title. A page that is not here gets its first sentences.
   descriptions:
     README.md: session signs people in to the websites behind your gateway (Envoy, nginx or AWS API Gateway) and keeps their tokens on the server.
+    choose-installation.md: Which store, root key and place to take for session, what each needs, how far it is tested, and what to do when the store is lost.
     install.md: What an installation of session needs, the first start, the Helm chart, and the settings of Envoy, Envoy Gateway and nginx.
     lambda.md: The packaging of session for AWS Lambda behind an API Gateway, its settings, and what is not proven there yet.
     one-machine.md: session as a systemd service on one Linux machine, with PostgreSQL on the same machine and nginx or Envoy in front.

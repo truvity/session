@@ -1,0 +1,59 @@
+# session on Kubernetes, with PostgreSQL for the store and AWS KMS for both keys. `just test-shapes` installs this file.
+# Every name here is an example: change the region, the roles, the NATS server, the site and the proxy's namespace.
+#
+# Make these first, by hand or with the chart session-infra (docs/install.md, docs/key-rotation.md):
+#   a database, and the Secret `session-postgres` in this namespace: `dsn` is the connection string, for example
+#     host=postgres.example.com user=session password=... dbname=session sslmode=verify-full sslrootcert=/etc/postgres-ca/ca.crt
+#   the ConfigMap `postgres-ca` with the certificate authority of the database's server, `ca.crt`
+#   the root key, alias/session/docs/root (symmetric), and the wrapping key, alias/session/docs/wrapping (ECC_NIST_P384, KEY_AGREEMENT)
+#   two roles: one that serves, one that makes the signing pairs, each with its own rights on the keys
+#   the JetStream stream AUDIT, the Secret `session-nats`, and the audit writer that reads the stream
+store:
+  type: postgres
+  postgres: {existingSecret: session-postgres, key: dsn}
+
+keys:
+  # Exactly the string that the root key's policy pins.
+  rootInstallation: devel/example-session-docs
+  wrapping: awskms
+  root: {driver: awskms}
+
+audit:
+  transport: nats
+  nats:
+    url: nats://nats.example.com:4222
+    stream: AUDIT
+    subject: audit.session
+    credsSecret: {name: session-nats, key: creds}
+
+extraEnv:
+  - {name: AWS_REGION, value: eu-example-1}
+extraVolumes:
+  - {name: postgres-ca, configMap: {name: postgres-ca}}
+extraVolumeMounts:
+  - {name: postgres-ca, mountPath: /etc/postgres-ca, readOnly: true}
+
+serviceAccount:
+  annotations: {eks.amazonaws.com/role-arn: "arn:aws:iam::000000000000:role/session-serve"}
+mint:
+  serviceAccount:
+    annotations: {eks.amazonaws.com/role-arn: "arn:aws:iam::000000000000:role/session-mint"}
+
+networkPolicy:
+  proxyFrom:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: gateway}}
+
+config:
+  documents:
+    site: |
+      site: docs
+      host: docs.example.com
+      issuers:
+        - id: corp
+          label: Example Corp
+          issuer: https://issuer.example.com/realms/staff
+          client: {id: session-docs, auth: private_key_jwt}
+          scopes: [openid]
+      session: {idle: 30m, max: 8h}
+      routes:
+        - {match: {prefix: /}, mode: session}
