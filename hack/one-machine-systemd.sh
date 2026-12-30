@@ -15,9 +15,9 @@
 # Envoy.
 set -euo pipefail
 
-if [ "${GITHUB_ACTIONS:-}" != true ] && [ "${SESSION_DISPOSABLE_MACHINE:-}" != yes ]; then
+if { [ "${GITHUB_ACTIONS:-}" != true ] || [ "${RUNNER_ENVIRONMENT:-}" != github-hosted ]; } && [ "${SESSION_DISPOSABLE_MACHINE:-}" != yes ]; then
     echo "one-machine-systemd: this installs users, files and units into THIS machine. Run it only on a machine that is thrown away:" >&2
-    echo "one-machine-systemd: CI sets GITHUB_ACTIONS=true; elsewhere set SESSION_DISPOSABLE_MACHINE=yes." >&2
+    echo "one-machine-systemd: a runner of GitHub's own passes; elsewhere set SESSION_DISPOSABLE_MACHINE=yes." >&2
     exit 2
 fi
 : "${NATS_IMAGE:?}" "${NGINX_IMAGE:?}" "${KMS_IMAGE:?}" "${KEYCLOAK_IMAGE:?}"
@@ -371,7 +371,9 @@ if [ -n "$waiter" ] && ! timeout 200 sudo systemctl enable --now "$waiter"; then
 fi
 sudo systemctl daemon-reload
 units_verified session.service session-mint.service session-keys.service session-mint-keys.service
-grep -q time-sync.target <<<"$(prop session-mint.timer After)" || fail "the mint timer does not come after time-sync.target"
+for u in session-keys.service session-mint-keys.service; do
+    grep -qw time-sync.target <<<"$(prop "$u" After)" || fail "$u does not come after time-sync.target"
+done
 
 sudo systemctl start session-mint.service || fail "mint at the key service"
 sudo systemctl start session.service session-mint.timer

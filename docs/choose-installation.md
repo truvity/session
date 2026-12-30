@@ -70,7 +70,7 @@ What the state rests on:
 The store has no backup to restore, and needs none. **Do not restore an old copy:** it brings back sessions that were signed out and signing pairs that were revoked. The way back is an empty store:
 
 - everybody signs in again;
-- `session mint` makes new signing pairs. The issuer and your apps follow them by themselves when they read `/_session/jwks`. Keycloak reads it again when it meets a new key, but not within 10 seconds of the last time: a sign-in just after the start can be refused once, and works a moment later;
+- `session mint` makes new signing pairs. The issuer and your apps follow them by themselves when they read `/_session/jwks`. Keycloak reads it again when it meets a new key, but not within 10 seconds of the last time: a sign-in before that is refused (502), and works after it;
 - pseudonyms in audit records are new from then on.
 
 The root and the wrapping key are not in the store, and stay as they are. Without the root no pair can be opened, and without the wrapping key no session: then empty the store too.

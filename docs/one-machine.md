@@ -431,10 +431,11 @@ Two jobs of CI. `just test-one-machine`:
 
 They do **not** check:
 
-- a real boot or a power cut: the order of the units at a boot is not run;
+- a real boot or a power cut: the order of the units at a boot is not run, nor a restart of `session.service` after a failure;
 - a real key service, its rules or its tokens;
 - AWS KMS, its key policy, or `--key wrapping=awskms`: an emulator holds the root;
 - an audit writer behind NATS, or Envoy with these files;
-- the units of the [test machine](#a-test-machine-without-aws) under systemd.
+- the units of the [test machine](#a-test-machine-without-aws) under systemd;
+- the other command blocks, among them those for a lost database, the revoke after a theft and the wait for the clock.
 
 Try the first start on a test machine before you rely on it, and look at `journalctl -u session -u session-mint` for a refusal by the sandbox.
