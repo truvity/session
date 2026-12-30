@@ -3,7 +3,7 @@
 What changed in session, newest first. What is built and what is not is in the
 [design](docs/design.md#16-status-and-next-steps).
 
-## Unreleased
+## v0.15.0 - 2026-12-30
 
 - **atoom 0.42.0, security fix, please update.** Not breaking: no flag, right or value of the charts changes. What a deployment must do, one of two:
   - Update all instances that share a store in one go. An ordinary rolling update is one go: stop nothing first, and do not stop half way. Wait until the last old instance is gone. Then run `session data-keys rotate` once, and look for `finished=yes` in each `rotated` line.
