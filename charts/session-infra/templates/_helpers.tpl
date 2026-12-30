@@ -19,6 +19,9 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- define "session-infra.makesTable" -}}{{ if and (eq .Values.store.type "dynamodb") .Values.store.dynamodb.create }}true{{ end }}{{- end }}
 {{- define "session-infra.makesAws" -}}{{ if or (include "session-infra.makesTable" .) .Values.aws.roles.create .Values.aws.keys.create }}true{{ end }}{{- end }}
 
+{{/* Whether session's data keys lie under the root (session.dataKeys): "true" or "false". */}}
+{{- define "session-infra.underRoot" -}}{{ eq (toString .Values.session.dataKeys) "under-root" }}{{- end }}
+
 {{/* The alias session looks for (its defaults): root or wrapping. */}}
 {{- define "session-infra.alias" -}}
 alias/{{ .root.Values.session.kmsAliasPrefix }}/{{ .root.Values.session.installation }}/{{ .slot }}
@@ -56,6 +59,8 @@ services.k8s.aws/region: {{ .Values.aws.region }}
 {{- $d := $v.store.dynamodb }}
 {{- $pg := $v.store.postgres }}
 {{- $k := $v.aws.keys }}
+{{- $underRoot := eq (include "session-infra.underRoot" .) "true" }}
+{{- if and $underRoot (or $k.wrapping.key $k.wrapping.policy) }}{{ fail "session.dataKeys=under-root has no wrapping key: leave aws.keys.wrapping.key and aws.keys.wrapping.policy empty (a key that exists stays as it is)" }}{{ end }}
 {{- if and $d.create (ne $v.store.type "dynamodb") }}{{ fail "store.dynamodb.create=true needs store.type=dynamodb" }}{{ end }}
 {{- if not (or (eq $v.store.type "postgres") (include "session-infra.makesAws" .)) }}{{ fail "nothing to make: set store.type=postgres, or store.type=dynamodb with store.dynamodb.create=true, or aws.roles.create=true, or aws.keys.create=true" }}{{ end }}
 {{- if and (eq $v.store.type "dynamodb") (not $d.table) }}{{ fail "store.dynamodb.table is required: the table's name" }}{{ end }}
@@ -83,7 +88,7 @@ services.k8s.aws/region: {{ .Values.aws.region }}
 {{- if or (not $v.session.serviceAccount) (not $v.session.mintServiceAccount) (eq $v.session.serviceAccount $v.session.mintServiceAccount) }}{{ fail "session.serviceAccount and session.mintServiceAccount must be two names: the server and the minter need identities of their own" }}{{ end }}
 {{- if not $k.create }}
 {{- if not $k.root.key }}{{ fail "aws.keys.root.key is required with aws.roles.create=true and aws.keys.create=false: the ARN or the alias of the root key" }}{{ end }}
-{{- if and $k.wrapping.enabled (not $k.wrapping.key) }}{{ fail "aws.keys.wrapping.key is required with aws.roles.create=true and aws.keys.create=false: the ARN or the alias of the wrapping key (or aws.keys.wrapping.enabled=false when it is not on KMS)" }}{{ end }}
+{{- if and (not $underRoot) $k.wrapping.enabled (not $k.wrapping.key) }}{{ fail "aws.keys.wrapping.key is required with aws.roles.create=true and aws.keys.create=false: the ARN or the alias of the wrapping key (or aws.keys.wrapping.enabled=false when it is not on KMS)" }}{{ end }}
 {{- end }}
 {{- end }}
 {{- end }}

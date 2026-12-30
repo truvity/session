@@ -53,7 +53,7 @@ session seals what it keeps in the store, and makes its keyed hashes, with data 
 | `wrapped` (the default) | the root and the wrapping key | every installation, unchanged |
 | `under-root` | the root only: one key fewer to make, pay for and grant | an empty installation, or one whose sessions may be lost |
 
-An anchored site has its signing key in both modes. The charts have no value for this setting yet.
+An anchored site has its signing key in both modes. In the charts it is `keys.dataKeys` (`session`) and `session.dataKeys` (`session-infra`) ([install.md](install.md#data-keys-under-the-root)).
 
 With `under-root`, `--key wrapping=...` and `--wraps first-form` are refused, and every context under the root, the data keys' too, names the installation of `--root-installation`. **Two installations must not share both the root key and `--root-installation`:** their data keys would be interchangeable.
 

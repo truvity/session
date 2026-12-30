@@ -1,6 +1,7 @@
 {{- /*
 The two roles of session on AWS. The rights are what the code calls and no more:
   server: reads and writes the table; finds the root and opens pairs under it; agrees with the wrapping key; sends to the audit queue.
+          With session.dataKeys=under-root there is no wrapping key: it makes and opens data keys under the root (domain seal).
   minter: reads and replaces the ring items of the table; finds the root and makes pairs under it. No Decrypt, no wrapping key.
 A key's own policy decides too: docs/install.md, "The key policy".
 */}}
@@ -20,11 +21,15 @@ alias becomes "the keys of this account and region that carry this alias". Input
 {{- end }}
 {{- end }}
 
-{{- /* One KMS statement. Input: sid, actions, key (kmsKey's output, parsed), and context (the installation) for a call that carries one. */}}
+{{- /* One KMS statement. Input: sid, actions, key (kmsKey's output, parsed), and context (the installation) for a call that carries one.
+The context is a signing pair's (domain token, its two purposes), or with `data` a data key's (domain seal): their purposes and
+scopes are several, and a later version of session may add one, so none is listed. */}}
 {{- define "session-infra.kmsStatement" -}}
 {{- $c := dict }}
 {{- if .context }}
-{{- $_ := set $c "StringEquals" (dict "kms:EncryptionContext:domain" "token" "kms:EncryptionContext:installation" .context "kms:EncryptionContext:purpose" (list "client-assertion" "identity-header")) }}
+{{- $equals := dict "kms:EncryptionContext:domain" (ternary "seal" "token" (hasKey . "data")) "kms:EncryptionContext:installation" .context }}
+{{- if not (hasKey . "data") }}{{ $_ := set $equals "kms:EncryptionContext:purpose" (list "client-assertion" "identity-header") }}{{ end }}
+{{- $_ := set $c "StringEquals" $equals }}
 {{- $_ := set $c "ForAllValues:StringEquals" (dict "kms:EncryptionContextKeys" (list "domain" "installation" "scope" "purpose" "generation")) }}
 {{- end }}
 {{- with .key.alias }}
@@ -54,8 +59,11 @@ alias becomes "the keys of this account and region that carry this alias". Input
 {{- end }}
 {{- $server = append $server (include "session-infra.kmsStatement" (dict "sid" "OpenPairs" "actions" (list "kms:Decrypt") "key" $rootArn "context" $v.session.rootInstallation) | fromJson) }}
 {{- $server = append $server (include "session-infra.kmsStatement" (dict "sid" "FindTheRoot" "actions" (list "kms:DescribeKey") "key" $rootArn) | fromJson) }}
+{{- if eq (include "session-infra.underRoot" .) "true" }}
+{{- /* The data keys, under the root. */}}
+{{- $server = append $server (include "session-infra.kmsStatement" (dict "sid" "DataKeys" "actions" (list "kms:Decrypt" "kms:GenerateDataKey") "key" $rootArn "context" $v.session.rootInstallation "data" true) | fromJson) }}
+{{- else if $k.wrapping.enabled }}
 {{- /* The wrapping key. DeriveSharedSecret carries no encryption context, so nothing here names the installation. */}}
-{{- if $k.wrapping.enabled }}
 {{- $wrappingKey := ternary (include "session-infra.alias" (dict "root" . "slot" "wrapping")) $k.wrapping.key $k.create }}
 {{- $server = append $server (include "session-infra.kmsStatement" (dict "sid" "WrapDataKeys" "actions" (list "kms:DescribeKey" "kms:GetPublicKey" "kms:DeriveSharedSecret") "key" (include "session-infra.kmsKey" (dict "root" . "key" $wrappingKey) | fromJson)) | fromJson) }}
 {{- end }}

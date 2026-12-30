@@ -135,6 +135,12 @@
         "rootInstallation": {
           "type": "string"
         },
+        "dataKeys": {
+          "enum": [
+            "wrapped",
+            "under-root"
+          ]
+        },
         "wrapping": {
           "enum": [
             "",

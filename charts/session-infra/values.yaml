@@ -20,6 +20,10 @@ session:
   # Its keys.rootInstallation, character for character: the roles may use the root under this name only. Required with
   # aws.roles.create.
   rootInstallation: ""
+  # Its keys.dataKeys, the same word. wrapped: the server uses a wrapping key too (aws.keys.wrapping). under-root: no wrapping
+  # key is made or granted, and the server may also make and open data keys under the root. A switch empties the store: with a
+  # running installation change this after its server is stopped (docs/key-rotation.md, "Where the data keys lie").
+  dataKeys: wrapped           # wrapped | under-root
   namespace: ""               # empty is the namespace of this release
   # Its two ServiceAccounts. These are the names it makes when its release is called `session`.
   serviceAccount: session
@@ -81,8 +85,10 @@ aws:
       # With create: true, the key policy (JSON). Empty when the key is made: KMS's default, the account's IAM decides. Emptied
       # later, it changes nothing: ACK leaves the last policy in force. To go back, write the default policy out.
       policy: ""
-    # The second key, which wraps session's data keys. A later release of session is expected to need the root alone; this
-    # block then goes away.
+    # With session.dataKeys: under-root, a policy of yours must also let the server's role make and open data keys under the root
+    # (docs/key-rotation.md).
+    # The second key, which wraps session's data keys. With session.dataKeys: under-root there is none: `key` and `policy` must
+    # be empty and `enabled` is not read. A wrapping key that this chart made stays, in the cluster and in AWS.
     wrapping:
       enabled: true           # false: the wrapping key is not on KMS (session's keys.wrapping is not awskms)
       key: ""                 # as root.key. session's chart finds this key by its alias alone (docs/install.md)

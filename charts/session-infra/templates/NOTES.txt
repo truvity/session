@@ -2,7 +2,8 @@
 {{- $k := $v.aws.keys }}
 {{- $kms := or $k.create $k.root.key }}
 {{- $defaultRoot := include "session-infra.alias" (dict "root" . "slot" "root") }}
-{{- $defaultWrapping := include "session-infra.alias" (dict "root" . "slot" "wrapping") -}}
+{{- $defaultWrapping := include "session-infra.alias" (dict "root" . "slot" "wrapping") }}
+{{- $underRoot := eq (include "session-infra.underRoot" .) "true" -}}
 {{ include "session-infra.fullname" . }} made what the values asked for. The operators do the rest: see that each object is ready.
 {{- if include "session-infra.makesAws" . }}
 
@@ -24,8 +25,12 @@ store: {type: dynamodb, dynamodb: {table: {{ regexReplaceAll "^arn:.*:table/" $v
 {{- else if eq $v.store.type "postgres" }}
 store: {type: postgres, postgres: {existingSecret: {{ include "session-infra.pgCluster" . }}-app, key: uri}}
 {{- end }}
-{{- if or $kms $v.session.rootInstallation }}
+{{- if or $kms $v.session.rootInstallation $underRoot }}
 keys:
+  {{- if $underRoot }}
+  dataKeys: under-root
+  wrapping: ""
+  {{- end }}
   {{- with $v.session.rootInstallation }}
   rootInstallation: {{ . | quote }}
   {{- end }}
@@ -33,7 +38,7 @@ keys:
   {{- if ne $v.session.kmsAliasPrefix "session" }}
   kmsAliasPrefix: {{ $v.session.kmsAliasPrefix }}
   {{- end }}
-  {{- if $k.wrapping.enabled }}
+  {{- if and $k.wrapping.enabled (not $underRoot) }}
   wrapping: awskms
   {{- end }}
   root: {driver: awskms{{ if and $k.root.key (ne $k.root.key $defaultRoot) }}, key: {{ $k.root.key | quote }}{{ end }}}
@@ -48,7 +53,7 @@ serviceAccount: {name: {{ $v.session.serviceAccount }}}
 mint: {serviceAccount: {name: {{ $v.session.mintServiceAccount }}}}
 {{- end }}
 # session values: end
-{{- if and $k.wrapping.enabled $k.wrapping.key (ne $k.wrapping.key $defaultWrapping) }}
+{{- if and (not $underRoot) $k.wrapping.enabled $k.wrapping.key (ne $k.wrapping.key $defaultWrapping) }}
 
 The chart `session` finds the wrapping key by its alias alone. {{ $k.wrapping.key }} must carry the alias {{ if $v.session.installation }}{{ $defaultWrapping }}{{ else }}alias/{{ $v.session.kmsAliasPrefix }}/<installation>/wrapping{{ end }}.
 {{- end }}
