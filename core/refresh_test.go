@@ -195,26 +195,31 @@ func TestWaitingChecksDoNotRefreshOneAfterAnother(t *testing.T) {
 // The issuer's call has the whole exchange timeout, however little its caller has left.
 func TestTheRefreshCallHasItsOwnTime(t *testing.T) {
 	iss := &fakeIssuer{}
-	e := newEnv(t, "storetest", everyRoute(iss))
+	// An exchange timeout far above what the caller has: the call's time says which of the two it was given.
+	e := newEnv(t, "storetest", everyRoute(iss), func(o *core.Options) { o.Rules.ExchangeTimeout = time.Hour })
 	id := e.signInWith(t, e.clock.Now(), "refresh-token")
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	e.core.Check(ctx, req("GET", "/app", "Cookie", e.cookie(id)))
 	iss.mu.Lock()
 	defer iss.mu.Unlock()
-	if iss.refLeft < time.Second {
+	if iss.refLeft < 30*time.Minute {
 		t.Fatalf("the refresh had %v", iss.refLeft)
 	}
 }
 
 // A caller that goes away does not lose a rotated refresh token: the refresh that has begun is stored.
 func TestARefreshIsStoredWhenTheCallerGoesAway(t *testing.T) {
-	iss := &fakeIssuer{slowRef: 100 * time.Millisecond}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// The caller goes away when the issuer has the refresh, not before: until then no token is rotated.
+	iss := &fakeIssuer{onRefresh: cancel}
 	e := newEnv(t, "storetest", everyRoute(iss))
 	id := e.signInWith(t, e.clock.Now(), "refresh-token")
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
 	e.core.Check(ctx, req("GET", "/app", "Cookie", e.cookie(id)))
+	if iss.refreshes.Load() != 1 || ctx.Err() == nil {
+		t.Fatalf("%d refreshes, the caller: %v", iss.refreshes.Load(), ctx.Err())
+	}
 	s, err := e.core.Load(context.Background(), id)
 	if err != nil || s.RefreshToken != "refresh-token-rotated" {
 		t.Fatalf("the rotated refresh token was not stored: %v %v", s, err)

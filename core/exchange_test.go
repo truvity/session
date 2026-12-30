@@ -38,6 +38,7 @@ type fakeIssuer struct {
 	n         atomic.Int64
 	idToken   string // the ID token of every refresh
 	verified  bool   // what the client's verifier said of it
+	onRefresh func() // runs when a refresh has arrived, before it is answered
 }
 
 func (f *fakeIssuer) Exchange(ctx context.Context, subject, audience string) (core.Token, error) {
@@ -68,8 +69,15 @@ func (f *fakeIssuer) Refresh(ctx context.Context, rt string) (core.Refreshed, er
 	if end, ok := ctx.Deadline(); ok {
 		f.refLeft = time.Until(end)
 	}
-	slow := f.slowRef
+	slow, arrived := f.slowRef, f.onRefresh
 	f.mu.Unlock()
+	if arrived != nil {
+		arrived()
+		// A call that ends with what arrived did gets no answer, as from a real issuer.
+		if err := ctx.Err(); err != nil {
+			return core.Refreshed{}, err
+		}
+	}
 	if slow > 0 {
 		time.Sleep(slow)
 	}
@@ -297,12 +305,12 @@ func TestAnIssuerOutageIs503(t *testing.T) {
 		t.Fatalf("down: %+v", d)
 	}
 	iss.mu.Lock()
-	iss.down, iss.delay = false, time.Second
+	// The issuer would answer in an hour: that the check answers at all says that the exchange timeout ended the call.
+	iss.down, iss.delay = false, time.Hour
 	iss.mu.Unlock()
-	start := time.Now()
 	d = e.core.Check(ctx, req("GET", "/api/billing/x", "Cookie", e.cookie(id)))
-	if d.Outcome != core.Unavailable || time.Since(start) > 800*time.Millisecond {
-		t.Fatalf("slow: %+v after %v", d, time.Since(start))
+	if d.Outcome != core.Unavailable {
+		t.Fatalf("slow: %+v", d)
 	}
 	if _, err := e.core.Load(ctx, id); err != nil {
 		t.Fatal("an outage ended the session")

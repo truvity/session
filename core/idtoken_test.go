@@ -31,7 +31,10 @@ const refreshAuthTime = 1_700_000_000
 func refreshWith(t *testing.T, verified bool, change func(map[string]any)) (e *env, d core.Decision, id, old, fresh string) {
 	t.Helper()
 	iss := &fakeIssuer{expiresIn: 5 * time.Minute, verified: verified}
-	e = newEnv(t, "storetest", withExchange(iss, &fakeSigner{}))
+	// Nothing here is about time: with the default timeouts a busy machine ends the sign-in of the setup, or the check.
+	e = newEnv(t, "storetest", withExchange(iss, &fakeSigner{}), func(o *core.Options) {
+		o.Rules.StoreTimeout, o.Rules.ExchangeTimeout = storeLimit, time.Minute
+	})
 	claims := map[string]any{"iss": "https://issuer.example.test", "sub": "alice", "aud": "session-docs",
 		"iat": e.clock.Now().Add(-time.Hour).Unix(), "auth_time": refreshAuthTime}
 	old = compactJWT(t, claims)

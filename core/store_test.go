@@ -342,10 +342,13 @@ func TestDeleteWithinIsBoundedByItsContextAlone(t *testing.T) {
 	e := newEnv(t, "storetest")
 	id := e.signIn(t, "alice", "sid-1")
 	hurried := e.withStoreTimeout(t, time.Millisecond)
-	e.mem.Delay.Store(int64(50 * time.Millisecond))
+	// A store that does not answer: only the store timeout can end this.
+	e.mem.Delay.Store(int64(time.Hour))
 	if err := hurried.Delete(context.Background(), id); err == nil {
 		t.Fatal("Delete was not bounded by the store timeout")
 	}
+	// A store that answers, though later than the store timeout.
+	e.mem.Delay.Store(int64(50 * time.Millisecond))
 	if err := hurried.DeleteWithin(context.Background(), id); err != nil {
 		t.Fatal(err)
 	}
