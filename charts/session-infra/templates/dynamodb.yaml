@@ -1,0 +1,31 @@
+{{- include "session-infra.validate" . }}
+{{- if include "session-infra.makesTable" . }}
+{{- $d := .Values.store.dynamodb }}
+# The layout is atoom's (store/dynamodb, docs/layout.md): two binary keys, no index, the expiry in `ttl`.
+# No point-in-time recovery: a table that is lost means that everybody signs in again and `session mint` makes new pairs.
+apiVersion: dynamodb.services.k8s.aws/v1alpha1
+kind: Table
+metadata:
+  name: {{ include "session-infra.fullname" . }}
+  labels: {{- include "session-infra.labels" . | nindent 4 }}
+  annotations:
+    {{- include "session-infra.keep" . | nindent 4 }}
+    {{- if $d.adopt }}
+    services.k8s.aws/adoption-policy: adopt-or-create
+    services.k8s.aws/adoption-fields: {{ dict "tableName" $d.table | toJson | quote }}
+    {{- end }}
+spec:
+  tableName: {{ $d.table }}
+  attributeDefinitions:
+    - {attributeName: pk, attributeType: B}
+    - {attributeName: sk, attributeType: B}
+  keySchema:
+    - {attributeName: pk, keyType: HASH}
+    - {attributeName: sk, keyType: RANGE}
+  billingMode: PAY_PER_REQUEST
+  timeToLive: {attributeName: ttl, enabled: true}
+  deletionProtectionEnabled: {{ $d.deletionProtection }}
+  {{- with .Values.aws.tags }}
+  tags: {{- include "session-infra.tags" (dict "tags" . "keyField" "key" "valueField" "value") | nindent 4 }}
+  {{- end }}
+{{- end }}

@@ -1,0 +1,6 @@
+# PostgreSQL, and nothing in AWS: the root key is in a key driver over a socket.
+session: {installation: docs}
+store:
+  type: postgres
+  postgres:
+    storage: {size: 10Gi, storageClass: fast}

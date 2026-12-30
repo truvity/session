@@ -108,6 +108,113 @@ Start `serve` on the UTC day of the first `mint` ([key-rotation.md](key-rotation
 
 Where the server and the minting job are applied together, the server fails and restarts until the first mint has run. Do not wait for the next hourly run: start the job by hand.
 
+## Kubernetes with the charts: what must exist first
+
+The chart `session` takes the names of things that exist: a store, a root key, a wrapping key, and on AWS a role for each of its two ServiceAccounts. A second chart, `charts/session-infra`, can make them ([decision 0069](decisions/0069-a-chart-for-what-session-needs-around-it.md)). It is published beside the first as `oci://ghcr.io/truvity/charts/session-infra`, from the release after v0.12.0. The two do not depend on each other.
+
+| Switch | What it makes | The operator that must run in the cluster |
+| --- | --- | --- |
+| `store.type: postgres` | A PostgreSQL cluster and its Secret | [CloudNativePG](https://cloudnative-pg.io) |
+| `store.type: dynamodb` with `store.dynamodb.create` | The table | [ACK](https://aws-controllers-k8s.github.io/community/), `dynamodb-controller` |
+| `aws.roles.create` | The two roles and their EKS Pod Identity associations | ACK, `iam-controller` and `eks-controller`; the EKS Pod Identity agent |
+| `aws.keys.create` | The two KMS keys and their aliases | ACK, `kms-controller` |
+
+Everything is off by default, and any subset works: what this chart does not make, you name (`store.dynamodb.table`, `aws.keys.root.key`, `aws.keys.wrapping.key`), by name or ARN, a key also by its alias. **Why keep the roles and the keys outside: whoever controls this chart's ACK controller could change who may use the root key.** [charts/testdata/session-infra](../charts/testdata/session-infra) has an example of each combination, and [values.yaml](../charts/session-infra/values.yaml) says what each value is.
+
+Install it first. Its notes print the values to add to those of `session` (`helm get notes session-infra -n session` shows them again).
+
+### On AWS: KMS and DynamoDB
+
+```yaml
+# infra.yaml
+session:
+  installation: docs                      # session's `installation`, or the name of its one site
+  rootInstallation: devel/example-session-internal   # session's keys.rootInstallation, character for character
+store: {type: dynamodb, dynamodb: {create: true, table: session}}
+aws:
+  region: eu-example-1
+  accountId: "000000000000"               # quoted
+  clusterName: example                    # the EKS cluster
+  roles: {create: true}
+  keys: {create: true}
+```
+
+```sh
+helm upgrade --install session-infra oci://ghcr.io/truvity/charts/session-infra --version X.Y.Z --namespace session --create-namespace --values infra.yaml
+kubectl -n session wait --for=condition=ACK.ResourceSynced --timeout=10m tables.dynamodb.services.k8s.aws,keys.kms.services.k8s.aws,aliases.kms.services.k8s.aws,roles.iam.services.k8s.aws,podidentityassociations.eks.services.k8s.aws --all
+helm upgrade --install session oci://ghcr.io/truvity/charts/session --version X.Y.Z --namespace session --values values.yaml
+```
+
+with this in `values.yaml`, beside the site file, the audit transport and the proxy ([below](#kubernetes-with-the-chart)):
+
+```yaml
+store: {type: dynamodb, dynamodb: {table: session}}
+keys: {rootInstallation: devel/example-session-internal, wrapping: awskms, root: {driver: awskms}}
+extraEnv: [{name: AWS_REGION, value: eu-example-1}]
+```
+
+- **Helm replaces a list, it does not join two.** When your values already have an `extraEnv` (`SSL_CERT_FILE`, or `PGSSLMODE` and `PGSSLROOTCERT` for PostgreSQL), add the `AWS_REGION` entry to that list. The notes' values as a second `--values` file would drop yours without a word, and with it `verify-full`.
+- A pod gets its role when it starts: pods that were there before the associations need a `kubectl rollout restart`. A new alias can take KMS up to five minutes to honour in a policy, and until then the calls are refused.
+- **The key policy.** Without `aws.keys.root.policy` a key gets KMS's default policy: the account's IAM decides, and the two roles' own policies are enough. A key with a stricter policy, made here or elsewhere, must itself allow the two roles the calls of [key-rotation.md](key-rotation.md#what-the-deployment-provides). To take a policy back, write KMS's default policy out: ACK ignores a policy that was emptied and leaves the last one in force.
+- **Several installations may share a pair of keys.** The encryption context separates them on the root. Nothing separates them on the wrapping key. The chart `session` finds the wrapping key by its alias alone, so a shared one needs one more alias for each installation, `alias/session/<installation>/wrapping`. The root can be named instead: `keys.root.key`.
+- The roles do not cover an anchor client assertion (`--anchor-client-assertion`) or a site file in AppConfig: add a policy with `aws.roles.server.policyArns` and `aws.roles.minter.policyArns`. **Never give one role a policy that has the other one's call on the root.**
+
+### Without AWS: PostgreSQL
+
+```yaml
+# infra.yaml
+store:
+  type: postgres
+  postgres:
+    storage: {size: 5Gi, storageClass: ""}
+```
+
+```sh
+helm upgrade --install session-infra oci://ghcr.io/truvity/charts/session-infra --version X.Y.Z --namespace session --create-namespace --values infra.yaml
+kubectl -n session wait --for=condition=Ready --timeout=10m cluster.postgresql.cnpg.io/session-infra-db
+```
+
+and for `session`:
+
+```yaml
+store: {type: postgres, postgres: {existingSecret: session-infra-db-app, key: uri}}
+```
+
+**PostgreSQL holds the store, not the keys.** An installation without AWS still needs a root key: on AWS KMS after all, or in a key driver over a socket (`keys.root.driver: socket`), such as a self-hosted, hardware-backed key service. The software key driver of [the trial below](#a-trial-with-the-software-key-driver) is for trials only.
+
+- **TLS.** The operator's connection string names no `sslmode`. The connection is then encrypted, because the operator's servers offer TLS, but session does not check who answers, and would go on in clear text with a server that offers none. For `verify-full` add the operator's CA (`ca.crt` alone: the same Secret holds the CA's private key) to `extraVolumes`, `extraVolumeMounts` and `extraEnv`, beside what is there:
+
+  ```yaml
+  extraVolumes: [{name: postgres-ca, secret: {secretName: session-infra-db-ca, items: [{key: ca.crt, path: ca.crt}]}}]
+  extraVolumeMounts: [{name: postgres-ca, mountPath: /etc/postgres-ca, readOnly: true}]
+  extraEnv: [{name: PGSSLMODE, value: verify-full}, {name: PGSSLROOTCERT, value: /etc/postgres-ca/ca.crt}]
+  ```
+
+  session reads the CA when it starts, and the operator renews it in the last 7 of its 90 days. **With `verify-full`, restart session twice a week** (`kubectl -n session rollout restart deployment/session`), because a weekly restart can miss those 7 days by an hour. Or give the operator a longer `EXPIRING_CHECK_THRESHOLD`, such as 30 days, and restart every week. A pod that has only the old CA cannot open a new connection once that one has ended.
+- **Three instances, and a write waits for one replica** (`store.postgres.durability: required`). A sign-out that is answered and then lost in a failover would bring the session back, so only a replica that has every answered write takes over. With three instances the loss of one stops nothing. With two, writes stop until the second one is back; `preferred` goes on without it and may lose the last writes. One instance is for trials, with `durability: none`.
+- Put the instances on different nodes: `store.postgres.podAntiAffinity: required`.
+
+### What stays after an uninstall
+
+`helm uninstall` removes the roles and their associations, and leaves everything that holds data or a key: the table, the keys, their aliases and the PostgreSQL cluster. Installing again with the same release name and namespace takes the objects back. There is no backup: when a store is lost, everybody signs in again and `session mint` makes new pairs, and a restored copy would bring back sessions that were signed out.
+
+**Argo CD** takes Helm's `helm.sh/resource-policy: keep` as "do not delete with the application" only, and would still prune an object that is no longer rendered: after a change of `store.type`, of `clusterName` or of the release name. For the PostgreSQL cluster that means its volumes. The same objects therefore carry `argocd.argoproj.io/sync-options: Prune=false,Delete=false`. Argo CD then shows a left object as out of sync until you remove it by hand.
+
+When an ACK object is gone all the same, its AWS resource is still there (`deletion-policy: retain`), but ACK does not take it back by itself. The next sync makes a new `Table` object, which ACK refuses until `store.dynamodb.adopt: true`. **A new `Key` object makes a new key**, and its `Alias` is refused, because the old key still has that name: turn `aws.keys.create` off and name the old keys, or adopt them as below.
+
+To remove them by hand, for good:
+
+| What | How |
+| --- | --- |
+| The PostgreSQL cluster | `kubectl -n session delete cluster.postgresql.cnpg.io/session-infra-db`: this deletes its volumes too |
+| The table | Delete the `Table` object, which leaves the table in AWS (ACK's `deletion-policy: retain`). Then `aws dynamodb update-table --table-name session --no-deletion-protection-enabled` and `aws dynamodb delete-table --table-name session` |
+| A key | Delete the `Alias` and `Key` objects, which leaves both in AWS. Then `aws kms delete-alias` and `aws kms schedule-key-deletion` (7 to 30 days). Without the root no signing pair opens; without the wrapping key no session does |
+
+To take over what exists in AWS:
+
+- A table: `store.dynamodb.adopt: true` with its name. ACK then changes it to what the chart says, and it must have the chart's keys: `pk` and `sk`, both binary.
+- A key: name it in `aws.keys` and leave it where it is. To have ACK manage it, apply an object of your own, outside the chart, with ACK's [adoption annotations](https://aws-controllers-k8s.github.io/docs/guides/adoption/): `services.k8s.aws/adoption-policy: adopt`, `services.k8s.aws/adoption-fields: '{"keyID": "..."}'` and `services.k8s.aws/deletion-policy: retain`.
+
 ## Kubernetes with the chart
 
 The chart is published with each [release](https://github.com/truvity/session/releases) since v0.11.0, as `oci://ghcr.io/truvity/charts/session`. It carries the digest of its image.

@@ -1,0 +1,150 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "session-infra chart values",
+  "description": "Strict: a misspelled key fails the render.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "global": {"type": "object"},
+    "nameOverride": {"type": "string"},
+    "fullnameOverride": {"type": "string"},
+    "session": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "installation": {"type": "string", "pattern": "^[a-zA-Z0-9_-]*$"},
+        "kmsAliasPrefix": {"type": "string", "pattern": "^[a-zA-Z0-9_-]+(/[a-zA-Z0-9_-]+)*$"},
+        "rootInstallation": {
+          "description": "It goes into a policy condition, where a dollar sign starts a variable.",
+          "type": "string",
+          "pattern": "^[^*?$\\s]*$"
+        },
+        "namespace": {"type": "string", "pattern": "^([a-z0-9]([a-z0-9-]*[a-z0-9])?)?$"},
+        "serviceAccount": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"},
+        "mintServiceAccount": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"}
+      }
+    },
+    "store": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {"enum": ["dynamodb", "postgres", "none"]},
+        "dynamodb": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "create": {"type": "boolean"},
+            "table": {
+              "type": "string",
+              "pattern": "^([a-zA-Z0-9_.-]{3,255}|arn:aws[a-z-]*:dynamodb:[a-z0-9-]+:[0-9]{12}:table/[a-zA-Z0-9_.-]{3,255})?$"
+            },
+            "deletionProtection": {"type": "boolean"},
+            "adopt": {"type": "boolean"}
+          }
+        },
+        "postgres": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "clusterName": {"type": "string", "pattern": "^([a-z0-9]([a-z0-9-]*[a-z0-9])?)?$"},
+            "instances": {"type": "integer", "minimum": 1},
+            "durability": {"enum": ["required", "preferred", "none"]},
+            "imageName": {"type": "string"},
+            "database": {"type": "string", "pattern": "^[a-z_][a-z0-9_]*$"},
+            "owner": {"type": "string", "pattern": "^[a-z_][a-z0-9_]*$"},
+            "storage": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "size": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?(Mi|Gi|Ti|M|G|T)$"},
+                "storageClass": {"type": "string"}
+              }
+            },
+            "resources": {"type": "object"},
+            "podAntiAffinity": {"enum": ["preferred", "required"]}
+          }
+        }
+      }
+    },
+    "aws": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "region": {"type": "string", "pattern": "^([a-z]{2,4}(-[a-z]+)+-[0-9]+)?$"},
+        "accountId": {
+          "description": "A string: unquoted, YAML reads a number.",
+          "type": "string",
+          "pattern": "^([0-9]{12})?$"
+        },
+        "partition": {"type": "string", "pattern": "^aws(-[a-z]+)*$"},
+        "clusterName": {"type": "string", "pattern": "^([a-zA-Z0-9][a-zA-Z0-9_-]{0,99})?$"},
+        "tags": {"type": "object", "additionalProperties": {"type": "string"}},
+        "roles": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "create": {"type": "boolean"},
+            "permissionsBoundary": {"type": "string", "pattern": "^(arn:aws[a-z-]*:iam::([0-9]{12}|aws):policy/.+)?$"},
+            "server": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {"type": "string", "pattern": "^[a-zA-Z0-9+=,.@_-]*$"},
+                "auditQueueArn": {
+                  "type": "string",
+                  "pattern": "^(arn:aws[a-z-]*:sqs:[a-z0-9-]+:[0-9]{12}:[a-zA-Z0-9_-]+(\\.fifo)?)?$"
+                },
+                "policyArns": {
+                  "type": "array",
+                  "items": {"type": "string", "pattern": "^arn:aws[a-z-]*:iam::([0-9]{12}|aws):policy/.+$"}
+                }
+              }
+            },
+            "minter": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {"type": "string", "pattern": "^[a-zA-Z0-9+=,.@_-]*$"},
+                "policyArns": {
+                  "type": "array",
+                  "items": {"type": "string", "pattern": "^arn:aws[a-z-]*:iam::([0-9]{12}|aws):policy/.+$"}
+                }
+              }
+            }
+          }
+        },
+        "keys": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "create": {"type": "boolean"},
+            "root": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "key": {"$ref": "#/definitions/kmsKey"},
+                "policy": {"type": "string"}
+              }
+            },
+            "wrapping": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {"type": "boolean"},
+                "key": {"$ref": "#/definitions/kmsKey"},
+                "policy": {"type": "string"}
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "kmsKey": {
+      "description": "Empty, an alias, the ARN of a key or of an alias, or a key id.",
+      "type": "string",
+      "pattern": "^(alias/[a-zA-Z0-9/_-]+|arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:(key/(mrk-)?[a-f0-9-]+|alias/[a-zA-Z0-9/_-]+)|(mrk-)?[a-f0-9-]{32,36})?$"
+    }
+  }
+}

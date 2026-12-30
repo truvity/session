@@ -1,0 +1,13 @@
+apiVersion: v2
+name: session-infra
+description: What an installation of session needs around it, made from Kubernetes. A DynamoDB table, AWS roles and KMS keys through ACK, or PostgreSQL through CloudNativePG; each only when asked for.
+type: application
+# Both are the placeholder a release stamps.
+version: 0.0.0
+appVersion: "0.0.0"
+kubeVersion: ">=1.30.0-0"
+home: https://github.com/truvity/session
+sources:
+  - https://github.com/truvity/session
+# Nothing is on by default, and the chart runs nothing itself: it makes objects for operators you have installed
+# (ACK's controllers for dynamodb, iam, eks and kms, or CloudNativePG). docs/install.md, "Kubernetes with the charts".

@@ -1,0 +1,30 @@
+---
+# Source: session-infra/templates/dynamodb.yaml
+# The layout is atoom's (store/dynamodb, docs/layout.md): two binary keys, no index, the expiry in `ttl`.
+# No point-in-time recovery: a table that is lost means that everybody signs in again and `session mint` makes new pairs.
+apiVersion: dynamodb.services.k8s.aws/v1alpha1
+kind: Table
+metadata:
+  name: session-infra
+  labels:
+    app.kubernetes.io/name: session-infra
+    app.kubernetes.io/instance: session-infra
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: session-infra-0.0.0
+  annotations:
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    services.k8s.aws/deletion-policy: retain
+    services.k8s.aws/region: eu-example-1
+spec:
+  tableName: session
+  attributeDefinitions:
+    - {attributeName: pk, attributeType: B}
+    - {attributeName: sk, attributeType: B}
+  keySchema:
+    - {attributeName: pk, keyType: HASH}
+    - {attributeName: sk, keyType: RANGE}
+  billingMode: PAY_PER_REQUEST
+  timeToLive: {attributeName: ttl, enabled: true}
+  deletionProtectionEnabled: true

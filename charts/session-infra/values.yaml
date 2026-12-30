@@ -1,0 +1,89 @@
+# What session needs around it. Everything is off: turn on what this chart shall make, in any combination.
+#
+#   store.type: postgres             a CloudNativePG cluster
+#   store.dynamodb.create: true      a DynamoDB table (with store.type: dynamodb)
+#   aws.roles.create: true           the AWS roles of the server and of the minter, and their EKS Pod Identity associations
+#   aws.keys.create: true            the KMS keys and their aliases
+#
+# The table, the roles and the keys are three switches of their own: what this chart does not make, another program does, and you
+# name it here. charts/testdata/session-infra has an example of each combination; docs/install.md says what must exist first.
+
+nameOverride: ""
+fullnameOverride: ""
+
+# The installation of the chart `session` that this is for. The names here must be the ones it uses.
+session:
+  # Its `installation`, or its site's name when it has none. It names the keys: alias/<kmsAliasPrefix>/<installation>/root.
+  # Required with aws.keys.create.
+  installation: ""
+  kmsAliasPrefix: session     # its keys.kmsAliasPrefix
+  # Its keys.rootInstallation, character for character: the roles may use the root under this name only. Required with
+  # aws.roles.create.
+  rootInstallation: ""
+  namespace: ""               # empty is the namespace of this release
+  # Its two ServiceAccounts. These are the names it makes when its release is called `session`.
+  serviceAccount: session
+  mintServiceAccount: session-mint
+
+store:
+  type: none                  # dynamodb | postgres | none
+
+  dynamodb:
+    create: false             # make the table; needs ACK's dynamodb-controller
+    # The table's name. With create: false, the name or the ARN of a table made elsewhere, for the roles.
+    table: ""
+    deletionProtection: true  # DynamoDB refuses to delete the table until this is off
+    adopt: false              # true: a table of this name that exists is taken over, and changed to what this chart says
+
+  postgres:                   # used with store.type: postgres; needs the CloudNativePG operator
+    clusterName: ""           # empty is <fullname>-db. The Secret for session is <clusterName>-app
+    # Three: a write waits for one replica, so with three a lost instance stops nothing. With two, writes stop while either
+    # one is away. One instance is for trials, and needs durability: none.
+    instances: 3
+    # required: a write is answered when a replica has it too, and only a replica that has every such write takes over.
+    # preferred: the same while a replica is there, and no wait while none is. none: a failover may lose the last writes, and
+    # a lost write can bring a signed-out session back.
+    durability: required
+    imageName: ""             # empty is the operator's own default. Pin it: name:tag@sha256:...
+    database: session
+    owner: session
+    storage:
+      size: 5Gi
+      storageClass: ""        # empty is the cluster's default class
+    resources:
+      requests: {cpu: 100m, memory: 512Mi}
+      limits: {memory: 512Mi}
+    podAntiAffinity: preferred   # required: an instance waits rather than share a node with another
+
+aws:
+  region: ""                  # of the table, the keys and the EKS cluster. Required for everything made in AWS
+  accountId: ""               # twelve digits, quoted. Required with aws.roles.create
+  partition: aws
+  clusterName: ""             # the EKS cluster session runs in. Required with aws.roles.create
+  tags: {}                    # on the table, the roles, the associations and the keys
+
+  roles:
+    create: false             # needs ACK's iam-controller and eks-controller, and the EKS Pod Identity agent
+    permissionsBoundary: ""   # the ARN of a policy
+    server:                   # opens pairs under the root, never makes one
+      name: ""                # empty is <clusterName>-<namespace>-<serviceAccount>, 64 characters at most
+      auditQueueArn: ""       # the SQS queue of session's audit.transport: sqs
+      policyArns: []          # further managed policies, e.g. to read AppConfig
+    minter:                   # makes pairs under the root, never opens one
+      name: ""
+      policyArns: []
+
+  keys:
+    create: false             # needs ACK's kms-controller
+    root:
+      # With create: false, the root that the roles may use, made elsewhere: a key ARN, a key ID or an alias (alias/...).
+      key: ""
+      # With create: true, the key policy (JSON). Empty when the key is made: KMS's default, the account's IAM decides. Emptied
+      # later, it changes nothing: ACK leaves the last policy in force. To go back, write the default policy out.
+      policy: ""
+    # The second key, which wraps session's data keys. A later release of session is expected to need the root alone; this
+    # block then goes away.
+    wrapping:
+      enabled: true           # false: the wrapping key is not on KMS (session's keys.wrapping is not awskms)
+      key: ""                 # as root.key. session's chart finds this key by its alias alone (docs/install.md)
+      policy: ""              # as root.policy

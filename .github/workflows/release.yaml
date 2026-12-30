@@ -2,7 +2,8 @@
 #
 # The shared workflow builds and pushes ghcr.io/truvity/session, session-echo and session-signin as X.Y.Z (.goreleaser.yaml),
 # makes the GitHub release (the executables, the one-machine archives, the Lambda zips, SHA256SUMS), then packages
-# charts/session with the digest of the image it just pushed and pushes it to oci://ghcr.io/truvity/charts/session. Hosted runner, GHCR through the repository's own GITHUB_TOKEN.
+# charts/session with the digest of the image it just pushed, and charts/session-infra, which holds no image, both with the version of
+# the tag, and pushes them to oci://ghcr.io/truvity/charts. Hosted runner, GHCR through the repository's own GITHUB_TOKEN.
 name: Release
 
 on:
@@ -49,5 +50,5 @@ jobs:
       image-repo: ghcr.io/truvity
       chart-images: goreleaser
       require-image-digests: true
-      charts: '["session"]'
+      charts: '["session", "session-infra"]'
       chart-root: charts

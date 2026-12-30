@@ -117,6 +117,7 @@ The [design, section 16](docs/design.md#16-status-and-next-steps), lists what is
 | `internal/signin` | The sign-in handler: the sign-in page of a site of several issuers, login (PAR, PKCE, `private_key_jwt` through the key port) at the issuer chosen, callback, logout, back-channel logout, whoami, jwks; the JWT signer over the key port |
 | `internal/audit` | truvity/audit's emitter over atoom's transport port: session's action table, the pseudonyms, the transport client and a local driver of JSON lines, and the catalogue made from the table |
 | `charts/session` | the Helm chart of the service, published with a release as `oci://ghcr.io/truvity/charts/session` (decision 0067) |
+| `charts/session-infra` | the Helm chart of what the service needs around it, made by the operators of the cluster: a DynamoDB table or a PostgreSQL cluster, AWS roles, KMS keys (decision 0069) |
 | `deploy/audit/audit-catalogue.json` | session's committed audit catalogue for the release 0.0.0; `just check-catalogue` holds it to the table (decision 0036) |
 | `internal/kctest` | The test Keycloak: realms through the admin API, a browser at the login form |
 | `internal/envoy` | The Envoy adapters: gRPC (`envoy.service.auth.v3.Authorization`, preferred) and HTTP external authorisation |

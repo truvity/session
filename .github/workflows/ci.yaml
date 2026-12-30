@@ -196,6 +196,28 @@ jobs:
       - uses: truvity/ci-actions/setup-devbox@82e404675ef3f826755e2939d1072cddcd07ed26 # v3.9.0
       - run: devbox run -- just test-one-machine
 
+  # Both charts in a kind cluster of the job (decision 0069): CloudNativePG or ACK (against DynamoDB Local) makes the store, session of
+  # this tree runs on it, loses a pod (and, with PostgreSQL, the primary), and is uninstalled. The memory step of its hardening needs the
+  # node's swap off, as above.
+  charts-in-cluster:
+    name: the charts in a cluster (${{ matrix.store }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        store: [postgres, dynamodb]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: truvity/ci-actions/setup-devbox@82e404675ef3f826755e2939d1072cddcd07ed26 # v3.9.0
+      - name: Turn swap off
+        run: |
+          sudo swapoff -a
+          if [ -n "$(tail -n +2 /proc/swaps)" ]; then echo "swap is still on" >&2; exit 1; fi
+      - run: devbox run -- just test-chart-${{ matrix.store }}
+
   vuln:
     name: known vulnerabilities
     runs-on: ubuntu-24.04
@@ -210,7 +232,7 @@ jobs:
   check:
     name: check
     if: ${{ always() }}
-    needs: [lint, chart, snapshot, test, integration, postgres, conformance, oidf, socket-drivers, stack, lambda, one-machine, vuln]
+    needs: [lint, chart, snapshot, test, integration, postgres, conformance, oidf, socket-drivers, stack, lambda, one-machine, charts-in-cluster, vuln]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

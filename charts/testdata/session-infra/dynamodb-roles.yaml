@@ -1,0 +1,15 @@
+# The table and the roles; the two keys are made elsewhere and named by ARN.
+session: {installation: docs, rootInstallation: devel/example-session-internal}
+store: {type: dynamodb, dynamodb: {create: true, table: session}}
+aws:
+  region: eu-example-1
+  accountId: "000000000000"
+  clusterName: example
+  tags: {environment: devel, owner: docs}
+  roles:
+    create: true
+    permissionsBoundary: arn:aws:iam::000000000000:policy/boundary
+    server: {auditQueueArn: "arn:aws:sqs:eu-example-1:000000000000:audit.fifo"}
+  keys:
+    root: {key: "arn:aws:kms:eu-example-1:000000000000:key/00000000-0000-4000-8000-000000000001"}
+    wrapping: {key: "arn:aws:kms:eu-example-1:000000000000:key/00000000-0000-4000-8000-000000000002"}

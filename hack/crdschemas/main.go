@@ -24,12 +24,19 @@ import (
 
 const (
 	dir                = "charts/testdata/crds"
+	ack                = "https://raw.githubusercontent.com/aws-controllers-k8s/"
 	prometheusOperator = "https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/v0.96.0/"
 )
 
 var pins = []struct{ url, sha256, version string }{
 	{prometheusOperator + "example/prometheus-operator-crd/monitoring.coreos.com_podmonitors.yaml", "c5c36f8972d1a4e61a1c24394c401fbb2b872698e7630268aff3dae9a303a86c", "v1"},
 	{prometheusOperator + "example/prometheus-operator-crd/monitoring.coreos.com_prometheusrules.yaml", "775f47be1659f21f355b356c118a077ea10802eecb766991d02affdf6d5cc8ef", "v1"},
+	{ack + "dynamodb-controller/v1.17.1/config/crd/bases/dynamodb.services.k8s.aws_tables.yaml", "e2c733205c7ecfa81a8eeef7194f4e715fd778e80e89fdce9c3cbce824a79eb0", "v1alpha1"},
+	{ack + "iam-controller/v1.14.0/config/crd/bases/iam.services.k8s.aws_roles.yaml", "60a4abf1a8832c315343e1c18e52337b7e7dc30256e4a1d8165c7c782daf2f77", "v1alpha1"},
+	{ack + "eks-controller/v1.29.2/config/crd/bases/eks.services.k8s.aws_podidentityassociations.yaml", "4ce1a47ebcd79fe26e6481412d8df7dc60140dbd4d81f983f9f27b805b91c597", "v1alpha1"},
+	{ack + "kms-controller/v1.9.0/config/crd/bases/kms.services.k8s.aws_keys.yaml", "f139883f3211ddc1651d4e774007fb298e2e2796c825d861cbe83eb8f314f5f0", "v1alpha1"},
+	{ack + "kms-controller/v1.9.0/config/crd/bases/kms.services.k8s.aws_aliases.yaml", "9d4e27823ca41c09864c1abb220747df369d701e87ff99f11f2e15a75e46aa96", "v1alpha1"},
+	{"https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/v1.31.0/config/crd/bases/postgresql.cnpg.io_clusters.yaml", "c52d637d96fde0a1b5169b7da322b01fdf2e1530c9446b64c601a579c4a36fce", "v1"},
 	{prometheusOperator + "LICENSE", "d944a57b4a9807adbf98cf93ebe7b30e70b43d4742dda15640b86d099a7f65f3", ""},
 }
 
