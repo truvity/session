@@ -18,7 +18,7 @@ The two choices do not depend on each other.
 | | Take it when |
 | --- | --- |
 | AWS KMS | Always, for production today. The key never leaves KMS. It works with either store, and from outside AWS too. There, give `serve` and `mint` separate credentials: the chart's top-level `extraEnv` goes to both, so credentials in it would give both the same identity |
-| A key driver over a socket | You have a driver, a process of its own beside session, that keeps a root safely. session is tested with one driver only, the software key driver of atoom (the library that session's stores and keys are built on), and that one is **for development**: its root is a plain file |
+| A key driver over a socket | You have a driver, a process of its own beside session, that keeps a root safely. session is tested with two drivers of atoom (the library that session's stores and keys are built on): the software key driver, which is **for development** (its root is a plain file), and the key service driver, for a self-hosted key service, **not production ready** |
 
 There is a second key, the wrapping key, which protects the data in the store. It goes on KMS beside the root, or in a file ([key-rotation.md](key-rotation.md#what-the-deployment-provides)). A new installation can do without it: with `--data-keys under-root` (`keys.dataKeys` in the chart) the data is protected under the root, one key fewer to make, pay for and grant ([where the data keys lie](key-rotation.md#where-the-data-keys-lie)).
 
@@ -35,6 +35,7 @@ Every shape also needs a gateway that asks session about each request, a client 
 | Kubernetes with a key driver of yours | A driver that holds the root, a second one for `mint` | Either, or a store driver over a socket | Over a socket | The chart, [sidecars](install.md#kubernetes-with-the-chart) | **Not production ready.** The sockets are tested in CI, with the software key driver |
 | Kubernetes with a self-hosted key service | A service that offers atoom's seal contract, and the image of atoom's driver for it | Either | At the service | The chart, [key-service](../examples/kubernetes/README.md#a-key-service) | **Not production ready.** Tested against a stand-in; the `wrapped` and the `under-root` form each ran once, with one site and two replicas, against a real key service in a test cluster |
 | One machine | Linux with systemd 250, PostgreSQL, a network path to KMS | PostgreSQL | AWS KMS | [one-machine.md](one-machine.md) | **PostgreSQL tested in CI, KMS with an emulator only.** Not tested under systemd |
+| One machine with a self-hosted key service | Linux with systemd 250, PostgreSQL, a key service on another machine, an identity token from a file that you provide | PostgreSQL | At the service | [one-machine.md](one-machine.md#the-root-at-a-self-hosted-key-service) | **Not production ready.** Tested in CI against a stand-in, in containers. Never run under systemd, or against a real service in this shape |
 | AWS Lambda | An API Gateway, a scheduler that runs `session mint` | DynamoDB | AWS KMS | [lambda.md](lambda.md) | **Not production ready.** Tested with emulators only, never run on AWS Lambda |
 | Trial in a cluster | One node, an issuer | One PostgreSQL pod | A file | The chart, [trial](../examples/kubernetes/README.md#the-trial) | **For development only** |
 | Trial on your computer | An issuer | Memory | A file | [`session serve`](install.md#a-developers-local-run) | **For development only** |
@@ -74,10 +75,10 @@ A `serve` that keeps running when its store is replaced signs people in again af
 | Trial in a cluster | As Kubernetes | Delete the `postgres` pod |
 | Trial on your computer | Start it again: the memory store is lost at every stop, and it needs no `mint` | |
 
-`just test-shapes` takes the four steps for the three chart examples and signs a person in again. `just test-one-machine`, a job of CI, stops `serve`, empties the database and deletes the wrapping key: `serve` then does not start, and after `mint` it does. It signs nobody in.
+`just test-shapes` takes the four steps for the three chart examples and signs a person in again. `just test-one-machine`, a job of CI, stops `serve`, empties the database and deletes the wrapping key (AWS KMS form): `serve` then does not start, and after `mint` it does. It signs nobody in.
 
 ## Not supported yet
 
 - **OpenBao as the only key store.** It has no operation for the wrapping key, which is a key agreement (ECDH on P-384).
-- **One machine without a cloud KMS, safe for production.** On such a machine the root is a plain file today ([one-machine.md](one-machine.md#choose-the-root-first)).
-- **A self-hosted key service backed by hardware**, as the place of the root. The socket is there; no driver for it is tested with session.
+- **One machine without a cloud KMS, safe for production.** On such a machine something that opens the root is a plain file today: the root itself, or the identity token for a self-hosted key service ([one-machine.md](one-machine.md#choose-the-root-first)).
+- **A self-hosted key service, safe for production.** atoom's driver for one is tested with session against a stand-in; how it ran against a real service is in the table above (Kubernetes with a self-hosted key service). Whether a service keeps its keys in hardware is the service's matter, and nothing here tests it.

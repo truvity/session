@@ -5,6 +5,7 @@ What changed in session, newest first. What is built and what is not is in the
 
 ## Unreleased
 
+- One machine with systemd and PostgreSQL, **without a cloud**: the root and the data keys (`--data-keys under-root`) at a self-hosted key service, with an identity token from a file that the operator provides ([one-machine.md](docs/one-machine.md#the-root-at-a-self-hosted-key-service), files in `deploy/one-machine/key-service/`). **Not production ready**: the token is a plain file, and the units have never run under systemd. `just test-one-machine` runs their commands against the stand-in of `just test-key-service`. Not breaking: no flag, right or value changes, and the files of the other forms are unchanged.
 - `session mint` with the root on a key driver over a socket waits until the driver listens, at most 30 seconds, before it makes its one attempt for each ring ([decision 0076](docs/decisions/0076-the-minter-waits-for-its-socket-and-key-store-is-a-word.md), proposed). Before, on a loaded machine every attempt of a `mint` job could end before the sidecar listened, without the sidecar's reason. Not breaking; no new flag, right or value. What a deployment may notice:
   - A `mint` run whose driver never listens takes up to 30 seconds longer, and says `waiting for the key driver to listen on its socket`.
   - The charts are unchanged.

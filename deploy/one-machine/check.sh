@@ -3,11 +3,13 @@
 #
 # It proves: the units pass `systemd-analyze verify` and stay under an exposure score; and, in containers, the files of this
 # directory as they are: peer authentication of the two service users to PostgreSQL over its socket, the ExecStart lines with their
-# environment files, mint before serve, the nginx of examples/nginx in front, and the test-only key drivers with a state directory each.
+# environment files, mint before serve, the nginx of examples/nginx in front, the test-only key drivers with a state directory each,
+# and the key service form (key-service/): the built atom-key-service against the stand-in of `just test-key-service`, run as a
+# program, away and back.
 #
-# It does not prove: that the units run under systemd (the sandbox of the units is never applied here), AWS KMS and its key policy (an
-# emulator stands in, which enforces no grant), a sign-in (the issuer is two fixed answers; `just test-conformance` signs in),
-# the audit transport (--audit-stdout stands in) or Envoy (`just test-envoy`).
+# It does not prove: that the units run under systemd (the sandbox, the order and Restart= are never applied here), AWS KMS and its
+# key policy (an emulator stands in, which enforces no grant), a real key service, a sign-in (the issuer is two fixed answers;
+# `just test-conformance` signs in), the audit transport (--audit-stdout stands in) or Envoy (`just test-envoy`).
 set -euo pipefail
 : "${POSTGRES_IMAGE:?}" "${NGINX_IMAGE:?}" "${KMS_IMAGE:?}" "${CURL_IMAGE:?}" "${KEY_SOFTWARE_IMAGE:?}"
 
@@ -32,6 +34,9 @@ say() { echo "test-one-machine: $*"; }
 fail() { echo "test-one-machine: FAILED: $*" >&2; exit 1; }
 
 CGO_ENABLED=0 go build -o "$work/session" "$repo/cmd/session"
+# The key service form: atom's driver, of the version of go.mod, and the stand-in, which is a test of cmd/session.
+(cd "$repo" && CGO_ENABLED=0 go build -o "$work/atoom-key-service" atoom.id/key/service/cmd/service &&
+    CGO_ENABLED=0 go test -c -o "$work/standin" ./cmd/session)
 
 # --- The units, on this machine's systemd-analyze. The programs they name are not installed here, so copies name ones that exist.
 mkdir "$work/units"
@@ -49,7 +54,15 @@ verify
 mv "$work/dropin-serve" "$work/units/session.service.d"
 mv "$work/dropin-mint" "$work/units/session-mint.service.d"
 verify ./session-lab-keys.service ./session-lab-mint-keys.service
-for u in "$here"/systemd/*.service "$here"/lab/*.service; do
+# The key service form, with its own drop-ins in place of the lab's.
+mkdir "$work/units-ks"
+cp -r "$here"/systemd/. "$here"/key-service/session-keys.service "$here"/key-service/session-mint-keys.service \
+    "$here"/key-service/session.service.d "$here"/key-service/session-mint.service.d "$work/units-ks/"
+find "$work/units-ks" -type f -exec sed -i "s#/usr/local/bin/session\b#$work/session#; s#/usr/local/bin/atoom-key-service#$work/atoom-key-service#" {} +
+(cd "$work/units-ks" && systemd-analyze verify --man=no ./session.service ./session-mint.service ./session-keys.service ./session-mint-keys.service) \
+    >"$work/verify-ks.log" 2>&1 || fail "systemd-analyze verify, the key service form"
+if grep -E '(^|[/ ])(session(-mint)?(-keys)?\.service|key-service\.conf)' "$work/verify-ks.log"; then fail "systemd-analyze verify warned, the key service form"; fi
+for u in "$here"/systemd/*.service "$here"/lab/*.service "$here"/key-service/*.service; do
     systemd-analyze security --offline=true --threshold=15 --no-pager "$u" >/dev/null || fail "$(basename "$u") is more exposed than 1.5"
 done
 say "units verified"
@@ -245,4 +258,89 @@ if docker run --rm --network none --user 990:990 --ulimit memlock=-1:-1 -v "$p-s
 fi
 grep -q 'declared purpose' "$work/shared.log" || fail "the shared directory was refused for another reason"
 say "test-only root: two drivers, each restarts on its own directory; the minter's refuses a shared one"
+
+# --- The root and the data keys at a self-hosted key service: the guide's files, the ExecStart lines of its units and drop-ins, the
+# stand-in as the service, and nothing of AWS. A schema of its own, so that the rings are new.
+ks="$here/key-service"
+mkdir "$work/standin-out"
+run standin --network "$net" --user "$(id -u):$(id -g)" -e SESSION_TEST_KEY_SERVICE_STANDIN=/out -v "$work/standin-out:/out" \
+    -v "$work/standin:/standin:ro" --entrypoint /standin "$POSTGRES_IMAGE" -test.run '^TestKeyServiceStandInProgram$' -test.timeout 0 -test.v
+for _ in $(seq 1 60); do [ -s "$work/standin-out/address" ] && break; sleep 0.5; done
+[ -s "$work/standin-out/address" ] || fail "the stand-in of the key service did not start"
+docker cp "$work/atoom-key-service" "$host:/usr/local/bin/atoom-key-service" >/dev/null
+block key-service-files
+docker cp "$work/standin-out/ca.pem" "$host:/etc/session/key-service/ca.pem" >/dev/null
+on "sed -i 's#^KEY_SERVICE_ADDRESS=.*#KEY_SERVICE_ADDRESS=$(cat "$work/standin-out/address")#
+      s#^KEY_SERVICE_SERVER_NAME=.*#KEY_SERVICE_SERVER_NAME=127.0.0.1#
+      s#=session-pairs/#=pairs/#; s#=session-data/#=data/#' /etc/session/key-service/key-service.env
+    cd /etc/session/key-service
+    chmod 644 ca.pem
+    printf 'server-token\n' >token-serve; chown session:session token-serve; chmod 400 token-serve
+    printf 'minter-token\n' >token-mint; chown session-mint:session-mint token-mint; chmod 400 token-mint
+    for r in serve mint; do session purposes --site app --data-keys under-root --root-for \$r 2>/dev/null | diff - purposes-\$r.json; done
+    mkdir -p /run/session-keys /run/session-mint-keys
+    chown session:session /run/session-keys; chown session-mint:session-mint /run/session-mint-keys
+    chmod 700 /run/session-keys /run/session-mint-keys
+    sed -i 's#--kms-endpoint http://127.0.0.1:4599##; s#--postgres-schema lab#--postgres-schema keyservice#' /etc/session/common.env
+    sed -i '/^AWS_/d' /etc/session/serve.env /etc/session/mint.env"
+
+# The ExecStart line of a driver unit, with the environment file of the units.
+driver_cmd() { # USER UNIT
+    printf 'set -a; . /etc/session/key-service/key-service.env; set +a; set -f; exec gosu %s %s' "$1" "$(exec_line "$ks/$2")"
+}
+serve_driver=$(driver_cmd session session-keys.service)
+mint_driver=$(driver_cmd session-mint session-mint-keys.service)
+start_driver() { # NAME COMMAND
+    docker exec "$host" sh -c "echo \$\$ >/tmp/$1.pid; $2" >"$work/$1.log" 2>&1 &
+}
+listens() { # NAME SOCKET-DIRECTORY USER
+    # The log comes through docker and may be behind the socket: wait for both.
+    for _ in $(seq 1 60); do
+        on "test -S /run/$2/key.sock" 2>/dev/null && grep -q 'process hardened' "$work/$1.log" && break
+        sleep 0.5
+    done
+    [ "$(on "stat -c '%a %U' /run/$2/key.sock")" = "600 $3" ] || { cat "$work/$1.log"; fail "the socket of the driver $1 is not the user's own, mode 0600"; }
+    grep -q 'process hardened' "$work/$1.log" || fail "the driver $1 did not say that it is hardened"
+}
+key_flags='--root-key socket --data-keys under-root --key-socket /run/session-keys/key.sock'
+ks_serve=$(command_of session serve.env "$(exec_line "$ks/session.service.d/key-service.conf")")
+ks_mint=$(command_of session-mint mint.env "$(exec_line "$ks/session-mint.service.d/key-service.conf")")
+ks_ring() { # ARGUMENTS
+    on "$(command_of session serve.env "/usr/local/bin/session ring $1 \$SESSION_FLAGS \$SESSION_SERVE_FLAGS $key_flags")"
+}
+
+start_driver keys-serve "$serve_driver"
+start_driver keys-mint "$mint_driver"
+listens keys-serve session-keys session
+listens keys-mint session-mint-keys session-mint
+docker exec "$host" sh -c "$ks_mint" >"$work/ks-mint.log" 2>&1 || fail "mint at the key service"
+grep -q '^minted site=app' "$work/ks-mint.log" || fail "mint at the key service made nothing"
+start_serve "$ks_serve" "$work/ks-serve.log"
+front
+ks_ring show >"$work/ks-ring.log" 2>&1 || fail "ring show at the key service"
+grep -q 'active' "$work/ks-ring.log" || fail "ring show at the key service has no active key"
+say "key service: both drivers listen, mint and serve work at it, ring show"
+
+# Away, as after a power cut: a driver that starts ends with 75 (its unit starts it again), a serve that starts waits for its
+# key store; then back, and both go on by themselves.
+stop_serve
+on 'kill "$(cat /tmp/keys-mint.pid)"'
+docker kill -s USR1 "$p-standin" >/dev/null
+sleep 1
+status=0
+timeout 60 docker exec "$host" sh -c "$mint_driver" >"$work/away.log" 2>&1 || status=$?
+[ "$status" -eq 75 ] || { cat "$work/away.log"; fail "a driver that starts without the key service ended with $status, not 75"; }
+start_serve "$ks_serve" "$work/ks-waits.log"
+sleep 5
+if client -f -o /dev/null http://127.0.0.1:9090/healthz; then fail "serve answered while the key service was away"; fi
+docker kill -s USR2 "$p-standin" >/dev/null
+front
+start_driver keys-mint "$mint_driver"
+listens keys-mint session-mint-keys session-mint
+kid=$(grep identity-header "$work/ks-ring.log" | grep -w active | tail -1 | awk '{print $NF}')
+ks_ring "revoke --purpose identity-header --kid $kid" >"$work/ks-revoke.log" 2>&1 || fail "ring revoke at the key service"
+docker exec "$host" sh -c "$ks_mint" >"$work/ks-mint2.log" 2>&1 || fail "mint after the key service came back"
+grep -q '^minted site=app purpose=identity-header' "$work/ks-mint2.log" || fail "mint after the key service came back made nothing"
+stop_serve
+say "key service: away, a driver ends with 75 and serve waits; back, both go on"
 say "passed"
