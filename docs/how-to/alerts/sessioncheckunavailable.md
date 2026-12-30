@@ -65,7 +65,7 @@ The session store failed a read, or took longer than `storeTimeout`, or a sessio
 
 A store that was only away needs no more than that. A store that was emptied, replaced or restored from a copy does not repair itself: follow [when the store is lost](../../choose-installation.md#when-the-store-is-lost).
 
-Up to 0.14.1, `store` also means that the key store failed (read `key_store` below), or that a data key is gone from the store (`rotate` below). Up to 0.14.1 there is no `session data-keys rotate`.
+Up to 0.14.1, `store` also means that the key store failed (read `key_store` below), or that a data key is gone from the store (`rotate` below). Up to 0.14.1 there is no `session data-keys rotate`: for a data key that is gone, upgrade to a release that has the command, then follow [SessionDataKeyMissing](sessiondatakeymissing.md).
 
 #### key_store
 
