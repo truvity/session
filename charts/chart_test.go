@@ -18,7 +18,7 @@ import (
 // The digest a release would put in, made up so that the renders do not change from build to build.
 const digest = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
 
-var cases = []string{"dynamodb", "postgres", "socket"}
+var cases = []string{"dynamodb", "monitoring", "postgres", "socket"}
 
 func render(t *testing.T, values string, args ...string) (string, error) {
 	t.Helper()

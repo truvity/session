@@ -1,0 +1,28 @@
+# As tests.yaml, with monitoring.rules.unavailablePercent=10 and a label `job` that YAML would read as a mapping.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - name: more than a tenth of the checks, and less
+    interval: 1m
+    input_series:
+      - {series: 'session_site_up{namespace="session",job="scrape: session",pod="a",site="docs"}', values: 1x60}
+      - {series: 'session_checks_total{namespace="session",job="scrape: session",pod="a",site="docs",outcome="allow",reason=""}', values: 0+88x60}
+      - {series: 'session_checks_total{namespace="session",job="scrape: session",pod="a",site="docs",outcome="unavailable",reason="store"}', values: 0+12x60}
+      - {series: 'session_checks_total{namespace="session",job="scrape: session",pod="a",site="wiki",outcome="allow",reason=""}', values: 0+92x60}
+      - {series: 'session_checks_total{namespace="session",job="scrape: session",pod="a",site="wiki",outcome="unavailable",reason="store"}', values: 0+8x60}
+      - {series: 'kube_cronjob_created{namespace="session",cronjob="session-mint"}', values: 0x60}
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 40m
+        exp_samples: [{labels: 'ALERTS{alertname="SessionCheckUnavailable",alertstate="firing",severity="critical",namespace="session",site="docs",reason="store"}', value: 1}]
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: SessionCheckUnavailable
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: session, site: docs, reason: store}
+            exp_annotations:
+              summary: session answers 503 for the site docs (store)
+              description: >-
+                More than 10% of the checks of the site docs are answered 503 with the reason store. The runbook says what each reason
+                is. "identity", "exchange" and "refresh" are also how signing pairs show that ended or cannot be opened.
+              runbook_url: https://github.com/truvity/session/blob/master/docs/install.md#sessioncheckunavailable

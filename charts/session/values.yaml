@@ -154,10 +154,31 @@ networkPolicy:
   enabled: true
   # Who may reach the sign-in paths and the checks: the proxy. NetworkPolicy peers. Required while enabled.
   proxyFrom: []
-  metricsFrom: []        # who may scrape /metrics
+  # Who may scrape /metrics (port 9090): your Prometheus. Required while enabled with monitoring.podMonitor.enabled. E.g.
+  # [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}}]
+  metricsFrom: []
   egress:
     enabled: false       # DNS plus `rules`; you list the store, the key service, the issuers and audit
     rules: []
+
+# Objects of the Prometheus Operator (monitoring.coreos.com/v1), whose definitions the cluster must have. docs/install.md,
+# "Monitoring", says what each alert means and what to do.
+monitoring:
+  podMonitor:
+    enabled: false       # with the NetworkPolicy on, name the scraper in networkPolicy.metricsFrom
+    labels: {}           # e.g. the label by which your Prometheus selects PodMonitors
+    interval: 30s        # 1m or less with the rules on; empty is your Prometheus's own, which then must be that too
+  rules:                 # a PrometheusRule with the alerts
+    enabled: false
+    labels: {}           # e.g. the label by which your Prometheus selects rules
+    job: ""              # the label `job` of the series; empty is what the PodMonitor above gives, NAMESPACE/NAME
+    mint:                # the alert on `mint` reads kube-state-metrics; the servers have no metric of it
+      enabled: true      # false without kube-state-metrics: the alert then always fires. Watch `mint` in another way
+      maxAgeHours: 6     # since the last successful run; more than mint.schedule's interval, at most 22
+    unavailablePercent: 1   # SessionCheckUnavailable: the share of a site's checks answered 503 for one reason
+    # SessionItemsSkipped: how many skipped ring entries of a site are expected. 0 for a new installation; after the move, the
+    # number of kids that `session ring show` listed as dropped (docs/key-rotation.md).
+    skippedRingEntries: 0
 
 podDisruptionBudget:
   enabled: true
