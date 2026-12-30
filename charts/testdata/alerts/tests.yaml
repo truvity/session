@@ -106,6 +106,24 @@ tests:
     promql_expr_test:
       - {expr: 'ALERTS{alertstate="firing"}', eval_time: 40m, exp_samples: []}
 
+  # Nor does it hide a failure: 3% of the answered checks fail and 3% of the writes, but less than 1% of all with those that hung up.
+  - name: callers go away while the store fails
+    interval: 1m
+    input_series:
+      - {series: 'session_site_up{namespace="session",job="session/session",pod="a",site="docs"}', values: 1x60}
+      - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="docs",outcome="allow",reason=""}', values: 0+97x60}
+      - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="docs",outcome="unavailable",reason="store"}', values: 0+3x60}
+      - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="docs",outcome="unavailable",reason="gone"}', values: 0+900x60}
+      - {series: 'session_idle_refresh_failed_total{namespace="session",job="session/session",pod="a",site="docs"}', values: 0+3x60}
+      - {series: 'session_exchange_cache_write_failed_total{namespace="session",job="session/session",pod="a",site="docs"}', values: 0x60}
+      - {series: 'kube_cronjob_created{namespace="session",cronjob="session-mint"}', values: 0x60}
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 40m
+        exp_samples:
+          - {labels: 'ALERTS{alertname="SessionCheckUnavailable",alertstate="firing",severity="critical",namespace="session",site="docs",reason="store"}', value: 1}
+          - {labels: 'ALERTS{alertname="SessionStoreWriteFailed",alertstate="firing",severity="critical",namespace="session",site="docs"}', value: 1}
+
   - name: mint stops succeeding
     interval: 1m
     input_series:
