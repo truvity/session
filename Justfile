@@ -41,8 +41,12 @@ ack_dynamodb_image := "public.ecr.aws/aws-controllers-k8s/dynamodb-controller:1.
 default:
     @just --list
 
+# Where the images pinned from public.ecr.aws are pulled from. CI sets PUBLIC_ECR to a registry on the loopback that keeps them between
+# runs (public-ecr-cache). The digest of the pin is asked for and checked in both cases.
+public_ecr := env("PUBLIC_ECR", "public.ecr.aws")
+
 # AWS's base image of the runtime provided.al2023, which carries the runtime interface emulator (aws-lambda-rie).
-lambda_image := "public.ecr.aws/lambda/provided:al2023@sha256:4389209379db22f6caca72748d8cbfd86a470b5d0a9ff9efcdcf47198175edce"
+lambda_image := replace("public.ecr.aws/lambda/provided:al2023@sha256:4389209379db22f6caca72748d8cbfd86a470b5d0a9ff9efcdcf47198175edce", "public.ecr.aws", public_ecr)
 
 # Everything CI runs.
 check: lint check-catalogue check-atoom-images release-hold-test goreleaser-check chart build test test-dynamodb test-postgres test-nats test-keycloak test-sluis-v1 test-envoy test-nginx test-conformance test-oidf test-socket-drivers test-stack test-lambda test-one-machine test-chart-postgres test-chart-dynamodb snapshot vuln
@@ -177,6 +181,11 @@ test-stack:
     echo "test-stack: $summary"
     if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then echo "Sign-in stack: $summary" >>"$GITHUB_STEP_SUMMARY"; fi
 
+# A registry on the loopback that keeps in DIR the images of public.ecr.aws that SET needs (lambda or dynamodb), for CI
+# (hack/public-ecr-cache.sh). It prints the PUBLIC_ECR that makes the recipes use it, and stays until it is removed.
+public-ecr-cache set dir:
+    REGISTRY_IMAGE="{{ registry_image }}" bash hack/public-ecr-cache.sh start "{{ set }}" "{{ dir }}"
+
 # The zips of the Lambda functions (docs/lambda.md), for each architecture in OUT/<arch> (OUT is dist/lambda): session.zip, the function
 # (the binary and lambda/bootstrap), and web-adapter.zip, the layer of the sign-in function (the Lambda Web Adapter from the
 # image that lambda/web-adapter.image pins). The third zip, the configuration layer, is build-lambda-config. With
@@ -192,6 +201,7 @@ build-lambda version arches="arm64 amd64" out="dist/lambda" adapter="yes":
         out="$root/$arch"
         adapter=$(awk -v arch="$arch" '$1 == arch { print $2 }' lambda/web-adapter.image)
         [ -n "$adapter" ] || { echo "build-lambda: lambda/web-adapter.image has no image for $arch" >&2; exit 1; }
+        adapter="{{ public_ecr }}/${adapter#public.ecr.aws/}"
         task="$work/$arch/task" layer="$work/$arch/layer"
         mkdir -p "$out" "$task" "$layer/extensions"
         rm -f "$out/session.zip" "$out/web-adapter.zip"

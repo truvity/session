@@ -181,6 +181,17 @@ jobs:
         with:
           persist-credentials: false
       - uses: truvity/ci-actions/setup-devbox@82e404675ef3f826755e2939d1072cddcd07ed26 # v3.9.0
+      # public.ecr.aws refuses an address that pulled too much without an account, and runners share addresses. So what this job pulls
+      # from there is kept (hack/public-ecr-cache.sh), under a key of the pinned digests: a run on master fills it, and pull requests
+      # read it. An empty cache, or one that cannot be read or saved, only means that the images are pulled again.
+      - name: The key of the cache of public.ecr.aws
+        id: ecr
+        run: echo "key=$(bash hack/public-ecr-cache.sh key lambda)" >>"$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/public-ecr
+          key: public-ecr-lambda-${{ runner.arch }}-${{ steps.ecr.outputs.key }}
+      - run: devbox run -- just public-ecr-cache lambda "$RUNNER_TEMP/public-ecr"
       - run: devbox run -- just build-lambda 0.0.0-dev
       - run: devbox run -- just test-lambda
 
@@ -216,6 +227,18 @@ jobs:
         run: |
           sudo swapoff -a
           if [ -n "$(tail -n +2 /proc/swaps)" ]; then echo "swap is still on" >&2; exit 1; fi
+      # ACK's chart and controller come from public.ecr.aws: kept as in the job `lambda`, in a cache of their own.
+      - name: The key of the cache of public.ecr.aws
+        if: matrix.store == 'dynamodb'
+        id: ecr
+        run: echo "key=$(bash hack/public-ecr-cache.sh key dynamodb)" >>"$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.store == 'dynamodb'
+        with:
+          path: ${{ runner.temp }}/public-ecr
+          key: public-ecr-dynamodb-${{ runner.arch }}-${{ steps.ecr.outputs.key }}
+      - if: matrix.store == 'dynamodb'
+        run: devbox run -- just public-ecr-cache dynamodb "$RUNNER_TEMP/public-ecr"
       - run: devbox run -- just test-chart-${{ matrix.store }}
 
   vuln:
