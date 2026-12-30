@@ -370,6 +370,21 @@ tests:
         eval_time: 30m
         exp_samples: [{labels: 'ALERTS{alertname="SessionSignInFailing",alertstate="firing",severity="warning",namespace="session",site="docs"}', value: 1}]
 
+  # docs: one sign-in is refused for it. wiki: the store does not answer, which is not this alert.
+  - name: a data key is gone from the store
+    interval: 1m
+    input_series:
+      - {series: 'session_site_up{namespace="session",job="session/session",pod="a",site="docs"}', values: 1x60}
+      - {series: 'session_signins_total{namespace="session",job="session/session",pod="a",site="docs",outcome="unavailable",reason="rotate"}', values: 0x20 1x39}
+      - {series: 'session_signins_total{namespace="session",job="session/session",pod="a",site="wiki",outcome="unavailable",reason="rotate"}', values: 0x60}
+      - {series: 'session_signins_total{namespace="session",job="session/session",pod="a",site="wiki",outcome="unavailable",reason="store"}', values: 0x20 1+1x39}
+      - {series: 'kube_cronjob_created{namespace="session",cronjob="session-mint"}', values: 0x60}
+    promql_expr_test:
+      - {expr: 'ALERTS{alertstate="firing"}', eval_time: 15m, exp_samples: []}
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 25m
+        exp_samples: [{labels: 'ALERTS{alertname="SessionDataKeyMissing",alertstate="firing",severity="critical",namespace="session",site="docs"}', value: 1}]
+
   # A person without the right to an API (invalid_target) is no fault.
   - name: the issuer refuses the client
     interval: 1m

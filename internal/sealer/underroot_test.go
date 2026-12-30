@@ -162,7 +162,7 @@ func TestUnderTheRoot(t *testing.T) {
 			if driver == atoomx.DriverAWSKMS {
 				eraser = process("")
 			}
-			n, err := sealer.Erase(ctx, sealer.EraseOptions{Keys: eraser, Items: items, Installation: "session/docs", Site: "docs",
+			n, err := sealer.Erase(ctx, sealer.SiteOptions{Keys: eraser, Items: items, Installation: "session/docs", Site: "docs",
 				DataKeys: underRoot, RootInstallation: sealertest.RootInstallation})
 			if err != nil || n != 3 {
 				t.Fatalf("erase: %d %v", n, err)
@@ -429,7 +429,7 @@ func TestUnderTheRootNeedsTheRootsInstallation(t *testing.T) {
 		DataKeys: underRoot}); err == nil || !strings.Contains(err.Error(), says) {
 		t.Errorf("a block without the root's installation: %v", err)
 	}
-	if _, err := sealer.Erase(ctx, sealer.EraseOptions{Keys: keys, Items: items, Installation: "session/docs", Site: "docs",
+	if _, err := sealer.Erase(ctx, sealer.SiteOptions{Keys: keys, Items: items, Installation: "session/docs", Site: "docs",
 		DataKeys: underRoot}); err == nil || !strings.Contains(err.Error(), says) {
 		t.Errorf("an erasure without the root's installation: %v", err)
 	}

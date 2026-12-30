@@ -456,7 +456,7 @@ func TestTheDroppedEntriesOfPastDaysAreSkippedAfterTheMove(t *testing.T) {
 // The seal block's warning about a generation is logged with its reason, and is no skipped item; a fact that is neither is not logged.
 func TestAGenerationWarningIsLogged(t *testing.T) {
 	out := logs(t)
-	observe := sealFacts("docs", nil)
+	observe := sealFacts("docs", nil, nil)
 	observe(context.Background(), seal.Event{Action: seal.EventMake, Purpose: core.PurposeLookupKey, Scope: "docs", Generation: 1})
 	if out.String() != "" {
 		t.Fatalf("logged: %s", out.String())

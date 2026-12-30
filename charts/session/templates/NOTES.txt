@@ -13,6 +13,8 @@ The signing keys, from inside a server pod:
     {{ . | squote }} \
 {{- end }}
     </dev/null
+
+New data keys, after an update whose release notes ask for it (docs/key-rotation.md, "Rotating the data keys"): wait until the last old pod is gone, then run the same command with `session data-keys rotate` in place of `session ring show`, once.
 {{- if eq (include "session.underRoot" .) "true" }}
 
 The data keys lie under the root (keys.dataKeys: under-root). A store that holds data of the wrapped mode is refused: empty it to switch (docs/key-rotation.md, "Where the data keys lie").

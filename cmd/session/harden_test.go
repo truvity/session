@@ -45,9 +45,10 @@ func TestACommandWithoutTheRootInstallationIsRefusedBeforeTheProcessIsHardened(t
 	t.Setenv("AWS_LAMBDA_RUNTIME_API", "127.0.0.1:1")
 	base := []string{"--config-dir", t.TempDir(), "--dynamodb-table", "t"}
 	for name, run := range map[string]func([]string) error{
-		"serve":      serve,
-		"mint":       func(a []string) error { return mint(a, &bytes.Buffer{}) },
-		"authorizer": noListener(authorizer),
+		"serve":            serve,
+		"mint":             func(a []string) error { return mint(a, &bytes.Buffer{}) },
+		"authorizer":       noListener(authorizer),
+		"data-keys rotate": func(a []string) error { return dataKeysCommand(append([]string{"rotate"}, a...), &bytes.Buffer{}) },
 	} {
 		for _, c := range []struct {
 			args []string
@@ -69,13 +70,15 @@ func TestACommandWithoutTheRootInstallationIsRefusedBeforeTheProcessIsHardened(t
 	}
 }
 
-// `session mint` and `session authorizer` hold or open the pairs, so they take the same steps as serve, after their flags and before
-// they read anything; neither starts when a step fails. A command with no hardening would let a root and a pair sit in swappable memory.
-func TestMintAndTheAuthorizerAreHardenedBeforeTheyReadAnything(t *testing.T) {
+// `session mint` and `session authorizer` hold or open the pairs, and `session data-keys rotate` holds data keys, so they take the same
+// steps as serve, after their flags and before they read anything; none starts when a step fails. A command with no hardening would let
+// a root, a pair or a data key sit in swappable memory.
+func TestTheOtherCommandsWithKeysAreHardenedBeforeTheyReadAnything(t *testing.T) {
 	t.Setenv("AWS_LAMBDA_RUNTIME_API", "127.0.0.1:1")
 	for name, run := range map[string]func([]string) error{
-		"mint":       func(a []string) error { return mint(a, &bytes.Buffer{}) },
-		"authorizer": noListener(authorizer),
+		"mint":             func(a []string) error { return mint(a, &bytes.Buffer{}) },
+		"authorizer":       noListener(authorizer),
+		"data-keys rotate": func(a []string) error { return dataKeysCommand(append([]string{"rotate"}, a...), &bytes.Buffer{}) },
 	} {
 		step := &harden.StepError{Step: "memory-lock", Err: errors.New("swap is on and memlock is low")}
 		events, _ := stubHarden(t, func() (harden.Report, error) { return harden.Report{}, step })
@@ -97,10 +100,18 @@ func TestMintAndTheAuthorizerAreHardenedBeforeTheyReadAnything(t *testing.T) {
 		if name == "authorizer" && !errors.Is(err, errStop) {
 			t.Fatalf("authorizer = %v, want the stop of the stubbed build", err)
 		}
-		if name == "mint" && err == nil {
-			t.Fatal("mint read an installation that is not there")
+		if name != "authorizer" && err == nil {
+			t.Fatalf("%s read an installation that is not there", name)
 		}
 	}
+}
+
+// noHardening leaves the steps out for one test that runs a hardened command in the test's own process.
+func noHardening(t *testing.T) {
+	t.Helper()
+	oldProcess, oldHook := hardenProcess, hardenOnSwapLoss
+	t.Cleanup(func() { hardenProcess, hardenOnSwapLoss = oldProcess, oldHook })
+	hardenProcess, hardenOnSwapLoss = func(harden.Options) (harden.Report, error) { return harden.Report{}, nil }, func(func(error)) {}
 }
 
 // stubHarden replaces the steps and the build for one test and returns the events in the order they happen. The build stops the

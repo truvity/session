@@ -269,6 +269,32 @@ func (i *signingIssuer) token(r *http.Request) (map[string]any, error) {
 	return answer, nil
 }
 
+// logoutToken is a back-channel logout token for the site, with the claims that name whose sessions end.
+func (i *signingIssuer) logoutToken(t *testing.T, claims map[string]any) string {
+	t.Helper()
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: i.key},
+		(&jose.SignerOptions{}).WithType("logout+jwt").WithHeader("kid", "issuer-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := map[string]any{"iss": i.srv.URL, "aud": "session-docs", "jti": "logout-1", "iat": time.Now().Unix(), "exp": time.Now().Add(5 * time.Minute).Unix(),
+		"events": map[string]any{"http://schemas.openid.net/event/backchannel-logout": map[string]any{}}}
+	maps.Copy(all, claims)
+	payload, err := json.Marshal(all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jws, err := signer.Sign(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := jws.CompactSerialize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
 func newSigningIssuer(t *testing.T, jwksAddr, host string) *signingIssuer {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)

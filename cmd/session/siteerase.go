@@ -165,7 +165,7 @@ func runSiteErase(ctx context.Context, f serveFlags, name, confirm string, w, au
 		_, _ = fmt.Fprintf(w, "dry run: nothing was changed. To erase the site, give the same flags with --confirm %s\n", name)
 		return nil
 	}
-	wraps, err := sealer.Erase(ctx, sealer.EraseOptions{Keys: a.routed, Items: a.store.Items, Installation: "session/" + a.installation, Site: name,
+	wraps, err := sealer.Erase(ctx, sealer.SiteOptions{Keys: a.routed, Items: a.store.Items, Installation: "session/" + a.installation, Site: name,
 		Wraps: f.wrapForm(), DataKeys: f.dataKeyMode(), RootInstallation: f.rootInstallation})
 	if err != nil {
 		return fmt.Errorf("site erase: the seal scope of %q: %w", name, err)

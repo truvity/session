@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
+	"time"
 
 	"atoom.id/blocks/seal"
 	"atoom.id/blocks/token"
@@ -128,20 +130,78 @@ const (
 )
 
 // sealFacts and ringFacts report the items that a block skipped: a warning, and the site's counter. st is nil in a command that
-// serves no metrics. sealFacts also logs the block's own warning about a generation, which refuses nothing. The state of a ring's
-// entry is what the entry says; nothing proves it, so it is in the log for a reader and changes no count.
-func sealFacts(name string, st *sites.Site) func(context.Context, seal.Event) {
+// serves no metrics. sealFacts also logs the block's own warnings about a generation, and the refusals that end only with a restart
+// (decision 0077). The state of a ring's entry is what the entry says; nothing proves it, so it is in the log for a reader and changes
+// no count. now is the time of the limit of those lines; nil is time.Now.
+func sealFacts(name string, st *sites.Site, now func() time.Time) func(context.Context, seal.Event) {
+	missing := &rotateLines{now: now}
 	return func(ctx context.Context, e seal.Event) {
+		attrs := []any{"event", e.Action, "site", name, "purpose", e.Purpose, "scope", e.Scope, "generation", e.Generation}
 		switch e.Action {
 		case seal.EventUntrusted:
 			st.ItemSkipped(skippedWrap)
-			slog.WarnContext(ctx, "item skipped", "event", e.Action, "site", name, "purpose", e.Purpose, "scope", e.Scope,
-				"generation", e.Generation, "recipient", e.Recipient)
+			slog.WarnContext(ctx, "item skipped", append(attrs, "recipient", e.Recipient)...)
+		case seal.EventRefuse:
+			// The refusal names no scope and no generation: the warning before it did.
+			if e.Reason == seal.ReasonRotate && missing.due(e.Purpose) {
+				slog.ErrorContext(ctx, needsRestart, "event", e.Action, "site", name, "purpose", e.Purpose, "reason", e.Reason)
+			}
 		case seal.EventWarning:
-			slog.WarnContext(ctx, "the generation of a data key is not the expected one", "event", e.Action, "site", name,
-				"purpose", e.Purpose, "scope", e.Scope, "generation", e.Generation, "reason", e.Reason)
+			attrs = append(attrs, "reason", e.Reason)
+			switch e.Reason {
+			case seal.WarningRotate:
+				if missing.due(e.Purpose) {
+					slog.ErrorContext(ctx, needsRestart, attrs...)
+				}
+			case seal.WarningPassedOver:
+				slog.WarnContext(ctx, passedOver, attrs...)
+			case seal.WarningUnfinished:
+				slog.WarnContext(ctx, "a rotation of the data keys is not finished: run `session data-keys rotate` (docs/key-rotation.md)", attrs...)
+			default:
+				slog.WarnContext(ctx, "the generation of a data key is not the expected one", attrs...)
+			}
 		}
 	}
+}
+
+// passedOver is the line of a data key that is not used for new values. It says what to do; the rule is atoom's.
+const passedOver = "a data key is not used for new values, and session goes on: nothing to do, unless the purpose is session-key or " +
+	"lookup-key (docs/key-rotation.md, Rotating the data keys)"
+
+// needsRestart is the line of a server that refuses to seal because the newest data key that it has used is gone from the store. The
+// order matters: a rotation by another process does not know which generation this server has used. After an older copy of the store
+// neither helps: it holds sessions that were signed out and pairs that were revoked.
+const needsRestart = "the newest data key is gone from the store, and this server answers 503 where it needs one: first look why. " +
+	"If an older copy of the store was put back, do not rotate: empty the store (docs/choose-installation.md, When the store is lost). " +
+	"Otherwise restart ALL servers of the installation, one after the other, and wait until the last old one is gone; then run " +
+	"`session data-keys rotate` once (docs/key-rotation.md)"
+
+// rotateLineEvery is how often a server repeats needsRestart for one purpose while it refuses.
+const rotateLineEvery = 10 * time.Minute
+
+// rotateLines limits the lines of needsRestart: one for a purpose in rotateLineEvery.
+type rotateLines struct {
+	now  func() time.Time
+	mu   sync.Mutex
+	last map[string]time.Time
+}
+
+func (l *rotateLines) due(purpose string) bool {
+	now := time.Now
+	if l.now != nil {
+		now = l.now
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	t := now()
+	if last, ok := l.last[purpose]; ok && t.Sub(last) < rotateLineEvery {
+		return false
+	}
+	if l.last == nil {
+		l.last = map[string]time.Time{}
+	}
+	l.last[purpose] = t
+	return true
 }
 
 func ringFacts(name string, st *sites.Site, next func(context.Context, token.Event)) func(context.Context, token.Event) {

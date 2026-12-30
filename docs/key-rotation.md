@@ -1,6 +1,6 @@
 # Signing keys: the root, the daily rings, rotation and revocation
 
-For operators of a deployment. What session needs for its signing keys, how `session mint` makes them, how a deployment moves a running site off the slots of earlier releases, and how it revokes a key. The reasoning is in decision record [0052](decisions/0052-session-moves-to-wrapped-signing-rings-under-one-root-key-per-installation.md) (it supersedes [0038](decisions/0038-signing-key-rotation-on-the-token-blocks-ring.md) and [0050](decisions/0050-an-interim-with-no-spare-signing-slot.md) for the two signing purposes); the design is in [design.md](design.md#keys-and-sealing).
+For operators of a deployment. What session needs for its signing keys, how `session mint` makes them, how a deployment moves a running site off the slots of earlier releases, how it revokes a key, and [how it rotates the data keys](#rotating-the-data-keys). The reasoning is in decision record [0052](decisions/0052-session-moves-to-wrapped-signing-rings-under-one-root-key-per-installation.md) (it supersedes [0038](decisions/0038-signing-key-rotation-on-the-token-blocks-ring.md) and [0050](decisions/0050-an-interim-with-no-spare-signing-slot.md) for the two signing purposes); the design is in [design.md](design.md#keys-and-sealing).
 
 ## What the deployment provides
 
@@ -44,7 +44,7 @@ session serve ... --installation <name> --root-installation <env>/<vendor>-sessi
 
 - `--data-keys wrapped|under-root` says where the data keys lie ([below](#where-the-data-keys-lie)). `wrapped` is the default.
 
-The same flags are given to every replica, to the Lambda authorizer, to `session mint`, to `session ring` and to `session site erase`. `mint` accepts and ignores the listener flags of `serve`. With the chart, `--wraps`, `--entries` and `--revoked-kid` are the values `keys.wraps`, `keys.entries` and `keys.revokedKids`.
+The same flags are given to every replica, to the Lambda authorizer, to `session mint`, to `session ring`, to `session data-keys rotate` and to `session site erase`. `mint` accepts and ignores the listener flags of `serve`. With the chart, `--wraps`, `--entries` and `--revoked-kid` are the values `keys.wraps`, `keys.entries` and `keys.revokedKids`.
 
 ## Where the data keys lie
 
@@ -64,9 +64,9 @@ Every process of an installation has the same mode. Under the root, `serve` and 
 | Process | What it does |
 | --- | --- |
 | `serve`, `authorizer`, `under-root` | Look at every site before they write the item of any. A site that cannot be looked at, that holds wrapped data keys, or whose item names another `--root-installation`, ends the whole start |
-| `ring`, `under-root` | Writes nothing. Stops at a site without the item (start `serve` first), or with another `--root-installation` |
+| `ring`, `data-keys rotate`, `under-root` | Does not write the item. Stops at a site without the item (start `serve` first), or with another `--root-installation` |
 | `mint`, `under-root` | Writes nothing. A site without the item is minted for, since `mint` runs before the first start. Another `--root-installation` ends the run |
-| all four, `wrapped` | A site that has the item is not served, or not minted for, with an ERROR line; the other sites go on. When no site is left, the start fails |
+| all of them, `wrapped` | A site that has the item is not served, not minted for and not rotated, with an ERROR line; the other sites go on. When no site is left, the start fails |
 
 A version of session older than this setting does not know the item. A running process does not look again.
 
@@ -74,7 +74,7 @@ A version of session older than this setting does not know the item. A running p
 
 | Process | `wrapped` | `under-root` |
 | --- | --- | --- |
-| `serve`, `authorizer`, `ring` | root: `kms:DescribeKey`, `kms:Decrypt` (domain `token`). Wrapping key: `kms:DescribeKey`, `kms:GetPublicKey`, `kms:DeriveSharedSecret` | root: `kms:DescribeKey`, `kms:Decrypt` (domains `token` and `seal`), `kms:GenerateDataKey` (domain `seal`). No wrapping key |
+| `serve`, `authorizer`, `ring`, `data-keys rotate` | root: `kms:DescribeKey`, `kms:Decrypt` (domain `token`). Wrapping key: `kms:DescribeKey`, `kms:GetPublicKey`, `kms:DeriveSharedSecret` | root: `kms:DescribeKey`, `kms:Decrypt` (domains `token` and `seal`), `kms:GenerateDataKey` (domain `seal`). No wrapping key |
 | `mint` | root: `kms:DescribeKey`, `kms:GenerateDataKeyPairWithoutPlaintext` (domain `token`) | the same |
 | `site erase` | wrapping key: `kms:DescribeKey`, `kms:GetPublicKey` | none |
 
@@ -86,7 +86,7 @@ The driver holds what `session purposes --data-keys ... --root-for serve|mint` d
 
 | Driver of | `wrapped` | `under-root` |
 | --- | --- | --- |
-| `serve`, `authorizer`, `ring`, `site erase` | `wrapping-<installation>`: `agree`. `root-<installation>`: `decrypt` | `root-<installation>`: `decrypt`. `data-root-<installation>`: `data_key`, `decrypt` |
+| `serve`, `authorizer`, `ring`, `data-keys rotate`, `site erase` | `wrapping-<installation>`: `agree`. `root-<installation>`: `decrypt` | `root-<installation>`: `decrypt`. `data-root-<installation>`: `data_key`, `decrypt` |
 | `mint` | `root-<installation>`: `encrypt` | the same |
 
 atoom's software driver keeps a file for each root name, so `data-root-<installation>` is a second file beside the root's. It does not start on a directory that holds a key it did not declare: the minter's directory has the root's file only, and the server's has both, with the same root's file.
@@ -196,7 +196,7 @@ The new generation joins the key set `pre_published`, signs from its start, and 
 - **Calls.** A start makes at most 12 attempts, for all its sites together, and each has at most one failed call. With `awskms` the AWS SDK sends one failed call up to 3 times, so CloudTrail can show 36 failed requests. An attempt also repeats the calls that succeed for the site that waits: 9 to 11 for a site with both keys on KMS, 2 to 6 of them `Decrypt`.
 - A start opens the pair of the day of each ring, one `Decrypt` for each, also when nobody signs in that hour.
 
-`session mint` does not wait for the key store: it makes its one attempt, as above. `session ring`, `session site erase` and the start on AWS Lambda do not wait either.
+`session mint` does not wait for the key store: it makes its one attempt, as above. `session ring`, `session data-keys rotate`, `session site erase` and the start on AWS Lambda do not wait either.
 
 **The socket of a key driver is another thing** ([0076](decisions/0076-the-minter-waits-for-its-socket-and-key-store-is-a-word.md)). With `--root-key socket`, `mint` waits until the driver beside it listens, at most 30 seconds. That is a wait for a process in the same pod, not a retry of a call at the key store: nothing is sent, and the run still makes one attempt for each ring.
 
@@ -244,9 +244,87 @@ A leak of a pair means a dump of the process or a leaked `Decrypt` permission on
 
 Readers' copies of the JWKS may hold the revoked key for up to `max-age` (300 seconds). A revocation of the anchor key's kid is the same command; it is followed by a new KMS key for the slot and a registration at the issuer.
 
+## Rotating the data keys
+
+`session data-keys rotate` makes a new data key for everything that the sites seal: sessions, sign-ins and cached tokens ([decision 0077](decisions/0077-an-operator-rotates-the-data-keys.md)). New values use the new key. What is sealed already still opens, so nobody is signed out and no server is stopped. A server that runs takes the new key within 15 minutes.
+
+**When.** Not on a schedule: atoom changes a data key by itself before it reaches its limit of use. Run it in two cases:
+
+- **After an update whose release notes ask for it**, such as the one to atoom 0.42.0.
+  1. Update every process of the installation in one go: every replica of `serve`, the authorizer, `mint`, the drivers, and every place that runs a command by hand. **An ordinary rolling update counts as one go.** Nothing is stopped first, and old and new servers open what the other has sealed. Do not stop half way.
+  2. Wait until the last old server is gone. Rotate nothing before that.
+  3. Run the command once, with the new version, and look at `finished`.
+- **When a server says that the newest data key is gone from the store**: the ERROR line of that name, and the reason `rotate` for its 503s ([SessionDataKeyMissing](install.md#sessiondatakeymissing)). The order matters:
+  1. **Look why the key is missing.** If an older copy of the store was put back, **do not rotate**: that copy also brings back sessions that were signed out and signing pairs that were revoked. Empty the store, [in this order](choose-installation.md#when-the-store-is-lost). If only the item is missing and it comes back now, the refusal ends by itself.
+  2. **Otherwise restart all servers**: a rolling restart of `serve` and the authorizer. Wait until the last old one is gone. The refusal ends here.
+  3. **Then run the command once.** It is a process of its own and does not know which key a running server has used, so before the restart it is too early.
+  4. **Never put the old item back** after that.
+
+An installation that starts on a new, empty store has nothing to rotate. That is also the other way through an update: with an empty store everybody signs in again. Stop every server first, [in this order](choose-installation.md#when-the-store-is-lost).
+
+**When a new, empty store is the only way.** After an update, do not rotate but start on a new, empty store in these two cases:
+
+- The WARN line `a data key is not used for new values`, with the reason `passed_over`, names `session-key` or `lookup-key`.
+- You have reason to think that a server of the installation was taken over earlier.
+
+**On Kubernetes**, for a release `session` in the namespace `session`:
+
+```
+kubectl -n session rollout restart deploy/session     # only when a server refuses; an update restarts them by itself
+kubectl -n session rollout status deploy/session
+kubectl -n session get pods -l app.kubernetes.io/instance=session,app.kubernetes.io/component=server   # until no old pod is left, also none that is Terminating
+helm get notes session -n session                     # has the command of `session ring show` with your flags
+kubectl -n session exec deploy/session -c session -- session data-keys rotate <those flags> </dev/null
+```
+
+**On one machine** ([one-machine.md](one-machine.md)), after `systemctl restart session.service`:
+
+```
+systemd-run --wait --pipe --collect -p User=session -p LimitMEMLOCK=infinity -p MemorySwapMax=0 \
+  -p EnvironmentFile=/etc/session/common.env -p EnvironmentFile=/etc/session/serve.env \
+  /usr/local/bin/session data-keys rotate '$SESSION_FLAGS' '$SESSION_SERVE_FLAGS'
+```
+
+Keep the single quotes: systemd reads the two variables from the files and splits them at spaces, as in the unit. With the root at a key service, add the three flags of the drop-in, as for [`session ring show`](one-machine.md#check-it). **On AWS Lambda** no function runs it: run the binary with the flags and the rights of the sign-in function.
+
+**It needs the memory lock of `serve`** ([Hardening](#hardening)), and does not start without. `kubectl exec` has the limits and the swap setting of the container, so it works where `serve` starts. On one machine a login shell has a small limit for locked memory (often 8 MB). There `runuser`, as for `session ring show`, is refused on a machine with swap, so use the command above.
+
+It takes the flags of `serve` and ignores the listeners' and the audit's. `--rotate-site NAME` names one site; without it every site is rotated. `--time-limit` is 5 minutes. It prints one line for each site and purpose:
+
+```
+rotated site=docs purpose=session-record generation=2 finished=yes
+rotated site=docs purpose=signin-record generation=2 finished=yes
+nothing to rotate site=docs purpose=exchanged: it has no data key yet
+left as they are: the keys of session-key and lookup-key: they find a session in the store, and new ones would sign everybody out
+```
+
+| Line | What it means |
+| --- | --- |
+| `rotated ... finished=yes` | Done. No generation in the store stands near above the new one |
+| `... far_above=N` | A generation far above the new one, named only when there is one. It is passed over: it is not used for new values, and what was sealed under it still opens. There is nothing to do, and running the command again does not change it |
+| `nothing to rotate` | The site has never sealed anything of this purpose. No key is made. When a site has only such lines, the command ends with an error (below) |
+| `not finished ... above=N` | The new key is made and is used, but the store has a generation near above it. Run the command again: each run makes the next number, and the line is finished when it has passed `N`. With `above=unknown` the store did not answer the last question; run it again too |
+| `failed` | The line says why; the other lines went on. Repair that and run the command again. A failure in the middle can have made the new key: that does no harm |
+
+What is near and what is far is atoom's rule: the section "Which generation is the current one" of `docs/seal-block.md` in the module `atoom.id/blocks/seal`, in the version of [go.mod](../go.mod).
+
+The command ends with an error when a line failed or is not finished. **Running it again is safe**: it makes one more key for each line and nothing else.
+
+It also ends with an error, `nothing was rotated`, when a site has no data key at all. Then one of two things is true: the site has never sealed anything, and there is nothing to do; or the command looked in the wrong place. Compare its flags with those of the running `serve`: `--wraps`, `--entries`, `--data-keys`, `--installation`, and the table or the database.
+
+**What it leaves alone.**
+
+- The keys of `session-key` and `lookup-key`. They make the names under which the store finds a session, and a session for a sign-out of the issuer. With a new key there, no server would find a session that exists. The only way to new ones is an empty store.
+- The key of `ring-entry`, which proves the entries of the signing rings. It is always the first one.
+- The key of the pseudonyms in audit records, which changes by itself every month, and the signing keys, which change every day (above).
+
+**When the only key of `session-key` or `lookup-key` is lost from the store, no server refuses.** A new one is made without a word, and sessions are no longer found. With `lookup-key` alone, sessions work, but a sign-out of the issuer misses the older ones. The way out is a new, empty store.
+
+**Rights.** Those of `serve`, and none that `serve` does not have ([AWS KMS](#aws-kms), [a key driver over a socket](#a-key-driver-over-a-socket)). The role of `mint` cannot run it. It writes no audit record: the catalogue has no action for it. Its log lines are `data key rotated` and `data key not rotated`.
+
 ## Hardening
 
-`serve`, `mint` and `authorizer` call atoom's `common/harden` after their flags are parsed and before they read anything, and do not start when a step fails: not dumpable, no core file, no debug endpoint, memory out of swap (`mlockall`, or no swap at all). No step is skipped. One refusal can be accepted: on AWS Lambda, `serve` and `authorizer` go on without "not dumpable" with `--allow-memory-read-by-same-user`, and every extension of the function can then read the process ([0066](decisions/0066-on-lambda-the-one-refused-hardening-step-may-be-accepted.md), [lambda.md](lambda.md)). The process needs `RLIMIT_MEMLOCK` unlimited or `CAP_IPC_LOCK`, or a node without swap. When swap appears at run time, `serve` stops (exit 70). `ring` and `site erase` open no pair and are not hardened. session has not been run on real AWS Lambda.
+`serve`, `mint`, `authorizer` and `data-keys rotate` call atoom's `common/harden` after their flags are parsed and before they read anything, and do not start when a step fails: not dumpable, no core file, no debug endpoint, memory out of swap (`mlockall`, or no swap at all). No step is skipped. One refusal can be accepted: on AWS Lambda, `serve` and `authorizer` go on without "not dumpable" with `--allow-memory-read-by-same-user`, and every extension of the function can then read the process ([0066](decisions/0066-on-lambda-the-one-refused-hardening-step-may-be-accepted.md), [lambda.md](lambda.md)). The process needs `RLIMIT_MEMLOCK` unlimited or `CAP_IPC_LOCK`, or a node without swap. When swap appears at run time, `serve` stops (exit 70). `ring` and `site erase` open no pair and are not hardened. session has not been run on real AWS Lambda.
 
 ## `session ring`
 
