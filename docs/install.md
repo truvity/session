@@ -110,7 +110,7 @@ Where the server and the minting job are applied together, the server fails and 
 
 ## Kubernetes with the chart
 
-The chart is published with a release, from the release after v0.10.0, as `oci://ghcr.io/truvity/charts/session`. It carries the digest of its image.
+The chart is published with each [release](https://github.com/truvity/session/releases) since v0.11.0, as `oci://ghcr.io/truvity/charts/session`. It carries the digest of its image.
 
 ```sh
 helm upgrade --install session oci://ghcr.io/truvity/charts/session --version X.Y.Z --namespace session --values values.yaml

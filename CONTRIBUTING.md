@@ -10,7 +10,7 @@ Thank you for helping. People and AI agents follow the same rules. [AGENTS.md](A
 
 ## How the repository is organised
 
-The [README](README.md#layout) lists the packages. The [design](docs/design.md) puts the parts together; its section 16 is the plan and section 17 the open questions. The [decision records](docs/decisions/README.md) are the source of truth for the design.
+The [README](README.md#layout) lists the packages. The [design](docs/design.md) puts the parts together; its section 16 says what is built and what is not, and section 17 has the open questions. The [decision records](docs/decisions/README.md) are the source of truth for the design.
 
 ## Writing a decision
 
