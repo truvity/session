@@ -1,0 +1,286 @@
+# What the chart's alerts say of made-up series: `promtool test rules`, run by TestTheAlerts, which writes rules.yaml here from
+# the render of charts/testdata/monitoring.yaml. Each case names every alert that fires, so a series that keeps the others quiet
+# is in each: a served site, and a mint that has just succeeded. The time starts at 0.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - name: all is well
+    interval: 1m
+    input_series:
+      - {series: 'session_site_up{namespace="session",job="session/session",pod="a",site="docs"}', values: 1x5000}
+      - {series: 'session_site_up{namespace="session",job="session/session",pod="b",site="docs"}', values: 1x5000}
+      - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="docs",outcome="allow",reason=""}', values: 0+60x5000}
+      - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="docs",outcome="deny",reason="login_required"}', values: 0+60x5000}
+      # One store error in two hundred checks, for all the time.
+      - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="docs",outcome="unavailable",reason="store"}', values: 0+0.6x5000}
+      - {series: 'session_audit_dropped_total{namespace="session",job="session/session",pod="a",site="docs"}', values: 0x5000}
+      - {series: 'session_idle_refresh_failed_total{namespace="session",job="session/session",pod="a",site="docs"}', values: 0x5000}
+      - {series: 'session_exchange_cache_write_failed_total{namespace="session",job="session/session",pod="a",site="docs"}', values: 0x5000}
+      - {series: 'session_logout_revocation_failed_total{namespace="session",job="session/session",pod="a",site="docs"}', values: 0x5000}
+      - {series: 'session_items_skipped_total{namespace="session",job="session/session",pod="a",site="docs",kind="wrap"}', values: 0x5000}
+      - {series: 'session_items_skipped_total{namespace="session",job="session/session",pod="a",site="docs",kind="ring-entry"}', values: 0x5000}
+      - {series: 'session_move_unfinished{namespace="session",job="session/session",pod="a"}', values: 0x5000}
+      - {series: 'kube_cronjob_created{namespace="session",cronjob="session-mint"}', values: 0x5000}
+      - {series: 'kube_cronjob_status_last_successful_time{namespace="session",cronjob="session-mint"}', values: 0+60x5000}
+    promql_expr_test:
+      - {expr: 'ALERTS{alertstate="firing"}', eval_time: 10m, exp_samples: []}
+      - {expr: 'ALERTS{alertstate="firing"}', eval_time: 26h, exp_samples: []}
+
+  - name: no server is scraped, and another installation's series do not hide it
+    interval: 1m
+    input_series:
+      - {series: 'session_site_up{namespace="other",job="other/session",pod="a",site="docs"}', values: 1x60}
+      - {series: 'kube_cronjob_created{namespace="session",cronjob="session-mint"}', values: 0x60}
+    promql_expr_test:
+      - {expr: 'ALERTS{alertstate="firing"}', eval_time: 4m, exp_samples: []}
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 6m
+        exp_samples: [{labels: 'ALERTS{alertname="SessionDown",alertstate="firing",severity="critical",namespace="session",job="session/session"}', value: 1}]
+
+  - name: one of two servers does not serve a site
+    interval: 1m
+    input_series:
+      - {series: 'session_site_up{namespace="session",job="session/session",pod="a",site="docs"}', values: 1x60}
+      - {series: 'session_site_up{namespace="session",job="session/session",pod="b",site="docs"}', values: 0x60}
+      - {series: 'session_site_up{namespace="session",job="session/session",pod="a",site="wiki"}', values: 1x60}
+      - {series: 'session_site_up{namespace="session",job="session/session",pod="b",site="wiki"}', values: 1x60}
+      - {series: 'kube_cronjob_created{namespace="session",cronjob="session-mint"}', values: 0x60}
+    promql_expr_test:
+      - {expr: 'ALERTS{alertstate="firing"}', eval_time: 9m, exp_samples: []}
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 11m
+        exp_samples: [{labels: 'ALERTS{alertname="SessionSiteNotServed",alertstate="firing",severity="critical",namespace="session",site="docs"}', value: 1}]
+
+  - name: the identity header cannot be signed, and one store error is not enough
+    interval: 1m
+    input_series:
+      - {series: 'session_site_up{namespace="session",job="session/session",pod="a",site="docs"}', values: 1x60}
+      - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="docs",outcome="allow",reason=""}', values: 0+10x60}
+      - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="docs",outcome="unavailable",reason="identity"}', values: 0x10 1+1x49}
+      - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="docs",outcome="unavailable",reason="store"}', values: 0x10 1x49}
+      - {series: 'kube_cronjob_created{namespace="session",cronjob="session-mint"}', values: 0x60}
+    promql_expr_test:
+      - {expr: 'ALERTS{alertstate="firing"}', eval_time: 15m, exp_samples: []}
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 17m
+        exp_samples: [{labels: 'ALERTS{alertname="SessionCheckUnavailable",alertstate="firing",severity="critical",namespace="session",site="docs",reason="identity"}', value: 1}]
+
+  # docs: a check a minute, and one more in 6 minutes that fails, so that some windows of 5 minutes have no failure. api: a check in
+  # 6 minutes, and every one fails. wiki: a failure in 15 minutes, too few by docs/install.md. blog: the store was away for 3 minutes,
+  # some time ago. news: 5 checks a minute, and two single failures 12 minutes apart.
+  - name: a site with few requests
+    interval: 1m
+    input_series:
+      - {series: 'session_site_up{namespace="session",job="session/session",pod="a",site="docs"}', values: 1x90}
+      - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="docs",outcome="allow",reason=""}', values: 0+1x90}
+      - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="docs",outcome="unavailable",reason="store"}', values: 0x5 1x5 2x5 3x5 4x5 5x5 6x5 7x5 8x5 9x5 10x5}
+      - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="wiki",outcome="allow",reason=""}', values: 0+1x90}
+      - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="wiki",outcome="unavailable",reason="store"}', values: 0x14 1x14 2x14 3x14 4x14 5x14}
+      - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="blog",outcome="allow",reason=""}', values: 0+1x90}
+      - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="blog",outcome="unavailable",reason="store"}', values: 0x20 1 2 3x67}
+      - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="api",outcome="unavailable",reason="store"}', values: 0x5 1x5 2x5 3x5 4x5 5x5 6x5 7x5 8x5 9x5 10x5}
+      - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="news",outcome="allow",reason=""}', values: 0+5x90}
+      - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="news",outcome="unavailable",reason="store"}', values: 3x29 4x11 5x48}
+      - {series: 'kube_cronjob_created{namespace="session",cronjob="session-mint"}', values: 0x90}
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 40m
+        exp_samples:
+          - {labels: 'ALERTS{alertname="SessionCheckUnavailable",alertstate="firing",severity="critical",namespace="session",site="docs",reason="store"}', value: 1}
+          - {labels: 'ALERTS{alertname="SessionCheckUnavailable",alertstate="firing",severity="critical",namespace="session",site="api",reason="store"}', value: 1}
+      # It does not flap: it fires at every minute of the last half hour. In news, all of that half hour is quiet.
+      - expr: count_over_time(ALERTS{alertstate="firing"}[30m])
+        eval_time: 60m
+        exp_samples:
+          - {labels: '{alertname="SessionCheckUnavailable",alertstate="firing",severity="critical",namespace="session",site="docs",reason="store"}', value: 30}
+          - {labels: '{alertname="SessionCheckUnavailable",alertstate="firing",severity="critical",namespace="session",site="api",reason="store"}', value: 30}
+
+  - name: mint stops succeeding
+    interval: 1m
+    input_series:
+      - {series: 'session_site_up{namespace="session",job="session/session",pod="a",site="docs"}', values: 1x600}
+      - {series: 'kube_cronjob_created{namespace="session",cronjob="session-mint"}', values: 0x600}
+      # The last success is one hour after the start.
+      - {series: 'kube_cronjob_status_last_successful_time{namespace="session",cronjob="session-mint"}', values: _x60 3600x540}
+    promql_expr_test:
+      - {expr: 'ALERTS{alertstate="firing"}', eval_time: 7h, exp_samples: []}
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 7h20m
+        exp_samples: [{labels: 'ALERTS{alertname="SessionMintNotSucceeding",alertstate="firing",severity="critical",namespace="session",cronjob="session-mint"}', value: 1}]
+
+  - name: mint has never succeeded
+    interval: 1m
+    input_series:
+      - {series: 'session_site_up{namespace="session",job="session/session",pod="a",site="docs"}', values: 1x600}
+      - {series: 'kube_cronjob_created{namespace="session",cronjob="session-mint"}', values: 0x600}
+    promql_expr_test:
+      - {expr: 'ALERTS{alertstate="firing"}', eval_time: 6h, exp_samples: []}
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 6h20m
+        exp_samples: [{labels: 'ALERTS{alertname="SessionMintNotSucceeding",alertstate="firing",severity="critical",namespace="session",cronjob="session-mint"}', value: 1}]
+
+  - name: nothing is known of mint
+    interval: 1m
+    input_series:
+      - {series: 'session_site_up{namespace="session",job="session/session",pod="a",site="docs"}', values: 1x60}
+    promql_expr_test:
+      - {expr: 'ALERTS{alertstate="firing"}', eval_time: 14m, exp_samples: []}
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 16m
+        exp_samples: [{labels: 'ALERTS{alertname="SessionMintNotSucceeding",alertstate="firing",severity="critical",namespace="session",cronjob="session-mint"}', value: 1}]
+
+  - name: one audit record is lost
+    interval: 1m
+    input_series:
+      - {series: 'session_site_up{namespace="session",job="session/session",pod="a",site="docs"}', values: 1x60}
+      - {series: 'session_audit_dropped_total{namespace="session",job="session/session",pod="a",site="docs"}', values: 0x10 1x49}
+      - {series: 'kube_cronjob_created{namespace="session",cronjob="session-mint"}', values: 0x60}
+    promql_expr_test:
+      - {expr: 'ALERTS{alertstate="firing"}', eval_time: 10m, exp_samples: []}
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 12m
+        exp_samples: [{labels: 'ALERTS{alertname="SessionAuditDropped",alertstate="firing",severity="critical",namespace="session",site="docs"}', value: 1}]
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 22m
+        exp_samples: [{labels: 'ALERTS{alertname="SessionAuditDropped",alertstate="firing",severity="critical",namespace="session",site="docs"}', value: 1}]
+      - {expr: 'ALERTS{alertstate="firing"}', eval_time: 30m, exp_samples: []}
+
+  # The counters start again at 0 when the server does. That is no loss; what comes after it is.
+  - name: a server that had losses restarts
+    interval: 1m
+    input_series:
+      - {series: 'session_site_up{namespace="session",job="session/session",pod="a",site="docs"}', values: 1x400}
+      - {series: 'session_audit_dropped_total{namespace="session",job="session/session",pod="a",site="docs"}', values: 5x99 0x199 1x99}
+      - {series: 'session_logout_revocation_failed_total{namespace="session",job="session/session",pod="a",site="docs"}', values: 5x99 0x299}
+      - {series: 'session_items_skipped_total{namespace="session",job="session/session",pod="a",site="docs",kind="wrap"}', values: 9x99 0x199 1x99}
+      - {series: 'session_items_skipped_total{namespace="session",job="session/session",pod="a",site="docs",kind="ring-entry"}', values: 9x99 0x299}
+      - {series: 'kube_cronjob_created{namespace="session",cronjob="session-mint"}', values: 0x400}
+      - {series: 'kube_cronjob_status_last_successful_time{namespace="session",cronjob="session-mint"}', values: 0+60x400}
+    promql_expr_test:
+      - {expr: 'count_over_time(ALERTS{alertstate="firing"}[299m])', eval_time: 299m, exp_samples: []}
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 302m
+        exp_samples:
+          - {labels: 'ALERTS{alertname="SessionAuditDropped",alertstate="firing",severity="critical",namespace="session",site="docs"}', value: 1}
+          - {labels: 'ALERTS{alertname="SessionItemsSkipped",alertstate="firing",severity="warning",namespace="session",site="docs",kind="wrap"}', value: 1}
+
+  - name: the store takes no writes of the check
+    interval: 1m
+    input_series:
+      - {series: 'session_site_up{namespace="session",job="session/session",pod="a",site="docs"}', values: 1x60}
+      # docs: one check in ten fails to write, among many refused ones.
+      - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="docs",outcome="allow",reason=""}', values: 0+10x60}
+      - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="docs",outcome="deny",reason="login_required"}', values: 0+100x60}
+      - {series: 'session_idle_refresh_failed_total{namespace="session",job="session/session",pod="a",site="docs"}', values: 0+1x60}
+      - {series: 'session_exchange_cache_write_failed_total{namespace="session",job="session/session",pod="a",site="docs"}', values: 0x60}
+      # api: only the write of the exchanged token fails.
+      - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="api",outcome="allow",reason=""}', values: 0+1x60}
+      - {series: 'session_idle_refresh_failed_total{namespace="session",job="session/session",pod="a",site="api"}', values: 0x60}
+      - {series: 'session_exchange_cache_write_failed_total{namespace="session",job="session/session",pod="a",site="api"}', values: 0+1x60}
+      # mcp: a hundred bearer callers, who never write, for each session, whose every check fails to write.
+      - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="mcp",outcome="allow",reason="bearer"}', values: 0+1200x60}
+      - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="mcp",outcome="allow",reason=""}', values: 0+12x60}
+      - {series: 'session_idle_refresh_failed_total{namespace="session",job="session/session",pod="a",site="mcp"}', values: 0+12x60}
+      - {series: 'session_exchange_cache_write_failed_total{namespace="session",job="session/session",pod="a",site="mcp"}', values: 0x60}
+      - {series: 'kube_cronjob_created{namespace="session",cronjob="session-mint"}', values: 0x60}
+    promql_expr_test:
+      - {expr: 'ALERTS{alertstate="firing"}', eval_time: 14m, exp_samples: []}
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 20m
+        exp_samples:
+          - {labels: 'ALERTS{alertname="SessionStoreWriteFailed",alertstate="firing",severity="critical",namespace="session",site="docs"}', value: 1}
+          - {labels: 'ALERTS{alertname="SessionStoreWriteFailed",alertstate="firing",severity="critical",namespace="session",site="api"}', value: 1}
+          - {labels: 'ALERTS{alertname="SessionStoreWriteFailed",alertstate="firing",severity="critical",namespace="session",site="mcp"}', value: 1}
+
+  - name: the store takes writes, and callers that go away are counted as failures
+    interval: 1m
+    input_series:
+      - {series: 'session_site_up{namespace="session",job="session/session",pod="a",site="docs"}', values: 1x180}
+      # docs has few requests, and a failure every 9 minutes. wiki has many, and one in a hundred fails.
+      - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="docs",outcome="allow",reason=""}', values: 0+1x180}
+      - {series: 'session_idle_refresh_failed_total{namespace="session",job="session/session",pod="a",site="docs"}', values: 0x8 1x8 2x8 3x8 4x8 5x8 6x8 7x8 8x8 9x8 10x8 11x8}
+      - {series: 'session_exchange_cache_write_failed_total{namespace="session",job="session/session",pod="a",site="docs"}', values: 0x180}
+      - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="wiki",outcome="allow",reason=""}', values: 0+600x180}
+      - {series: 'session_idle_refresh_failed_total{namespace="session",job="session/session",pod="a",site="wiki"}', values: 0+6x180}
+      - {series: 'session_exchange_cache_write_failed_total{namespace="session",job="session/session",pod="a",site="wiki"}', values: 0x180}
+      - {series: 'kube_cronjob_created{namespace="session",cronjob="session-mint"}', values: 0x180}
+    promql_expr_test:
+      - {expr: 'count_over_time(ALERTS{alertstate="firing"}[100m])', eval_time: 100m, exp_samples: []}
+
+  - name: logouts cannot revoke
+    interval: 1m
+    input_series:
+      - {series: 'session_site_up{namespace="session",job="session/session",pod="a",site="docs"}', values: 1x300}
+      # docs: one every hour. wiki: exactly two after five old ones, which increase() makes a little more than two (from 0 it does
+      # not). blog: two on each server.
+      - {series: 'session_logout_revocation_failed_total{namespace="session",job="session/session",pod="a",site="docs"}', values: 0x59 1x59 2x59 3x59 4x59}
+      - {series: 'session_logout_revocation_failed_total{namespace="session",job="session/session",pod="a",site="wiki"}', values: 5x59 6x59 7x179}
+      - {series: 'session_logout_revocation_failed_total{namespace="session",job="session/session",pod="a",site="blog"}', values: 0x209 2x89}
+      - {series: 'session_logout_revocation_failed_total{namespace="session",job="session/session",pod="b",site="blog"}', values: 0x209 2x89}
+      - {series: 'kube_cronjob_created{namespace="session",cronjob="session-mint"}', values: 0x300}
+    promql_expr_test:
+      - {expr: 'count_over_time(ALERTS{alertstate="firing"}[179m])', eval_time: 179m, exp_samples: []}
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 200m
+        exp_samples: [{labels: 'ALERTS{alertname="SessionLogoutRevocationFailed",alertstate="firing",severity="warning",namespace="session",site="docs"}', value: 1}]
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 220m
+        exp_samples:
+          - {labels: 'ALERTS{alertname="SessionLogoutRevocationFailed",alertstate="firing",severity="warning",namespace="session",site="docs"}', value: 1}
+          - {labels: 'ALERTS{alertname="SessionLogoutRevocationFailed",alertstate="firing",severity="warning",namespace="session",site="blog"}', value: 1}
+
+  - name: items are skipped, each counted once an hour, and the alert does not flap
+    interval: 1m
+    input_series:
+      - {series: 'session_site_up{namespace="session",job="session/session",pod="a",site="docs"}', values: 1x300}
+      - {series: 'session_items_skipped_total{namespace="session",job="session/session",pod="a",site="docs",kind="wrap"}', values: 0x300}
+      - {series: 'session_items_skipped_total{namespace="session",job="session/session",pod="a",site="docs",kind="ring-entry"}', values: 3x59 6x59 9x59 12x59 15x59}
+      - {series: 'kube_cronjob_created{namespace="session",cronjob="session-mint"}', values: 0x300}
+    promql_expr_test:
+      - {expr: 'ALERTS{alertstate="firing"}', eval_time: 50m, exp_samples: []}
+      - expr: count_over_time(ALERTS{alertstate="firing"}[3h])
+        eval_time: 270m
+        exp_samples: [{labels: '{alertname="SessionItemsSkipped",alertstate="firing",severity="warning",namespace="session",site="docs",kind="ring-entry"}', value: 180}]
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: SessionItemsSkipped
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: session, site: docs, kind: ring-entry}
+            exp_annotations:
+              summary: session skips items of the site docs (ring-entry)
+              description: >-
+                A server left out items of the kind ring-entry of the site docs, more than expected: counted 3 times within an hour.
+                A ring entry is counted once an hour, a wrap up to 4 times. The WARN line "item skipped" names them.
+              runbook_url: https://github.com/truvity/session/blob/master/docs/install.md#sessionitemsskipped
+
+  - name: one wrap is skipped, and counted every 15 minutes
+    interval: 1m
+    input_series:
+      - {series: 'session_site_up{namespace="session",job="session/session",pod="a",site="docs"}', values: 1x200}
+      - {series: 'session_items_skipped_total{namespace="session",job="session/session",pod="a",site="docs",kind="wrap"}', values: 1x14 2x14 3x14 4x14 5x14 6x14 7x14 8x14 9x14 10x14 11x14}
+      - {series: 'kube_cronjob_created{namespace="session",cronjob="session-mint"}', values: 0x200}
+    alert_rule_test:
+      - eval_time: 121m
+        alertname: SessionItemsSkipped
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: session, site: docs, kind: wrap}
+            exp_annotations:
+              summary: session skips items of the site docs (wrap)
+              description: >-
+                A server left out items of the kind wrap of the site docs, more than expected: counted 4 times within an hour. A ring
+                entry is counted once an hour, a wrap up to 4 times. The WARN line "item skipped" names them.
+              runbook_url: https://github.com/truvity/session/blob/master/docs/install.md#sessionitemsskipped
+
+  - name: the move stays unfinished over a restart of the servers
+    interval: 1m
+    input_series:
+      - {series: 'session_site_up{namespace="session",job="session/session",pod="a",site="docs"}', values: 1x4500}
+      - {series: 'session_move_unfinished{namespace="session",job="session/session",pod="a"}', values: 1x2000}
+      - {series: 'session_move_unfinished{namespace="session",job="session/session",pod="b"}', values: _x1999 1x2500}
+      - {series: 'kube_cronjob_created{namespace="session",cronjob="session-mint"}', values: 0x4500}
+      - {series: 'kube_cronjob_status_last_successful_time{namespace="session",cronjob="session-mint"}', values: 0+60x4500}
+    promql_expr_test:
+      - {expr: 'ALERTS{alertstate="firing"}', eval_time: 71h, exp_samples: []}
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 73h
+        exp_samples: [{labels: 'ALERTS{alertname="SessionMoveUnfinished",alertstate="firing",severity="warning",namespace="session"}', value: 1}]

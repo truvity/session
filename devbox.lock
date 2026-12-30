@@ -483,6 +483,68 @@
         }
       }
     },
+    "prometheus@3.15.0": {
+      "last_modified": "2026-10-24T11:44:37Z",
+      "resolved": "github:NixOS/nixpkgs/d3b13ad75cc492690728f9307e443dec9ef9a20e#prometheus",
+      "source": "devbox-search",
+      "version": "3.15.0",
+      "systems": {
+        "aarch64-darwin": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/lp69zssb20ins1xzh5qbl16gc6dxm4bd-prometheus-3.15.0",
+              "default": true
+            },
+            {
+              "name": "cli",
+              "path": "/nix/store/div8bz8kbmnhsci8kjw0347qb5dvay25-prometheus-3.15.0-cli"
+            },
+            {
+              "name": "doc",
+              "path": "/nix/store/gk2dhq7cy29q3b4xl7sqy1jga2jan7w7-prometheus-3.15.0-doc"
+            }
+          ],
+          "store_path": "/nix/store/lp69zssb20ins1xzh5qbl16gc6dxm4bd-prometheus-3.15.0"
+        },
+        "aarch64-linux": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/7wbw4j2l1d6jp46xz0rmkq5hnmg2wz3c-prometheus-3.15.0",
+              "default": true
+            },
+            {
+              "name": "cli",
+              "path": "/nix/store/lz4gi01mj2wagzy90vmm1b02bfd77q8p-prometheus-3.15.0-cli"
+            },
+            {
+              "name": "doc",
+              "path": "/nix/store/5769ffxc34zxill8shy5f3ajlan3c539-prometheus-3.15.0-doc"
+            }
+          ],
+          "store_path": "/nix/store/7wbw4j2l1d6jp46xz0rmkq5hnmg2wz3c-prometheus-3.15.0"
+        },
+        "x86_64-linux": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/86s1bc6lcsm266v3hndf32wfndf04arh-prometheus-3.15.0",
+              "default": true
+            },
+            {
+              "name": "cli",
+              "path": "/nix/store/vccyr64d1m6lwa3f3ak22xg2rd9vdmwd-prometheus-3.15.0-cli"
+            },
+            {
+              "name": "doc",
+              "path": "/nix/store/4m4m093a0hb87iqlsgcvy2j6bjm0mv90-prometheus-3.15.0-doc"
+            }
+          ],
+          "store_path": "/nix/store/86s1bc6lcsm266v3hndf32wfndf04arh-prometheus-3.15.0"
+        }
+      }
+    },
     "python@3.13.15": {
       "last_modified": "2026-10-16T02:15:57Z",
       "resolved": "github:NixOS/nixpkgs/f20cd90e28fe0403873f473b29e42662cd86e8c4#python313",

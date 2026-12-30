@@ -1,0 +1,21 @@
+# As tests.yaml, for an installation that expects 3 skipped ring entries of a site: monitoring.rules.skippedRingEntries=3.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - name: the expected number is quiet, one more is not, and a wrap is never expected
+    interval: 1m
+    input_series:
+      - {series: 'session_site_up{namespace="session",job="session/session",pod="a",site="docs"}', values: 1x300}
+      - {series: 'session_items_skipped_total{namespace="session",job="session/session",pod="a",site="docs",kind="ring-entry"}', values: 3x59 6x59 9x59 12x59 15x59}
+      - {series: 'session_items_skipped_total{namespace="session",job="session/session",pod="a",site="wiki",kind="ring-entry"}', values: 4x59 8x59 12x59 16x59 20x59}
+      - {series: 'session_items_skipped_total{namespace="session",job="session/session",pod="a",site="blog",kind="wrap"}', values: 0x200 1x99}
+      - {series: 'kube_cronjob_created{namespace="session",cronjob="session-mint"}', values: 0x300}
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 3h
+        exp_samples: [{labels: 'ALERTS{alertname="SessionItemsSkipped",alertstate="firing",severity="warning",namespace="session",site="wiki",kind="ring-entry"}', value: 1}]
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 210m
+        exp_samples:
+          - {labels: 'ALERTS{alertname="SessionItemsSkipped",alertstate="firing",severity="warning",namespace="session",site="wiki",kind="ring-entry"}', value: 1}
+          - {labels: 'ALERTS{alertname="SessionItemsSkipped",alertstate="firing",severity="warning",namespace="session",site="blog",kind="wrap"}', value: 1}

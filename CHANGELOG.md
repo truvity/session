@@ -7,6 +7,7 @@ What changed in session, newest first. What is built and what is not is in the
 
 - The documentation is also a website, <https://truvity.github.io/session/>, built from `docs/` with `just site`.
 - The one-machine archive of a release holds `deploy/one-machine/sysusers.conf` too. The archives up to 0.12.0 lack it, and the first command of [the guide](docs/one-machine.md) needs it.
+- The chart `charts/session` can make a PodMonitor and a PrometheusRule with nine alerts, for a cluster with the Prometheus Operator: `monitoring.podMonitor.enabled` and `monitoring.rules.enabled`, both off by default ([docs/install.md](docs/install.md#monitoring) says what each alert means and what to do). With the chart's NetworkPolicy on, the PodMonitor needs the scraper in `networkPolicy.metricsFrom`. The alert on `session mint` needs kube-state-metrics. Not breaking: without the new values the chart renders what it did, and no metric changes.
 
 ## v0.12.0 - 2026-12-30
 

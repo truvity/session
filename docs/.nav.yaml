@@ -13,6 +13,7 @@ nav:
       - Agents: agents.md
   - Operate:
       - Key rotation: key-rotation.md
+      - Monitoring: https://truvity.github.io/session/install/#monitoring
   - Migrate:
       - From Envoy Gateway OIDC: migrating-from-envoy-gateway-oidc.md
       - From oauth2-proxy: replacing-oauth2-proxy.md

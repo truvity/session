@@ -1,0 +1,24 @@
+# The PodMonitor and the alerts, with a Prometheus in the namespace `monitoring` that selects both by a label.
+store: {type: postgres, postgres: {existingSecret: session-postgres}}
+keys: {rootInstallation: devel/example-session-internal, wrapping: awskms, root: {driver: awskms}}
+audit: {transport: nats, nats: {url: "nats://nats.example:4222", stream: AUDIT, subject: audit.session, credsSecret: {name: session-nats, key: creds}}}
+networkPolicy:
+  proxyFrom: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: gateway}}}]
+  metricsFrom: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}}]
+monitoring:
+  podMonitor: {enabled: true, labels: {release: prometheus}}
+  rules: {enabled: true, labels: {release: prometheus}}
+config:
+  documents:
+    site: |
+      site: docs
+      host: docs.example.com
+      issuers:
+        - id: corp
+          label: Example Corp
+          issuer: https://issuer.example.com/realms/staff
+          client: {id: session-docs, auth: private_key_jwt}
+          scopes: [openid]
+      session: {idle: 30m, max: 8h}
+      routes:
+        - {match: {prefix: /}, mode: session}
