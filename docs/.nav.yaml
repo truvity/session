@@ -19,6 +19,9 @@ nav:
       - Key rotation: key-rotation.md
       - Monitoring: https://truvity.github.io/session/install/#monitoring
       - Telemetry: telemetry.md
+  - Reference:
+      - Command line: reference/cli.md
+      - Chart values: reference/chart-values.md
   - Design:
       - Design: design.md
       # A link to the records on GitHub, unless extra.decision_pages in mkdocs.yaml makes them pages (hack/site/hooks.py).

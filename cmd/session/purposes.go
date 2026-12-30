@@ -32,17 +32,17 @@ func purposesCmd(args []string, w io.Writer) error {
 	fs := flag.NewFlagSet("purposes", flag.ContinueOnError)
 	var sites, slots, files, anchors listFlag
 	var installation, rootFor, dataKeys string
-	fs.StringVar(&dataKeys, "data-keys", dataKeysWrapped, "wrapped or under-root, as `session serve --data-keys` (decision 0073): under the root "+
+	fs.StringVar(&dataKeys, "data-keys", dataKeysWrapped, "wrapped or under-root, as the flag --data-keys of session serve (decision 0073): under the root "+
 		"there is no wrapping key, the data root (data-root-NAME, with data_key and decrypt) is declared for serve beside the root, and "+
 		"--root-for is required")
 	fs.StringVar(&rootFor, "root-for", "", "mint or serve: declare the installation's root (root-NAME, decision 0052) for that process, with the one operation "+
 		"it may do under it: encrypt for mint, which declares nothing else, decrypt for serve, the authorizer and ring")
-	fs.Var(&anchors, "anchor-client-assertion", "a --site whose client assertion is on one anchor key (as `session serve --anchor-client-assertion`), repeatable")
-	fs.Var(&sites, "site", "a site of the installation (as `session serve --site`), repeatable; at least one")
-	fs.StringVar(&installation, "installation", "", "the installation's name (as `session serve --installation`): its wrapping key's purpose is "+
+	fs.Var(&anchors, "anchor-client-assertion", "a --site whose client assertion is on one anchor key (as for session serve), repeatable")
+	fs.Var(&sites, "site", "a site of the installation (as for session serve), repeatable; at least one")
+	fs.StringVar(&installation, "installation", "", "the installation's name (as for session serve): its wrapping key's purpose is "+
 		"wrapping-NAME. Required with two or more --site; with one it is the site's name")
-	fs.Var(&files, "site-file", "the site file of a --site (the YAML, as `session serve` reads it), repeatable: it lets an "+
-		"--anchor-client-assertion of a site whose issuers are all verify-only (login: false) be refused here, as `session serve` refuses it. "+
+	fs.Var(&files, "site-file", "the site file of a --site (the YAML, as session serve reads it), repeatable: it lets an "+
+		"--anchor-client-assertion of a site whose issuers are all verify-only (login: false) be refused here, as session serve refuses it. "+
 		"Once any is given, every --site needs one")
 	fs.Var(&slots, "slot", "PURPOSE=HH: the PIV slot of a purpose on a card (two lower-case hex digits), repeatable; the card driver needs a "+
 		"slot for every purpose, and the other drivers ignore it")

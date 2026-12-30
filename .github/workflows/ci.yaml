@@ -18,7 +18,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Lint, and the check that the committed audit catalogue is the one the action table makes (decision 0036).
+  # Lint, the check that the committed audit catalogue is the one the action table makes (decision 0036), and that the reference
+  # pages of the website are those the flags and the charts make.
   lint:
     name: lint (Go, workflows)
     runs-on: ubuntu-24.04
@@ -28,7 +29,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: truvity/ci-actions/setup-devbox@82e404675ef3f826755e2939d1072cddcd07ed26 # v3.9.0
-      - run: devbox run -- just lint check-catalogue check-atoom-images release-hold-test
+      - run: devbox run -- just lint check-catalogue check-docs-reference check-atoom-images release-hold-test
       # A title with "!" needs a **Breaking** entry: the release bot reads only the CHANGELOG. Editing the title alone does not
       # run this again; the next push does.
       - name: A breaking title has a Breaking entry
