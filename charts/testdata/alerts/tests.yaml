@@ -384,6 +384,23 @@ tests:
       - expr: ALERTS{alertstate="firing"}
         eval_time: 25m
         exp_samples: [{labels: 'ALERTS{alertname="SessionDataKeyMissing",alertstate="firing",severity="critical",namespace="session",site="docs"}', value: 1}]
+      # It ends about 15 minutes after the last refused sign-in.
+      - {expr: 'ALERTS{alertstate="firing"}', eval_time: 40m, exp_samples: []}
+    alert_rule_test:
+      - {eval_time: 20m, alertname: SessionDataKeyMissing, exp_alerts: []}
+      # At once, without a time to wait.
+      - eval_time: 22m
+        alertname: SessionDataKeyMissing
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: session, site: docs}
+            exp_annotations:
+              summary: sign-in fails for the site docs because a data key is gone from the store
+              description: >-
+                The store of the site docs no longer holds the newest data key that a server has used, and that server answers sign-ins
+                with 503. First look why. If an older copy of the store was put back, do not rotate, empty the store. Otherwise restart
+                all servers, one after the other, and wait until the last old one is gone. Then run session data-keys rotate once.
+                Until then active people can be signed out at the idle limit, and SessionStoreWriteFailed can fire too.
+              runbook_url: https://github.com/truvity/session/blob/master/docs/how-to/alerts/sessiondatakeymissing.md
 
   # A person without the right to an API (invalid_target) is no fault.
   - name: the issuer refuses the client

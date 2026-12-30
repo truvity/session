@@ -1,6 +1,6 @@
 # SessionCheckUnavailable
 
-Critical. Part or all of a site's requests are answered 503, so people cannot use the site. Do the steps now. The label `reason` of the alert says where to look. Do not restart the servers. [Go to the steps](#4-steps).
+Critical. Part or all of a site's requests are answered 503, so people cannot use the site. Do the steps now. The label `reason` of the alert says where to look. Do not restart the servers, unless the page for the reason `rotate` tells you to. [Go to the steps](#4-steps).
 
 ## 1. Purpose
 
@@ -66,6 +66,10 @@ The session store failed a read, or took longer than `storeTimeout`, or a sessio
 #### key_store
 
 A **data key**, which protects the stored data, could not be made or opened. The wrapping key, or with `keys.dataKeys: under-root` the root key, did not answer or refused the server. Look at the key service or KMS. With a key driver, look at its sidecar: `kubectl -n NAMESPACE logs POD -c key`. An ERROR line starting `a data key cannot be` means a refusal: check the key policy, the role, and `keys.rootInstallation`. It ends by itself when the key store answers again.
+
+#### rotate
+
+The store and the key store answer, but the newest data key that the server has used is gone from the store. It does not end by itself. Follow [SessionDataKeyMissing](sessiondatakeymissing.md), also when that alert does not fire: it needs a refused sign-in. First find out why the key is gone, and rotate nothing before that.
 
 #### identity
 

@@ -52,7 +52,7 @@ One installation, one site (both empty), or several sites as its tenants. `--ins
 
 <a id="session.fsGroup"></a>[**`fsGroup`**](#session.fsGroup) · integer or null · default `null`
 
-Unset on purpose. With an fsGroup, Kubernetes makes mounted volumes setgid, and atoom 0.41.0's file key driver refuses a setgid state directory. Set it only when no key files are on a volume.
+Unset on purpose. With an fsGroup, Kubernetes makes mounted volumes setgid, and atoom 0.42.0's file key driver refuses a setgid state directory. Set it only when no key files are on a volume.
 
 <a id="session.extraArgs"></a>[**`extraArgs`**](#session.extraArgs) · list · default `[]`
 
@@ -176,7 +176,7 @@ Empty is atoom_store; one schema for each installation.
 
 The file name may change; the directory is shared with the sidecar.
 
-<a id="session.store.socket.sidecar"></a>[**`store.socket.sidecar`**](#session.store.socket.sidecar) · map · default `image`: the image `atoom-store-rqlite` 0.41.0, pinned by digest (not the image of session)
+<a id="session.store.socket.sidecar"></a>[**`store.socket.sidecar`**](#session.store.socket.sidecar) · map · default `image`: the image `atoom-store-rqlite` 0.42.0, pinned by digest (not the image of session)
 
 The store driver, a whole container spec (image, args, env, resources, volumeMounts). The chart adds the name, the restart policy, the socket volume and the restricted security context; what you set in securityContext is laid over that one, field by field. It runs in the server and in the mint pods. Used only with store.type: socket. args are required; the image defaults to atoom's rqlite store driver. Another driver: set image, by digest, of the atoom version of session (go.mod). The pod runs as uid 65532; a driver that runs as another user needs `--allow-uid` 65532 or `--socket-gid` in its args.
 

@@ -88,7 +88,7 @@ The ends of a sign-in, `session_signins_total`:
 | --- | --- | --- |
 | `ok` | empty | A session was made |
 | `issuer` | `par`, `token` | The issuer did not serve the call, or refused session itself: also when it does not accept session's signature |
-| `unavailable` | `store`, `key_store`, `rotate`, `audit` | session could not serve it: the session store, the key store (no data key), a data key that is gone from the store, or the audit log. With `audit`, nobody can sign in. `rotate` needs an operator ([install.md](install.md#sessiondatakeymissing)) |
+| `unavailable` | `store`, `key_store`, `rotate`, `audit` | session could not serve it: the session store, the key store (no data key), a data key that is gone from the store, or the audit log. With `audit`, nobody can sign in. `rotate` needs an operator ([SessionDataKeyMissing](how-to/alerts/sessiondatakeymissing.md)) |
 | `gone` | `store`, `par`, `token` | The browser, or the proxy in front, went away while session waited: for the store, or for the issuer's answer to that call |
 | `refused` | `issuer`, `state`, `binding`, `iss`, `issuer_error`, `code`, `id_token`, `nonce`, `azp`, `logged_out`, `other` | This one browser's sign-in is not good. Some of them are normal. But a sign-in also ends as `id_token` when session needs the issuer's key set and cannot fetch it: after a start, or when the issuer has a new signing key. Watch for a rise of it too, not only for `issuer` |
 

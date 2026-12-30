@@ -18,6 +18,7 @@ var commands = []struct{ name, purpose string }{
 	{"mint", "Makes the signing generations that are missing, and ends. A scheduler runs it."},
 	{"ring show", "Prints the rings of signing keys."},
 	{"ring revoke", "Revokes one signing key, at once and for good."},
+	{"data-keys rotate", "Makes new data keys for what the sites seal, when release notes or an alert ask for it. Nobody is signed out."},
 	{"site erase", "Offboards one site: a dry run, or with --confirm the erasure of its data."},
 	{"check", "Checks site files before you deploy them."},
 	{"purposes", "Prints the key purposes that a key driver over a socket must declare."},
@@ -120,7 +121,7 @@ func checkHelp(command string, flags []cliFlag) error {
 }
 
 // noMemoryStore are the commands that refuse the store in memory. The list is held to the source.
-var noMemoryStore = []string{"authorizer", "mint", "ring show", "ring revoke", "site erase"}
+var noMemoryStore = []string{"authorizer", "mint", "ring show", "ring revoke", "data-keys rotate", "site erase"}
 
 // group are the flags that the same commands take.
 type group struct {
@@ -208,6 +209,10 @@ func renderCLI(root string) ([]byte, error) {
 		if c.name != "serve" && len(links) > 0 {
 			b.WriteString("\nIt does not use every shared flag that it takes. Some change only how `serve` answers or runs, " +
 				"and are accepted here so that one set of flags serves both.\n")
+		}
+		if c.name == "data-keys rotate" {
+			b.WriteString("\nIt writes no audit record, so it uses none of the audit flags. It locks its memory as `serve` does, and does not " +
+				"start without. When to run it, and what each line of its output means: [Rotating the data keys](../key-rotation.md#rotating-the-data-keys).\n")
 		}
 		if slices.Contains(noMemoryStore, c.name) {
 			b.WriteString("\nIt refuses `--memory-store-loses-everything`: that store is in the memory of one `serve`.\n")

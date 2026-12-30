@@ -48,6 +48,7 @@ When a server logs that the newest data key is gone from the store (reason "rota
 Run it where session serve runs, with the same image, role, flags and memory lock: it does not start when its memory can
 go to swap. It prints one line for each site and purpose, and ends with an error when one failed or is not finished, or
 when a site had nothing to rotate. After a failure run it again: that is safe, and only makes one more key.
+A site that nobody has used yet has nothing to rotate, so for that site the error stays; the other sites are done.
 It leaves the keys of the purposes that find a session in the store as they are, because new ones would sign everybody out.
 
 `

@@ -11,6 +11,7 @@ Every command of `session` and its flags. `session <command> -h` prints the same
 | [`mint`](#session-mint) | Makes the signing generations that are missing, and ends. A scheduler runs it. |
 | [`ring show`](#session-ring-show) | Prints the rings of signing keys. |
 | [`ring revoke`](#session-ring-revoke) | Revokes one signing key, at once and for good. |
+| [`data-keys rotate`](#session-data-keys-rotate) | Makes new data keys for what the sites seal, when release notes or an alert ask for it. Nobody is signed out. |
 | [`site erase`](#session-site-erase) | Offboards one site: a dry run, or with `--confirm` the erasure of its data. |
 | [`check`](#session-check) | Checks site files before you deploy them. |
 | [`purposes`](#session-purposes) | Prints the key purposes that a key driver over a socket must declare. |
@@ -22,7 +23,7 @@ Every command of `session` and its flags. `session <command> -h` prints the same
 
 The service: the sign-in paths and the check that the proxy asks.
 
-Shared flags that it takes: [Flags of serve, authorizer, mint, ring show, ring revoke and site erase](#flags-of-serve-authorizer-mint-ring-show-ring-revoke-and-site-erase); [Flags of serve and authorizer](#flags-of-serve-and-authorizer).
+Shared flags that it takes: [Flags of serve, authorizer, mint, ring show, ring revoke, data-keys rotate and site erase](#flags-of-serve-authorizer-mint-ring-show-ring-revoke-data-keys-rotate-and-site-erase); [Flags of serve and authorizer](#flags-of-serve-and-authorizer).
 
 | Flag | Value | Default |
 | --- | --- | --- |
@@ -46,7 +47,7 @@ Shared flags that it takes: [Flags of serve, authorizer, mint, ring show, ring r
 
 The authorizer of AWS API Gateway, as a Lambda function.
 
-Shared flags that it takes: [Flags of serve, authorizer, mint, ring show, ring revoke and site erase](#flags-of-serve-authorizer-mint-ring-show-ring-revoke-and-site-erase); [Flags of serve and authorizer](#flags-of-serve-and-authorizer).
+Shared flags that it takes: [Flags of serve, authorizer, mint, ring show, ring revoke, data-keys rotate and site erase](#flags-of-serve-authorizer-mint-ring-show-ring-revoke-data-keys-rotate-and-site-erase); [Flags of serve and authorizer](#flags-of-serve-and-authorizer).
 
 It does not use every shared flag that it takes. Some change only how `serve` answers or runs, and are accepted here so that one set of flags serves both.
 
@@ -56,7 +57,7 @@ It refuses `--memory-store-loses-everything`: that store is in the memory of one
 
 Makes the signing generations that are missing, and ends. A scheduler runs it.
 
-Shared flags that it takes: [Flags of serve, authorizer, mint, ring show, ring revoke and site erase](#flags-of-serve-authorizer-mint-ring-show-ring-revoke-and-site-erase).
+Shared flags that it takes: [Flags of serve, authorizer, mint, ring show, ring revoke, data-keys rotate and site erase](#flags-of-serve-authorizer-mint-ring-show-ring-revoke-data-keys-rotate-and-site-erase).
 
 It does not use every shared flag that it takes. Some change only how `serve` answers or runs, and are accepted here so that one set of flags serves both.
 
@@ -68,7 +69,7 @@ It also accepts and ignores `--admin`, `--allow-memory-read-by-same-user`, `--ch
 
 Prints the rings of signing keys.
 
-Shared flags that it takes: [Flags of serve, authorizer, mint, ring show, ring revoke and site erase](#flags-of-serve-authorizer-mint-ring-show-ring-revoke-and-site-erase); [Flags of ring show and ring revoke](#flags-of-ring-show-and-ring-revoke).
+Shared flags that it takes: [Flags of serve, authorizer, mint, ring show, ring revoke, data-keys rotate and site erase](#flags-of-serve-authorizer-mint-ring-show-ring-revoke-data-keys-rotate-and-site-erase); [Flags of ring show and ring revoke](#flags-of-ring-show-and-ring-revoke).
 
 It does not use every shared flag that it takes. Some change only how `serve` answers or runs, and are accepted here so that one set of flags serves both.
 
@@ -80,7 +81,7 @@ It also accepts and ignores `--admin`, `--allow-memory-read-by-same-user`, `--ch
 
 Revokes one signing key, at once and for good.
 
-Shared flags that it takes: [Flags of serve, authorizer, mint, ring show, ring revoke and site erase](#flags-of-serve-authorizer-mint-ring-show-ring-revoke-and-site-erase); [Flags of ring show and ring revoke](#flags-of-ring-show-and-ring-revoke).
+Shared flags that it takes: [Flags of serve, authorizer, mint, ring show, ring revoke, data-keys rotate and site erase](#flags-of-serve-authorizer-mint-ring-show-ring-revoke-data-keys-rotate-and-site-erase); [Flags of ring show and ring revoke](#flags-of-ring-show-and-ring-revoke).
 
 It does not use every shared flag that it takes. Some change only how `serve` answers or runs, and are accepted here so that one set of flags serves both.
 
@@ -97,11 +98,34 @@ It also accepts and ignores `--admin`, `--allow-memory-read-by-same-user`, `--ch
 
 <a id="ring-revoke-purpose"></a>[**`--purpose`**](#ring-revoke-purpose): The purpose of the ring: client-assertion or identity-header.
 
+## session data-keys rotate
+
+Makes new data keys for what the sites seal, when release notes or an alert ask for it. Nobody is signed out.
+
+Shared flags that it takes: [Flags of serve, authorizer, mint, ring show, ring revoke, data-keys rotate and site erase](#flags-of-serve-authorizer-mint-ring-show-ring-revoke-data-keys-rotate-and-site-erase).
+
+It does not use every shared flag that it takes. Some change only how `serve` answers or runs, and are accepted here so that one set of flags serves both.
+
+It writes no audit record, so it uses none of the audit flags. It locks its memory as `serve` does, and does not start without. When to run it, and what each line of its output means: [Rotating the data keys](../key-rotation.md#rotating-the-data-keys).
+
+It refuses `--memory-store-loses-everything`: that store is in the memory of one `serve`.
+
+It also accepts and ignores `--admin`, `--allow-memory-read-by-same-user`, `--check-grpc`, `--check-http`, `--check-nginx` and `--listen`.
+
+| Flag | Value | Default |
+| --- | --- | --- |
+| `--rotate-site` | string | none |
+| `--time-limit` | duration | `5m0s` |
+
+<a id="data-keys-rotate-rotate-site"></a>[**`--rotate-site`**](#data-keys-rotate-rotate-site): Rotate the data keys of this one site: one of the `--site` of the installation; empty is every site.
+
+<a id="data-keys-rotate-time-limit"></a>[**`--time-limit`**](#data-keys-rotate-time-limit): The longest that the whole run takes: a line that is not reached by then has failed.
+
 ## session site erase
 
 Offboards one site: a dry run, or with `--confirm` the erasure of its data.
 
-Shared flags that it takes: [Flags of serve, authorizer, mint, ring show, ring revoke and site erase](#flags-of-serve-authorizer-mint-ring-show-ring-revoke-and-site-erase).
+Shared flags that it takes: [Flags of serve, authorizer, mint, ring show, ring revoke, data-keys rotate and site erase](#flags-of-serve-authorizer-mint-ring-show-ring-revoke-data-keys-rotate-and-site-erase).
 
 It does not use every shared flag that it takes. Some change only how `serve` answers or runs, and are accepted here so that one set of flags serves both.
 
@@ -202,7 +226,7 @@ Prints the version.
 
 ## Shared flags
 
-### Flags of serve, authorizer, mint, ring show, ring revoke and site erase
+### Flags of serve, authorizer, mint, ring show, ring revoke, data-keys rotate and site erase
 
 | Flag | Value | Default |
 | --- | --- | --- |

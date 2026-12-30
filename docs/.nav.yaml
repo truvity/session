@@ -32,6 +32,7 @@ nav:
           - SessionSiteBusy: how-to/alerts/sessionsitebusy.md
           - SessionAuditDropped: how-to/alerts/sessionauditdropped.md
           - SessionStoreWriteFailed: how-to/alerts/sessionstorewritefailed.md
+          - SessionDataKeyMissing: how-to/alerts/sessiondatakeymissing.md
           - SessionLogoutRevocationFailed: how-to/alerts/sessionlogoutrevocationfailed.md
           - SessionLogoutUnfinished: how-to/alerts/sessionlogoutunfinished.md
           - SessionItemsSkipped: how-to/alerts/sessionitemsskipped.md

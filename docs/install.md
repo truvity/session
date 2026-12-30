@@ -436,7 +436,7 @@ A set of sidecars that runs is in the [trial](how-to/trial.md).
 
 Without the chart, keep this order: store and keys, `session mint` once, `session serve` on the same UTC day ([why](key-rotation.md#moving-to-proven-wraps-and-entries)), then `mint` hourly. The [ports and probes](proxies.md#the-service-and-its-ports) are on the proxy page.
 
-Several sites: [Sites](sites.md). One site without signing pairs stops the start of the whole installation. There is no key rotation to run by hand ([keys](key-rotation.md)). To remove session: [Uninstall](how-to/uninstall.md).
+Several sites: [Sites](sites.md). One site without signing pairs stops the start of the whole installation. There is no rotation of signing keys to run by hand ([keys](key-rotation.md)). New data keys are made by hand only [when release notes or an alert ask for it](key-rotation.md#rotating-the-data-keys). To remove session: [Uninstall](how-to/uninstall.md).
 
 ## Monitoring
 
@@ -503,6 +503,12 @@ Runbook: [SessionAuditDropped](how-to/alerts/sessionauditdropped.md).
 Critical. session cannot write to its store, so people cannot sign in or out.
 
 Runbook: [SessionStoreWriteFailed](how-to/alerts/sessionstorewritefailed.md).
+
+### SessionDataKeyMissing
+
+Critical. A data key is gone from the store, so people cannot sign in. First find out why, before any repair.
+
+Runbook: [SessionDataKeyMissing](how-to/alerts/sessiondatakeymissing.md).
 
 ### SessionLogoutRevocationFailed
 
