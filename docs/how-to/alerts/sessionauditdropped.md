@@ -11,7 +11,7 @@ An **audit record** is what session sends for each security event: a sign-in, a 
 | The record of | What happened |
 | --- | --- |
 | A sign-in | The sign-in was refused with 503. Nothing happened without a record |
-| Anything else | It happened, and the record is lost. The next record that arrives carries the number lost since the process started |
+| Anything else | It happened, and the record is lost. The next record that arrives carries the number lost since the process started. With `nats`, a record that is counted as lost while the connection was away can still arrive when it is back |
 
 ## 2. Preconditions
 
@@ -40,29 +40,40 @@ kubectl -n NAMESPACE port-forward deploy/NAME 9090:9090
 In a second terminal:
 
 ```sh
-curl -s http://127.0.0.1:9090/metrics | grep session_audit_dropped_total
+curl -s http://127.0.0.1:9090/metrics | grep -E 'session_audit_dropped_total|session_audit_disconnected'
 ```
 
 Sample output:
 
 ```text
 session_audit_dropped_total{site="docs"} 14
+session_audit_disconnected 1
 ```
 
-Run it again after a minute. A rising number means that records are still lost. Then look for refused sign-ins:
+Run it again after a minute. A rising number means that records are still lost. `session_audit_disconnected 1` means that this server has no connection to NATS now. Each pod has its own numbers. Then look for the lines of lost records, of refused sign-ins and of the connection:
 
 ```sh
-kubectl -n NAMESPACE logs -l app.kubernetes.io/instance=RELEASE,app.kubernetes.io/component=server --since=30m --tail=1000 | grep -E '"reason":"audit"|audit record of a signing key'
+kubectl -n NAMESPACE logs -l app.kubernetes.io/instance=RELEASE,app.kubernetes.io/component=server --since=30m --tail=1000 | grep -E '"reason":"audit"|audit record|audit connection|NATS failed'
 ```
 
 Sample output:
 
 ```text
+{"time":"2027-01-12T03:02:10Z","level":"WARN","msg":"the audit connection to NATS is not up, session goes on trying","reason":"refused","tries":1}
 {"time":"2027-01-12T03:02:11Z","level":"INFO","msg":"sign-in path refused","step":"callback","reason":"audit","status":503,"code":"unavailable"}
+{"time":"2027-01-12T03:04:00Z","level":"ERROR","msg":"an audit record is lost","site":"docs","event":"back-channel-logout","step":"transport","code":"deadline_exceeded","records":1}
 {"time":"2027-01-12T03:05:00Z","level":"ERROR","msg":"the audit record of a signing key's change is lost","site":"docs","purpose":"identity-header","kid":"EXAMPLE","change":"joined","state":"pre_published","code":"unavailable"}
 ```
 
-Not every lost record has a log line. These steps only read.
+| Line | What it says |
+| --- | --- |
+| `an audit record is lost` | At most one a minute for each site and `event`. `records` is how many were lost since the last such line. `step` is `transport`, or `pseudonym` when the key store or the session store did not give the key for the person's pseudonym in time: then look there and not at the transport |
+| `the audit connection to NATS is not up, session goes on trying` | At most one a minute. `refused`: the server does not accept the credentials. `unreachable`: no connection, or no complete one |
+| `the audit connection to NATS ended, session connects again`, then `... is back` | Normal when `away_ms` is small. With `reason` `expired` the token of the connection had reached its end, which happens again and again where tokens are renewed |
+| `the NATS server reports a fault on the audit connection` | `permission`: the credentials may not publish to `audit.nats.subject`, or not receive the answer |
+| `the audit connection to NATS is closed for good` | session does not connect again. Restart this pod |
+
+These steps only read.
 
 ### Step 2: Check the transport
 

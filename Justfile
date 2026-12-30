@@ -488,7 +488,7 @@ test-nats:
     done
     if [ -z "$up" ]; then docker logs "$name" 2>&1 | tail -40; exit 1; fi
     SESSION_TEST_NATS="nats://127.0.0.1:$port" SESSION_TEST_NATS_TOKEN="$token" \
-      go test -count=1 -v -run '^TestTheSignInRecordLandsOnceOnNATS$' ./cmd/session/ 2>&1 \
+      go test -count=1 -v -run '^(TestTheSignInRecordLandsOnceOnNATS|TestARecordWhoseAnswerIsLostLandsOnceOnNATS)$' ./cmd/session/ 2>&1 \
       | awk '!/^=== (RUN|PAUSE|CONT|NAME)/ && !/^[[:space:]]*--- PASS/ && !/^PASS$/' ; test "${PIPESTATUS[0]}" -eq 0
 
 # The sign-in handler against a test Keycloak in a container (host network, a free port, a random admin password), removed at the

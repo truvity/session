@@ -260,6 +260,8 @@ Readers' copies of the JWKS may hold the revoked key for up to `max-age` (300 se
   3. **Then run the command once.** It is a process of its own and does not know which key a running server has used, so before the restart it is too early.
   4. **Never put the old item back** after that.
 
+**Going back a version after a rotation works**: 0.14.1 opened what 0.15.0 had sealed under the new key, and signed nobody out (tried with one site, on emulators). When you go forward again, run the command once more after the last old server is gone.
+
 An installation that starts on a new, empty store has nothing to rotate. That is also the other way through an update: with an empty store everybody signs in again. Stop every server first, [in this order](choose-installation.md#when-the-store-is-lost).
 
 **When a new, empty store is the only way.** When the WARN line `a data key is not used for new values`, with the reason `passed_over`, names `session-key` or `lookup-key` after an update, do not rotate: start on a new, empty store.

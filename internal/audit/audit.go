@@ -14,8 +14,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"time"
+
+	"connectrpc.com/connect"
 
 	"atoom.id/transport/gen/atoom/transport/v1alpha1/transportv1alpha1connect"
 	"github.com/truvity/audit/emitter"
@@ -65,6 +68,8 @@ type Auditor struct {
 	policy  string
 	timeout time.Duration
 	signIn  time.Duration
+	now     func() time.Time
+	lines   limiter
 }
 
 // New returns an Auditor. Nothing is sent until the first event.
@@ -84,7 +89,11 @@ func New(o Options) (*Auditor, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Auditor{e: e, policy: o.Policy, timeout: cmp.Or(o.Timeout, DefaultTimeout), signIn: cmp.Or(o.SignInTimeout, SignInTimeout)}, nil
+	now := o.Now
+	if now == nil {
+		now = time.Now
+	}
+	return &Auditor{e: e, policy: o.Policy, timeout: cmp.Or(o.Timeout, DefaultTimeout), signIn: cmp.Or(o.SignInTimeout, SignInTimeout), now: now}, nil
 }
 
 // Emit sends one event. A sign-in waits until the transport says the record is durable, and its failure is the sign-in's (decision
@@ -93,7 +102,38 @@ func New(o Options) (*Auditor, error) {
 //
 // What happened has happened, whoever still waits for the answer: a caller that goes away does not end an emit, only a time limit does,
 // its own or the one of ctx. Otherwise a client could keep the record of its refusal out of the log by hanging up.
+//
+// Each best-effort record that is lost has a line in the log, one for a kind of event in a minute, with the number of them.
 func (a *Auditor) Emit(ctx context.Context, e core.Event) error {
+	err := a.emit(ctx, e)
+	if err != nil && e.Kind != core.EventSignIn {
+		if n, ok := a.lines.due(string(e.Kind), a.now()); ok {
+			slog.Error("an audit record is lost", "site", e.Site, "event", string(e.Kind), "step", lostAt(err), "code", codeOf(err), "records", n)
+		}
+	}
+	return err
+}
+
+// lostAt is the step that lost a record: the pseudonym of its person, which needs the key store or the store, or the transport.
+func lostAt(err error) string {
+	if errors.Is(err, errPseudonym) {
+		return "pseudonym"
+	}
+	return "transport"
+}
+
+// codeOf is the code of an error, never its text.
+func codeOf(err error) string {
+	if c := connect.CodeOf(err); c != connect.CodeUnknown {
+		return c.String()
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return connect.CodeDeadlineExceeded.String()
+	}
+	return connect.CodeUnknown.String()
+}
+
+func (a *Auditor) emit(ctx context.Context, e core.Event) error {
 	ev, err := a.Event(e)
 	if err != nil {
 		return err
@@ -228,7 +268,14 @@ func (m mac) Mac(ctx context.Context, req emitter.MacRequest) ([]byte, error) {
 	if err != nil || g == 0 {
 		return nil, errors.New("audit: an epoch that is not YYYYMM")
 	}
-	return m.p.Pseudonym(ctx, req.Label, req.Input, uint32(g))
+	b, err := m.p.Pseudonym(ctx, req.Label, req.Input, uint32(g))
+	if err != nil {
+		return nil, errors.Join(errPseudonym, err)
+	}
+	return b, nil
 }
+
+// errPseudonym marks an error of the seal block, so that the line of a lost record tells it from the transport's.
+var errPseudonym = errors.New("audit: no pseudonym")
 
 var _ core.Auditor = (*Auditor)(nil)
