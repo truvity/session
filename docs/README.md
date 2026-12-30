@@ -26,9 +26,11 @@ The app's traffic does not go through `session`. The gateway sends `session` the
 
 ## Ways to install it
 
+[Choose an installation](choose-installation.md) compares them: the store, the root key, and what each needs.
+
 | Way | Where it stands |
 | --- | --- |
-| [Kubernetes, with the Helm chart](install.md#kubernetes-with-the-chart) | Published with each release. The tests check what the chart renders; they do not install it in a cluster. |
+| [Kubernetes, with the Helm chart](install.md#kubernetes-with-the-chart) | Published with each release. CI installs it in a small cluster, with PostgreSQL and with DynamoDB Local. AWS roles and keys are checked as documents only. |
 | [One Linux machine, with systemd](one-machine.md) | The files are in each release. The tests run its commands in containers, not under systemd. For real use the root key is in AWS KMS: there is no choice without a cloud yet. |
 | [AWS Lambda, behind API Gateway](lambda.md) | Tested in AWS's emulator only, **not run on real AWS Lambda**. One site, and no robots or agents. |
 

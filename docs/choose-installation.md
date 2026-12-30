@@ -1,0 +1,82 @@
+# Choosing an installation
+
+For a new operator: which parts to put together, what each combination needs, and how far it is tested. The steps are in [install.md](install.md), [lambda.md](lambda.md) and [one-machine.md](one-machine.md).
+
+## Two choices, then a place
+
+The two choices do not depend on each other.
+
+**1. The store** holds the sessions and the wrapped signing pairs: the key pairs that session signs with, new ones every day, encrypted under the root key.
+
+| | Take it when |
+| --- | --- |
+| DynamoDB | You run in AWS. There is no server to look after |
+| PostgreSQL | You have a PostgreSQL to use, or no AWS. It must be a primary with `fsync` on ([install.md](install.md#postgresql)) |
+
+**2. The root key** wraps the signing pairs. Who can use it can sign as your site.
+
+| | Take it when |
+| --- | --- |
+| AWS KMS | Always, for production today. The key never leaves KMS. It works with either store, and from outside AWS too. There, give `serve` and `mint` separate credentials: the chart's top-level `extraEnv` goes to both, so credentials in it would give both the same identity |
+| A key driver over a socket | You have a driver, a process of its own beside session, that keeps a root safely. session is tested with one driver only, the software key driver of atoom (the library that session's stores and keys are built on), and that one is **for development**: its root is a plain file |
+
+There is a second key, the wrapping key, which protects the data in the store. It goes on KMS beside the root, or in a file ([key-rotation.md](key-rotation.md#what-the-deployment-provides)).
+
+**Then the place:** Kubernetes when you have a cluster, one Linux machine with systemd when you do not, or your own computer for a trial. Lambda is there to try, not to rely on.
+
+## The shapes
+
+Every shape also needs a gateway that asks session about each request, a client at your issuer and, for real use, an audit transport with a writer behind it: without a working transport every sign-in is answered 503 ([what an installation needs](install.md#what-an-installation-needs)).
+
+| Shape | You need | Store | Root key | Install | State |
+| --- | --- | --- | --- | --- | --- |
+| Kubernetes on AWS | Kubernetes 1.30, nodes without swap; a table, two keys and two roles, [which a second chart can make](install.md#on-aws-kms-and-dynamodb) | DynamoDB | AWS KMS | The chart, [kms-dynamodb](../examples/kubernetes/kms-dynamodb/values.yaml) | **Tested with emulators only** |
+| Kubernetes with PostgreSQL | The same, with a database for the table, [which the second chart can make too](install.md#without-aws-postgresql) | PostgreSQL | AWS KMS | The chart, [kms-postgres](../examples/kubernetes/kms-postgres/values.yaml) | **PostgreSQL tested in CI, KMS with emulators only** |
+| Kubernetes with a key driver of yours | A driver that holds the root, a second one for `mint` | Either, or a store driver over a socket | Over a socket | The chart, [sidecars](install.md#kubernetes-with-the-chart) | **Not production ready.** The sockets are tested in CI, with the software key driver |
+| One machine | Linux with systemd 250, PostgreSQL, a network path to KMS | PostgreSQL | AWS KMS | [one-machine.md](one-machine.md) | **PostgreSQL tested in CI, KMS with an emulator only.** Not tested under systemd |
+| AWS Lambda | An API Gateway, a scheduler that runs `session mint` | DynamoDB | AWS KMS | [lambda.md](lambda.md) | **Not production ready.** Tested with emulators only, never run on AWS Lambda |
+| Trial in a cluster | One node, an issuer | One PostgreSQL pod | A file | The chart, [trial](../examples/kubernetes/README.md#the-trial) | **For development only** |
+| Trial on your computer | An issuer | Memory | A file | [`session serve`](install.md#a-developers-local-run) | **For development only** |
+| Trial with everything in it | Docker | DynamoDB Local | An emulator | [examples/stack](../examples/stack/README.md) | **For development only**, tested in CI |
+
+What the state rests on:
+
+- **No test here runs against AWS.** CI uses DynamoDB Local and emulators of KMS. They check no signature, role or key policy, so try your roles and key policies in a test installation first.
+- **CI installs the chart in a cluster of one node**, on a PostgreSQL cluster and on DynamoDB Local that the second chart, `session-infra`, asked for. The root is the software key driver there. AWS roles, keys and policies are checked as documents only.
+- **`just test-shapes` is run by hand, not in CI.** It installs the three chart examples, signs a person in at Keycloak, upgrades from the last release, empties the store and uninstalls. On top of the examples' values it sets the endpoints and credentials of the emulators (DynamoDB Local and session's own KMS emulator), the certificate authority of its issuer, the audit records on stdout, and the images of the tests.
+- The audit transport is yours to try as well: NATS is tested in CI, SQS is not, and no example is tested with either.
+
+## When the store is lost
+
+The store has no backup to restore, and needs none. **Do not restore an old copy:** it brings back sessions that were signed out and signing pairs that were revoked. The way back is an empty store:
+
+- everybody signs in again;
+- `session mint` makes new signing pairs. The issuer and your apps follow them by themselves when they read `/_session/jwks`;
+- pseudonyms in audit records are new from then on.
+
+The root and the wrapping key are not in the store, and stay as they are. Without the root no pair can be opened, and without the wrapping key no session: then empty the store too.
+
+**Do it in this order, also when session seems to work again by itself:**
+
+1. Stop every `serve` (and Lambda authorizer).
+2. Make the store empty, again if `serve` or `mint` has already run on the new one.
+3. Run `session mint` once.
+4. Start `serve`, on the same UTC day.
+
+A `serve` that keeps running when its store is replaced signs people in again after the next `mint`. But the next process that starts, at an upgrade or when a node goes, refuses with `no data key is made for a ring that is in use`. The log then also names a run of `session ring show` with `--entries unproven`: that is for other cases. After a lost store, follow the four steps.
+
+| Shape | Stop and start | An empty store |
+| --- | --- | --- |
+| Kubernetes | `replicaCount: 0` in the values and back, or `kubectl scale`; `mint` with `kubectl create job --from=cronjob/session-mint mint-now` | DynamoDB: delete the table and make it again, with the expiry on `ttl`; a table of `session-infra` has [deletion protection](install.md#what-stays-after-an-uninstall). PostgreSQL: `DROP SCHEMA atoom_store CASCADE` on the primary; `mint` makes the tables |
+| One machine | [Losing the database](one-machine.md#losing-the-database) | the same page |
+| AWS Lambda | Reserved concurrency 0 on both functions and back; `mint` where you run it | As DynamoDB above. Not tested |
+| Trial in a cluster | As Kubernetes | Delete the `postgres` pod |
+| Trial on your computer | Start it again: the memory store is lost at every stop, and it needs no `mint` | |
+
+`just test-shapes` takes the four steps for the three chart examples and signs a person in again. `just test-one-machine`, a job of CI, stops `serve`, empties the database and deletes the wrapping key: `serve` then does not start, and after `mint` it does. It signs nobody in.
+
+## Not supported yet
+
+- **OpenBao as the only key store.** It has no operation for the wrapping key, which is a key agreement (ECDH on P-384).
+- **One machine without a cloud KMS, safe for production.** On such a machine the root is a plain file today ([one-machine.md](one-machine.md#choose-the-root-first)).
+- **A self-hosted key service backed by hardware**, as the place of the root. The socket is there; no driver for it is tested with session.

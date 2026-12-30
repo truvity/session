@@ -72,7 +72,8 @@ snapshot:
 
 # The atoom images that the tests run are of the atoom version that session is built with (go.mod): before atoom 1.0 a library
 # and a driver of different versions are not promised to work together. The chart's default driver images are the pins
-# here, tag and digest, so what the tests run is what the chart runs.
+# here, tag and digest, so what the tests run is what the chart runs. The trial of examples/kubernetes names no image: its README
+# takes the pin from here, and so does test-shapes.
 check-atoom-images:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -83,6 +84,10 @@ check-atoom-images:
     chart=$(refs charts/session/values.yaml)
     other=$(comm -23 <(printf '%s\n' "$chart") <(refs Justfile))
     [ -n "$chart" ] && [ -z "$other" ] || { echo "check-atoom-images: charts/session/values.yaml must name the Justfile's pins, tag and digest; not among them: [$(echo $other)]" >&2; exit 1; }
+    for file in values.yaml root.yaml; do
+        images=$(grep -c 'image: KEY_DRIVER_IMAGE$' "examples/kubernetes/trial/$file") || true
+        [ "$images" -gt 0 ] && ! refs "examples/kubernetes/trial/$file" | grep . || { echo "check-atoom-images: examples/kubernetes/trial/$file must say KEY_DRIVER_IMAGE and name no atoom image" >&2; exit 1; }
+    done
 
 # The rule that holds the automatic release back (hack/release-hold.sh).
 release-hold-test:
@@ -711,6 +716,17 @@ test-chart-dynamodb:
     KIND_NODE_IMAGE="{{ kind_node_image }}" REGISTRY_IMAGE="{{ registry_image }}" NGINX_IMAGE="{{ nginx_image }}" CURL_IMAGE="{{ curl_image }}" \
       KEY_SOFTWARE_IMAGE="{{ atoom_key_software_image }}" ACK_DYNAMODB_CHART="{{ ack_dynamodb_chart }}" ACK_DYNAMODB_IMAGE="{{ ack_dynamodb_image }}" \
       DYNAMODB_IMAGE="{{ dynamodb_image }}" hack/chart-in-kind.sh dynamodb
+
+# The values of examples/kubernetes in a kind cluster of this run, by hand and not in CI. New beside test-chart-*, which prove
+# session-infra and the loss of a pod: a person signs in through Envoy at Keycloak, both keys are on a KMS (session's test double), the
+# last released chart is upgraded to this tree, and an emptied store comes back (hack/shapes-in-kind.sh says what it does not prove).
+# `just test-shapes trial` runs one. Move previous_chart after each release: it is the last released chart, tag and digest. While a
+# running installation cannot upgrade from it to this tree directly, set it to "".
+previous_chart := "oci://ghcr.io/truvity/charts/session:0.12.0@sha256:0f7f62abdab6d37936ade27beb465f339124164c7817aa3195cc5e5c562c08f7"
+test-shapes *shapes:
+    KIND_NODE_IMAGE="{{ kind_node_image }}" REGISTRY_IMAGE="{{ registry_image }}" ENVOY_IMAGE="{{ envoy_image }}" CURL_IMAGE="{{ curl_image }}" \
+      KEYCLOAK_IMAGE="{{ keycloak_image }}" DYNAMODB_IMAGE="{{ dynamodb_image }}" POSTGRES_IMAGE="{{ postgres_image }}" \
+      KEY_SOFTWARE_IMAGE="{{ atoom_key_software_image }}" PREVIOUS_CHART="{{ previous_chart }}" hack/shapes-in-kind.sh {{ shapes }}
 
 # Known vulnerabilities in the dependencies.
 vuln:

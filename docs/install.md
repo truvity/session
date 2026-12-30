@@ -1,5 +1,7 @@
 # Installing session in front of a site
 
+Not sure which store, key and place to take? Start with [choose-installation.md](choose-installation.md).
+
 For operators: what an installation needs, how each kind of proxy asks session, and what to watch at the first start and at the switch of a live route. The site file is in [design, section 10](design.md#10-site-configuration), with a full example in [examples/site.yaml](../examples/site.yaml). Apps behind session are served by [apps.md](apps.md). One machine without a cluster, with systemd and PostgreSQL: [one-machine.md](one-machine.md).
 
 ## What an installation needs
@@ -182,7 +184,7 @@ and for `session`:
 store: {type: postgres, postgres: {existingSecret: session-infra-db-app, key: uri}}
 ```
 
-**PostgreSQL holds the store, not the keys.** An installation without AWS still needs a root key: on AWS KMS after all, or in a key driver over a socket (`keys.root.driver: socket`), such as a self-hosted, hardware-backed key service. The software key driver of [the trial below](#a-trial-with-the-software-key-driver) is for trials only.
+**PostgreSQL holds the store, not the keys.** An installation without AWS still needs a root key: on AWS KMS after all, or in a key driver over a socket (`keys.root.driver: socket`), for which [no driver safe for production is tested yet](choose-installation.md#not-supported-yet). The software key driver of [the trial below](#a-trial-with-the-software-key-driver) is for trials only.
 
 - **TLS.** The operator's connection string names no `sslmode`. The connection is then encrypted, because the operator's servers offer TLS, but session does not check who answers, and would go on in clear text with a server that offers none. For `verify-full` add the operator's CA (`ca.crt` alone: the same Secret holds the CA's private key) to `extraVolumes`, `extraVolumeMounts` and `extraEnv`, beside what is there:
 
@@ -198,7 +200,7 @@ store: {type: postgres, postgres: {existingSecret: session-infra-db-app, key: ur
 
 ### What stays after an uninstall
 
-`helm uninstall` removes the roles and their associations, and leaves everything that holds data or a key: the table, the keys, their aliases and the PostgreSQL cluster. Installing again with the same release name and namespace takes the objects back. There is no backup: when a store is lost, everybody signs in again and `session mint` makes new pairs, and a restored copy would bring back sessions that were signed out.
+`helm uninstall` removes the roles and their associations, and leaves everything that holds data or a key: the table, the keys, their aliases and the PostgreSQL cluster. Installing again with the same release name and namespace takes the objects back. There is no backup: when a store is lost, everybody signs in again and `session mint` makes new pairs ([stop the servers first](choose-installation.md#when-the-store-is-lost)), and a restored copy would bring back sessions that were signed out.
 
 **Argo CD** takes Helm's `helm.sh/resource-policy: keep` as "do not delete with the application" only, and would still prune an object that is no longer rendered: after a change of `store.type`, of `clusterName` or of the release name. For the PostgreSQL cluster that means its volumes. The same objects therefore carry `argocd.argoproj.io/sync-options: Prune=false,Delete=false`. Argo CD then shows a left object as out of sync until you remove it by hand.
 
@@ -256,7 +258,7 @@ To run a build of `master`, install from the git tree and set `images.session.ta
 
 **Development only.** The software key driver with `--lab-root` keeps the root in a plain file: whoever can read the volume has the root. Do not use it for a real installation.
 
-The example is one site, `docs`, in the namespace `session`, with a release named `session`. The root is made by hand, before the first install: without it `mint` fails with `the root layer of the key port did not serve the call`, and the pods restart in a loop.
+The same as files that run, with a database: [examples/kubernetes/trial](../examples/kubernetes/README.md#the-trial). The example is one site, `docs`, in the namespace `session`, with a release named `session`. The root is made by hand, before the first install: without it `mint` fails with `the root layer of the key port did not serve the call`, and the pods restart in a loop.
 
 **1. The purposes of each driver.** `session purposes` writes them. The image runs `session`, so it can be run from there:
 

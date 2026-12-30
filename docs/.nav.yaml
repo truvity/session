@@ -2,6 +2,7 @@
 # The label is the short name in the menu; the title of the page is its own first heading.
 nav:
   - Start: README.md
+  - Choose an installation: choose-installation.md
   - Install:
       - Every installation, and Kubernetes: install.md
       - AWS Lambda: lambda.md

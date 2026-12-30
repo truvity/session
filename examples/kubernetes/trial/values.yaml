@@ -1,0 +1,52 @@
+# A trial of session on Kubernetes that needs no cloud account: FOR DEVELOPMENT ONLY. `just test-shapes` installs this file.
+# The root key is a plain file on a volume (atoom's software key driver with --lab-root): whoever can read the volume has it.
+# The database is one pod that keeps nothing (postgres.yaml), and the audit records reach no writer.
+#
+# Before the install, in this order (README.md): the image of the key driver, here and in root.yaml, the namespace, the two ConfigMaps
+# of purposes, root.yaml and postgres.yaml.
+store:
+  type: postgres
+  postgres: {existingSecret: session-postgres, key: dsn}
+
+keys:
+  rootInstallation: lab/session
+  wrapping: socket
+  root: {driver: socket}
+  socket:
+    # Two drivers, each with a state directory of its own: the server's opens signing pairs, the minter's makes them.
+    serveSidecar:
+      image: KEY_DRIVER_IMAGE
+      args: [serve, --lab-root, --socket, /run/session/key/key.sock, --state-dir, /var/lib/atoom-keys/serve, --purposes, /etc/atoom/purposes.json]
+      volumeMounts: [{name: keys, mountPath: /var/lib/atoom-keys}, {name: purposes-serve, mountPath: /etc/atoom}]
+    mintSidecar:
+      image: KEY_DRIVER_IMAGE
+      args: [serve, --lab-root, --socket, /run/session/key/key.sock, --state-dir, /var/lib/atoom-keys/mint, --purposes, /etc/atoom/purposes.json]
+      volumeMounts: [{name: keys, mountPath: /var/lib/atoom-keys}, {name: purposes-mint, mountPath: /etc/atoom}]
+
+audit: {transport: stdout}
+
+extraVolumes:
+  - {name: keys, persistentVolumeClaim: {claimName: session-keys}}
+  - {name: purposes-serve, configMap: {name: purposes-serve}}
+mint:
+  extraVolumes:
+    - {name: purposes-mint, configMap: {name: purposes-mint}}
+
+networkPolicy:
+  proxyFrom:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: gateway}}
+
+config:
+  documents:
+    site: |
+      site: docs
+      host: docs.example.com
+      issuers:
+        - id: corp
+          label: Example Corp
+          issuer: https://issuer.example.com/realms/staff
+          client: {id: session-docs, auth: private_key_jwt}
+          scopes: [openid]
+      session: {idle: 30m, max: 8h}
+      routes:
+        - {match: {prefix: /}, mode: session}
