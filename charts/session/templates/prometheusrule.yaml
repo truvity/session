@@ -6,8 +6,9 @@
 {{- $ns := $.Release.Namespace }}
 {{- $match := printf "namespace=%q,job=%q" $ns (.job | default (printf "%s/%s" $ns $name)) }}
 {{- $cronjob := printf "namespace=%q,cronjob=%q" $ns (printf "%s-mint" $name) }}
-{{- $checks := printf "session_checks_total{%s}" $match }}
-{{- /* Without the checks whose caller went away before the answer: nobody got a 503 there, and a client could set off the alert. */}}
+{{- /* Both without the checks whose caller went away before the answer: nobody got a 503 there, and a client could set off the alert,
+       or keep it quiet by making the total larger. */}}
+{{- $checks := printf "session_checks_total{%s,reason!=\"gone\"}" $match }}
 {{- $unavailable := printf "session_checks_total{%s,outcome=\"unavailable\",reason!=\"gone\"}" $match }}
 {{- $share := divf .unavailablePercent 100 }}
 {{- $doc := "https://github.com/truvity/session/blob/master/docs/install.md" }}
@@ -116,7 +117,7 @@ spec:
             sum by (namespace, site) (
               increase(session_idle_refresh_failed_total{ {{- $match -}} }[10m])
               + increase(session_exchange_cache_write_failed_total{ {{- $match -}} }[10m])
-            ) / sum by (namespace, site) (increase(session_checks_total{ {{- $match }},outcome!="deny",reason!="bearer"}[10m])) > 0.02
+            ) / sum by (namespace, site) (increase(session_checks_total{ {{- $match }},outcome!="deny",reason!~"bearer|gone"}[10m])) > 0.02
           for: 15m
           labels: {severity: critical}
           annotations:

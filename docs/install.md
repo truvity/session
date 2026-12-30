@@ -409,11 +409,11 @@ Critical. session could not send at least one audit record in the last 15 minute
 - The record of a sign-in: the sign-in was refused with 503, so nothing happened without a record. While no record can be sent, nobody can sign in.
 - Any other record, such as of a logout, a refused request or a change of a signing key: what it is about has happened, and the record is lost. The next record that gets through carries the number of those lost since the process started.
 
-Look at the transport (the NATS stream and its credentials, the queue, or the socket's driver), and at the sealing key (`keys.wrapping`): without it the pseudonym in the record cannot be made. A single one can also be a transport that was slow once: session waits 1 second for it, and 10 seconds for the record of a sign-in. A caller that goes away loses no record.
+Look at the transport (the NATS stream and its credentials, the queue, or the socket's driver), and at the sealing key (`keys.wrapping`): without it the pseudonym in the record cannot be made. A single one can also be a transport that was slow once: session waits 1 second for it (inside a token exchange, at most what is left of the exchange's time), and 10 seconds for the record of a sign-in. A caller that goes away loses no record.
 
 ### SessionStoreWriteFailed
 
-Critical. For 15 minutes the store has answered the check's reads, and more than 2% of the checks, refused requests and bearer callers not counted, have failed to write to it. Look at the store's capacity and at the right of the server's identity to write.
+Critical. For 15 minutes the store has answered the check's reads, and more than 2% of the checks, refused requests, bearer callers and callers that went away not counted, have failed to write to it. Look at the store's capacity and at the right of the server's identity to write.
 
 When the store refuses every write:
 

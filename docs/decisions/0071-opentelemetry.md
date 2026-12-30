@@ -40,7 +40,7 @@ Measured on 2026-12-30, Linux amd64, Go 1.27, on a machine with other load, so t
 | With a session | 0.42 ms, 612 | 0.50 ms, 780 | 0.55 ms, 780 | 0.71 ms, 845 |
 | With the identity header | 0.84 ms, 614 | 0.50 ms, 782 | 0.57 ms, 781 | 1.10 ms, 848 |
 
-The 168 allocations more come from the library's hook on the calls of the store and the keys, which makes the attributes of the metrics on `/metrics`. session's own spans cost none when traces are off, so nothing in session can take them away. The row of the identity header shows how rough the times are.
+The 168 allocations more come from the library's hook on the calls of the store and the keys, which makes the attributes of the metrics on `/metrics`. session's own spans cost none when traces are off. Without that hook a check is back at 613, and the metrics of the calls of the store and the keys are gone: keeping them is a choice. The row of the identity header shows how rough the times are.
 
 | | Before | Now |
 | --- | --- | --- |
