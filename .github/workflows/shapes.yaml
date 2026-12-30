@@ -1,0 +1,72 @@
+# The installation shapes of examples/kubernetes, each installed from the last released chart in a kind cluster of its job and
+# upgraded to this tree (hack/shapes-in-kind.sh says what it proves and what it does not). No secret and no cloud account.
+#
+# Not required for a merge: it is a workflow of its own, outside the `check` job of ci.yaml, because it runs only for what it
+# tests. A required job that is skipped by a path filter would block a pull request.
+#
+# It runs for a pull request that changes the charts, the examples, the script, its pins or the code of the images; by hand; and
+# once a week, for what changes without a commit here, and because the released chart to start from is only as fresh as
+# `previous_chart` in the Justfile.
+name: shapes
+
+on:
+  pull_request:
+    paths:
+      - charts/**
+      - examples/kubernetes/**
+      - examples/stack/config/** # the script takes the proxy's configuration and the realm from here
+      - hack/shapes-in-kind.sh
+      - Justfile
+      - cmd/**
+      - core/**
+      - internal/**
+      - "!**/*_test.go"
+      - go.mod
+      - go.sum
+      - .ko.yaml
+      - devbox.json
+      - devbox.lock
+      - .github/workflows/shapes.yaml
+  # Monday, before auto-release.yaml. Away from midnight UTC, over which a run can fail (the script says why).
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shapes-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  shapes:
+    name: upgrade from the last release (${{ matrix.shape }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shape: [kms-dynamodb, kms-postgres, trial]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: truvity/ci-actions/setup-devbox@82e404675ef3f826755e2939d1072cddcd07ed26 # v3.9.0
+      # As in ci.yaml's job `charts-in-cluster`: the memory step of the hardening needs the node's swap off.
+      - name: Turn swap off
+        run: |
+          sudo swapoff -a
+          if [ -n "$(tail -n +2 /proc/swaps)" ]; then echo "swap is still on" >&2; exit 1; fi
+      # Nothing here is pulled from public.ecr.aws, so there is no cache of it (hack/public-ecr-cache.sh).
+      - run: devbox run -- just test-shapes "${{ matrix.shape }}"
+        env:
+          SHAPES_LOGS: ${{ runner.temp }}/shapes-logs
+      - name: Keep the cluster's logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shapes-logs-${{ matrix.shape }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/shapes-logs
+          if-no-files-found: ignore
+          retention-days: 7
