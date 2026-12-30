@@ -20,6 +20,7 @@ import (
 	"github.com/truvity/session/internal/sealer/sealertest"
 	"github.com/truvity/session/internal/sites"
 	"github.com/truvity/session/internal/storetest"
+	"github.com/truvity/session/internal/telemetry"
 )
 
 // objects are the documents of a render of one kind.
@@ -45,6 +46,7 @@ func TestTheAlerts(t *testing.T) {
 	for file, args := range map[string][]string{
 		"tests.yaml":          nil,
 		"after-the-move.yaml": {"--set", "monitoring.rules.skippedRingEntries=3"},
+		"longest-mint.yaml":   {"--set", "monitoring.rules.mint.maxAgeHours=22"},
 		"ten-percent.yaml":    {"--set", "monitoring.rules.unavailablePercent=10,monitoring.rules.job=scrape: session"},
 	} {
 		t.Run(file, func(t *testing.T) {
@@ -210,6 +212,11 @@ func metrics(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	site, ok := table.Site("docs.example.test")
+	if !ok {
+		t.Fatal("no site")
+	}
+	site.Rings("identity-header")
 	now := time.Now().Unix()
 	token := base64.RawURLEncoding.EncodeToString([]byte(`{"typ":"`+core.BearerTypATJWT+`"}`)) + "." +
 		base64.RawURLEncoding.EncodeToString(fmt.Appendf(nil, `{"iss":%q,"sub":"robot","aud":"robots","iat":%d,"exp":%d}`, issuer, now, now+60)) + ".c2ln"
@@ -231,7 +238,9 @@ func metrics(t *testing.T) string {
 	store.Down.Store(true)
 	check(t.Context(), "/api/x", core.Unavailable)
 	var b strings.Builder
-	if err := table.WriteMetrics(&b); err != nil {
+	// The page of /metrics as serve writes it, without telemetry.
+	var off *telemetry.Telemetry
+	if err := off.WritePage(t.Context(), &b, table.WriteMetrics, telemetry.Families(), table.Samples); err != nil {
 		t.Fatal(err)
 	}
 

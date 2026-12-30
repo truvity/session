@@ -1,0 +1,26 @@
+# The highest monitoring.rules.mint.maxAgeHours that the schema allows, 22: the signing pairs alert keeps a limit of 1 hour.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  # The pairs end a day after the start.
+  - name: the signing pairs run out
+    interval: 1m
+    input_series:
+      - {series: 'session_site_up{namespace="session",job="session/session",pod="a",site="docs"}', values: 1x1500}
+      - {series: 'session_ring_last_generation_end_timestamp_seconds{namespace="session",job="session/session",pod="a",site="docs",purpose="identity-header"}', values: 86400x1500}
+      - {series: 'kube_cronjob_created{namespace="session",cronjob="session-mint"}', values: 0x1500}
+      - {series: 'kube_cronjob_status_last_successful_time{namespace="session",cronjob="session-mint"}', values: 0+60x1500}
+    promql_expr_test:
+      - {expr: 'ALERTS{alertstate="firing"}', eval_time: 23h, exp_samples: []}
+    alert_rule_test:
+      - eval_time: 23h20m
+        alertname: SessionSigningPairsEnding
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: session, site: docs, purpose: identity-header}
+            exp_annotations:
+              summary: session runs out of signing pairs for the site docs (identity-header)
+              description: >-
+                The time left is under 1h, or there is none, until the last signing pair of the ring identity-header of the site docs
+                ends. session mint does not make new pairs, or a server cannot read the ring. When the pairs end, sign-in and every
+                request that needs a signature fail.
+              runbook_url: https://github.com/truvity/session/blob/master/docs/install.md#sessionsigningpairsending

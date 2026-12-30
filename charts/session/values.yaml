@@ -191,7 +191,9 @@ monitoring:
     mint:                # the alert on `mint` reads kube-state-metrics, not session's own metrics
       enabled: true      # false without kube-state-metrics: the alert then always fires. Watch `mint` in another way
       maxAgeHours: 6     # since the last successful run; more than mint.schedule's interval, at most 22
-    unavailablePercent: 1   # SessionCheckUnavailable: the share of a site's checks answered 503 for one reason
+                         # SessionSigningPairsEnding, on or off with the rules, fires under 22 - maxAgeHours hours of pairs, at least 1.
+                         # So maxAgeHours must be longer than the time between two runs of mint, also with enabled false
+    unavailablePercent: 1   # SessionCheckUnavailable and SessionSiteBusy: the share of a site's requests answered 503
     # SessionItemsSkipped: how many skipped ring entries of a site are expected. 0 for a new installation; after the move, the
     # number of kids that `session ring show` listed as dropped (docs/key-rotation.md).
     skippedRingEntries: 0
