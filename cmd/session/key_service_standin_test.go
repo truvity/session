@@ -77,8 +77,11 @@ type keyService struct {
 	// rate calls in per are allowed to each caller: serviceRate a minute, unless a test lowers it.
 	rate int
 	per  time.Duration
-	out  map[string]int
-	most int
+	// retryAfter says whether a refusal over a limit names a time, in whole seconds, rounded up. Without it (the default, as a
+	// service may answer) a caller is told the reason `rate` alone.
+	retryAfter bool
+	out        map[string]int
+	most       int
 	// limited counts the calls refused because of a limit of the stand-in.
 	limited int
 	// hold, when set, is waited for by each Open; held is told of each that waits.
@@ -250,10 +253,10 @@ func (s *keyService) forget() {
 }
 
 // limit sets the rate of each caller and forgets the calls that count against it.
-func (s *keyService) limit(rate int, per time.Duration) {
+func (s *keyService) limit(rate int, per time.Duration, retryAfter bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.rate, s.per, s.limited = rate, per, 0
+	s.rate, s.per, s.retryAfter, s.limited = rate, per, retryAfter, 0
 	clear(s.window)
 }
 
@@ -280,14 +283,18 @@ func (s *keyService) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	s.window[caller] = slices.DeleteFunc(s.window[caller], func(at time.Time) bool { return now.Sub(at) >= s.per })
 	if len(s.window[caller]) >= s.rate || s.out[caller] >= serviceAtOnce {
 		s.limited++
-		// Retry-After names the time until the oldest call of the window leaves it, in whole seconds, rounded up.
+		// A refused call does not count against the rate. Retry-After, when the stand-in names one, is the time until a slot is
+		// free: the oldest call of the window leaves it, or 1 second over the calls at once.
 		after := time.Second
 		if len(s.window[caller]) >= s.rate {
-			after = s.per - now.Sub(s.window[caller][0]) + time.Second - 1
+			after = s.per - now.Sub(s.window[caller][0])
 		}
+		named := s.retryAfter
 		s.mu.Unlock()
-		w.Header().Set("Retry-After", strconv.Itoa(max(1, int(after/time.Second))))
-		refuse(w, r, connect.CodeResourceExhausted, "busy")
+		if named {
+			w.Header().Set("Retry-After", strconv.Itoa(max(1, int((after+time.Second-1)/time.Second))))
+		}
+		refuse(w, r, connect.CodeResourceExhausted, "rate")
 		return
 	}
 	s.window[caller] = append(s.window[caller], now)
@@ -301,6 +308,7 @@ func (s *keyService) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			s.busy--
 		}
 	}
+	named := s.retryAfter
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
@@ -314,8 +322,10 @@ func (s *keyService) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case faultBusy:
 		s.record(served{caller: caller, token: token, method: "refused: busy"})
-		w.Header().Set("Retry-After", "1")
-		refuse(w, r, connect.CodeResourceExhausted, "busy")
+		if named {
+			w.Header().Set("Retry-After", "1")
+		}
+		refuse(w, r, connect.CodeResourceExhausted, "rate")
 		return
 	}
 	s.h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), callerKey{}, [2]string{caller, token})))
