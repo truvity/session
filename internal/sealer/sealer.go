@@ -13,6 +13,10 @@
 // caller, and it may seal, open and hash under its own purposes in the site's scope and no other (the audit emitter's pseudonyms
 // among the hashes, decision 0023), sign and read the public key under its token purposes, hash the proofs of its token rings in
 // the scopes of those rings (decision 0068), and nothing else.
+//
+// The above is the mode `wrapped`. In the mode `under-root` (seal.DataKeysUnderRoot, decision 0073) each data key is one blob under
+// the data root, data-root-<installation>: there is no wrapping key, and every context names the installation of the root's
+// encryption context.
 package sealer
 
 import (
@@ -92,6 +96,56 @@ func KeySlots(installation string) []atoomx.KeySlot {
 	return out
 }
 
+// DataRootPurpose is the key port's purpose of the root of the data keys (algorithm ROOT) under the root: data-root-<installation>.
+// It takes the driver and key of RootPurpose(installation).
+func DataRootPurpose(installation string) string { return "data-root-" + installation }
+
+// KeyPurposesFor is the block's own declaration to a key driver in the mode: KeyPurposes (wrapped), or the data root with data_key
+// and decrypt (under the root).
+func KeyPurposesFor(mode seal.DataKeys, installation string) []purpose.Declaration {
+	if mode != seal.DataKeysUnderRoot {
+		return KeyPurposes(installation)
+	}
+	ps, _ := Purposes() // no token purpose: no error
+	return seal.KeyPurposesUnderRoot(DataRootPurpose(installation), RootPurpose(installation), ps)
+}
+
+// KeySlotsFor is KeySlots in the mode. Under the root it is the data root alone, which takes the driver and key of the root: the
+// root must have a choice (RootPurpose) when the keys are opened.
+func KeySlotsFor(mode seal.DataKeys, installation string) []atoomx.KeySlot {
+	if mode != seal.DataKeysUnderRoot {
+		return KeySlots(installation)
+	}
+	var out []atoomx.KeySlot
+	for _, d := range KeyPurposesFor(mode, installation) {
+		out = append(out, atoomx.KeySlot{Declaration: d, Slot: RootSlot, SameAs: RootPurpose(installation)})
+	}
+	return out
+}
+
+// setDataKeys sets where the data keys of a seal block lie, and the options that belong to that place alone. installation is the
+// local name; wraps is used by the mode wrapped only.
+func setDataKeys(o *seal.Options, mode seal.DataKeys, installation string, wraps seal.WrapForm) {
+	o.DataKeys = mode
+	if mode == seal.DataKeysUnderRoot {
+		o.DataRootPurpose = DataRootPurpose(installation)
+		return
+	}
+	o.WrappingPurpose, o.Wraps = WrappingPurpose(installation), wraps
+}
+
+// contextInstallation is the installation that a site's data block names: session/<installation> when the data keys are wrapped,
+// and the installation of the root's encryption context, verbatim, when they are under the root.
+func contextInstallation(mode seal.DataKeys, installation, root string) (string, error) {
+	if mode != seal.DataKeysUnderRoot {
+		return installation, nil
+	}
+	if root == "" {
+		return "", errors.New("sealer: data keys under the root need the installation of the root's encryption context")
+	}
+	return root, nil
+}
+
 // ProofScopes are the seal scopes in which the token block asks for the proofs of the rings of the purposes (atoom's
 // token.Options.ProofScope), one for each purpose with a ring. installation, entryScope and ringPrefix are what the token block
 // is given.
@@ -158,8 +212,12 @@ type EraseOptions struct {
 	Items        storev1alpha1connect.ItemServiceClient
 	Installation string
 	Site         string
-	// Wraps is the form of wrap the sites' blocks use (atoom's seal.Options.Wraps); required. Erase deletes both forms.
+	// Wraps is the form of wrap the sites' blocks use (atoom's seal.Options.Wraps); required when the data keys are wrapped, and
+	// not used under the root. Erase deletes both forms.
 	Wraps seal.WrapForm
+	// DataKeys and RootInstallation are as in Options.
+	DataKeys         seal.DataKeys
+	RootInstallation string
 }
 
 // Erase deletes every wrap of the site's seal scope, every purpose, generation and recipient (the seal block's Erase): what the site
@@ -174,8 +232,14 @@ func Erase(ctx context.Context, o EraseOptions) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	b, err := seal.New(ctx, seal.Options{Keys: o.Keys, Items: o.Items, Purposes: purposes, Rules: EraseRules(o.Site), Installation: o.Installation,
-		WrappingPurpose: WrappingPurpose(strings.TrimPrefix(o.Installation, InstallationPrefix)), KeyPrefix: SealPrefix(o.Site), Wraps: o.Wraps})
+	installation, err := contextInstallation(o.DataKeys, o.Installation, o.RootInstallation)
+	if err != nil {
+		return 0, err
+	}
+	so := seal.Options{Keys: o.Keys, Items: o.Items, Purposes: purposes, Rules: EraseRules(o.Site), Installation: installation,
+		KeyPrefix: SealPrefix(o.Site)}
+	setDataKeys(&so, o.DataKeys, strings.TrimPrefix(o.Installation, InstallationPrefix), o.Wraps)
+	b, err := seal.New(ctx, so)
 	if err != nil {
 		return 0, err
 	}
@@ -225,9 +289,9 @@ func Node(site string) string { return "session/" + site }
 
 // Options are what Open needs.
 type Options struct {
-	// Keys is the client of the key drivers that hold the wrapping key, started with KeyPurposes among its purposes, and the keys
-	// of the token purposes: one client, a key/route in front of the drivers when the purposes are on more than one
-	// (atoomx.KeySet.Route).
+	// Keys is the client of the key drivers that hold the wrapping key, or under the root the data root, started with KeyPurposesFor
+	// among its purposes, and the keys of the token purposes: one client, a key/route in front of the drivers when the purposes are
+	// on more than one (atoomx.KeySet.Route).
 	Keys keyv1alpha1connect.KeyStoreServiceClient
 	// Items is the client of the store where the wraps are kept, under the prefix <site>/seal/, and the token purposes' rings,
 	// under <site>/token-ring/: session's own store.
@@ -245,8 +309,15 @@ type Options struct {
 	Observe func(context.Context, token.Event)
 	// Clock is the token block's time; nil is time.Now. For tests.
 	Clock func() time.Time
-	// Wraps is the form of wrap the seal block writes and uses (--wraps); required.
+	// Wraps is the form of wrap the seal block writes and uses (--wraps); required when the data keys are wrapped, and not used
+	// under the root.
 	Wraps seal.WrapForm
+	// DataKeys says where the data keys lie: seal.DataKeysWrapped (`wrapped`, the zero value) or seal.DataKeysUnderRoot
+	// (`under-root`, decision 0073).
+	DataKeys seal.DataKeys
+	// RootInstallation is the installation of the root's encryption context (--root-installation). Under the root it is required,
+	// and the blocks name it in place of Installation, which then only gives the local name of the data root. Not used otherwise.
+	RootInstallation string
 	// Entries says which entries of the rings the token block accepts (--entries); required with token purposes.
 	Entries token.Entries
 	// Revoked are kids that are always refused (--revoked-kid).
@@ -266,7 +337,7 @@ type Block struct {
 }
 
 // Open makes the seal block (it ensures the wrapping key and the key of every signing purpose at once, so a missing or wrong key
-// fails the start) and mounts it; then, with token purposes, makes the token block over its client (it reads the public key of
+// fails the start; under the root there is no wrapping key, and the data root is first called for the first data key) and mounts it; then, with token purposes, makes the token block over its client (it reads the public key of
 // every token purpose at once) and mounts that.
 func Open(ctx context.Context, o Options) (*Block, error) {
 	if !core.ValidSiteName(o.Site) {
@@ -287,10 +358,15 @@ func Open(ctx context.Context, o Options) (*Block, error) {
 			signing = append(signing, p.Name)
 		}
 	}
-	proofs := ProofScopes(o.Installation, o.Site, RingPrefix(o.Site), o.Tokens)
-	b, err := seal.New(ctx, seal.Options{Keys: o.Keys, Items: o.Items, Purposes: purposes, Rules: Rules(o.Site, proofs, signing...), Installation: o.Installation,
-		WrappingPurpose: WrappingPurpose(strings.TrimPrefix(o.Installation, InstallationPrefix)), KeyPrefix: SealPrefix(o.Site), Wraps: o.Wraps,
-		Observe: o.SealObserve})
+	installation, err := contextInstallation(o.DataKeys, o.Installation, o.RootInstallation)
+	if err != nil {
+		return nil, err
+	}
+	proofs := ProofScopes(installation, o.Site, RingPrefix(o.Site), o.Tokens)
+	so := seal.Options{Keys: o.Keys, Items: o.Items, Purposes: purposes, Rules: Rules(o.Site, proofs, signing...), Installation: installation,
+		KeyPrefix: SealPrefix(o.Site), Observe: o.SealObserve}
+	setDataKeys(&so, o.DataKeys, strings.TrimPrefix(o.Installation, InstallationPrefix), o.Wraps)
+	b, err := seal.New(ctx, so)
 	if err != nil {
 		return nil, err
 	}
@@ -307,7 +383,7 @@ func Open(ctx context.Context, o Options) (*Block, error) {
 	// replica of a site shares its keys, so the replicas are one node (decision 0038).
 	tb, err := token.New(ctx, token.Options{Seal: out.C, Purposes: o.Tokens, Rules: token.AllowAll(), Items: o.Items,
 		RingPrefix: RingPrefix(o.Site), Node: Node(o.Site), Observe: o.Observe, Clock: o.Clock,
-		Installation: o.Installation, EntryScope: o.Site, Entries: o.Entries, Revoked: o.Revoked})
+		Installation: installation, EntryScope: o.Site, Entries: o.Entries, Revoked: o.Revoked})
 	if err != nil {
 		out.Stop()
 		return nil, err

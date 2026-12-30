@@ -58,14 +58,17 @@ const (
 )
 
 // makeLabRoot makes the root key set of the lab root's purpose in a state directory that is the local run's own: absent, empty, or
-// holding this root already and nothing but the keys of the declared purposes. Anything else is refused and nothing is written,
-// because a root written into the directory of a real installation's keys would make its next start refuse the directory. An
-// existing root is left as it is, and the driver checks it when it opens. No error names a path.
+// holding nothing but the root key sets of the declared roots and, once this root is there, the keys of the declared purposes.
+// Anything else is refused and nothing is written, because a root written into the directory of a real installation's keys would
+// make its next start refuse the directory. An existing root is left as it is, and the driver checks it when it opens. No error
+// names a path.
 func makeLabRoot(stateDir string, purposes []purpose.Declaration, name string) error {
-	own := map[string]bool{name + labRootExt: true}
+	own, roots := map[string]bool{}, map[string]bool{}
 	for _, d := range purposes {
 		if d.Algorithm != purpose.ROOT {
 			own[d.Name+keyFileExt] = true
+		} else {
+			roots[d.Name+labRootExt] = true
 		}
 	}
 	entries, err := os.ReadDir(stateDir)
@@ -82,6 +85,7 @@ func makeLabRoot(stateDir string, purposes []purpose.Declaration, name string) e
 		case strings.HasPrefix(n, tempMark):
 		case n == name+labRootExt:
 			have = true
+		case roots[n]: // the other lab root of this run
 		case own[n]:
 			others = true
 		default:

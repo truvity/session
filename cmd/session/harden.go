@@ -58,7 +58,7 @@ func refuseSoftwareKeys(slots []atoomx.KeySlot, choices map[string]atoomx.KeyCho
 	for _, k := range slots {
 		// The lab root (decision 0065) is a file that the software driver holds. It is for the store in memory, which is refused on
 		// Lambda, so it cannot come this far; it is refused here as well, so that this does not rest on that.
-		if c, named := choices[k.Declaration.Name]; !named || c.Driver == atoomx.DriverSoftware || c.Driver == atoomx.DriverLab {
+		if c, named := choices[k.ChoiceName()]; !named || c.Driver == atoomx.DriverSoftware || c.Driver == atoomx.DriverLab {
 			on = append(on, k.Declaration.Name)
 		}
 	}
