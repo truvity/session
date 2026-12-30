@@ -86,8 +86,8 @@ type app struct {
 	auditOut io.Writer
 	// start is the wait for a key store that is not available while `session serve` starts (startwait.go); nil in every other command.
 	start *startWait
-	// dataKeysLooked are the sites that the guard of --data-keys has looked at, and dataKeysMarked those whose marker it found or
-	// wrote (datakeys.go).
+	// dataKeysLooked are the sites whose marker the guard of --data-keys has read and found to fit, and dataKeysMarked those that
+	// have one (datakeys.go).
 	dataKeysLooked, dataKeysMarked map[string]bool
 }
 
@@ -149,7 +149,8 @@ func build(ctx context.Context, f serveFlags, serve bool) (*app, error) {
 	if err := a.openInstallation(ctx); err != nil {
 		return nil, err
 	}
-	// A store whose data keys are of the other mode stops the whole start (decision 0073).
+	// Under the root a store that does not fit the flags stops the whole start (decision 0073). Wrapped data keys are checked site
+	// by site, in openSigning.
 	if err := a.guardDataKeys(ctx); err != nil {
 		return nil, err
 	}

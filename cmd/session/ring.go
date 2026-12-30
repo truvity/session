@@ -142,9 +142,6 @@ func ring(args []string, w io.Writer) error {
 	if err := a.openInstallation(ctx); err != nil {
 		return err
 	}
-	if err := a.guardDataKeys(ctx); err != nil {
-		return err
-	}
 	names := a.names
 	switch {
 	case ringSite != "":
@@ -154,6 +151,13 @@ func ring(args []string, w io.Writer) error {
 		names = []string{ringSite}
 	case op == "revoke" && len(names) > 1:
 		return fmt.Errorf("ring revoke: the installation has several sites (%s): name the one with --ring-site", strings.Join(names, ", "))
+	}
+	// Under the root, `ring` only reads the markers, and needs each, before it opens any block (decision 0073).
+	if err := a.readRootMarkers(ctx, names); err != nil {
+		return err
+	}
+	if err := a.requireMarkers(names); err != nil {
+		return err
 	}
 	// A site's rings are opened on their own: a site whose keys fail does not stop `show` of the others, but is reported.
 	var failed []error
@@ -182,6 +186,9 @@ func ring(args []string, w io.Writer) error {
 		}
 		sg, err := a.openSigning(ctx, s, bundle)
 		if err != nil {
+			if errors.Is(err, errOtherDataKeys) {
+				slog.Error("site not opened", "site", name, "error", err.Error())
+			}
 			failed = append(failed, fmt.Errorf("site %s: %w", name, err))
 			continue
 		}
