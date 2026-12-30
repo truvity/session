@@ -2,11 +2,14 @@
 # The label is the short name in the menu; the title of the page is its own first heading.
 nav:
   - Start: README.md
+  - Migrate:
+      - From oauth2-proxy: replacing-oauth2-proxy.md
+      - From Envoy Gateway OIDC: migrating-from-envoy-gateway-oidc.md
   - Choose an installation: choose-installation.md
   - Install:
-      - Every installation, and Kubernetes: install.md
-      - AWS Lambda: lambda.md
+      - Kubernetes, and every installation: install.md
       - One machine: one-machine.md
+      - AWS Lambda: lambda.md
   - Configure:
       - Sites: sites.md
       - Policy: policy.md
@@ -16,9 +19,6 @@ nav:
       - Key rotation: key-rotation.md
       - Monitoring: https://truvity.github.io/session/install/#monitoring
       - Telemetry: telemetry.md
-  - Migrate:
-      - From Envoy Gateway OIDC: migrating-from-envoy-gateway-oidc.md
-      - From oauth2-proxy: replacing-oauth2-proxy.md
   - Design:
       - Design: design.md
       # A link to the records on GitHub, unless extra.decision_pages in mkdocs.yaml makes them pages (hack/site/hooks.py).
