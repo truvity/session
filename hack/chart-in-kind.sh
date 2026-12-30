@@ -85,11 +85,25 @@ docker exec -i "$name-control-plane" sh -ec 'mkdir -p /etc/containerd/certs.d/se
 [host."http://session-registry:5000"]
 EOF
 # In CI a registry keeps what is pulled from public.ecr.aws (hack/public-ecr-cache.sh; PUBLIC_ECR is its address on the loopback). The
-# node asks it first, for the same digest, and public.ecr.aws when it does not answer.
+# node asks it first, for the same digest, and public.ecr.aws when it does not answer. The test needs none: without it, all comes from
+# public.ecr.aws.
+# keep_ecr_cache: forget the registry when it does not answer.
+keep_ecr_cache() {
+    [ -n "${PUBLIC_ECR:-}" ] || return 0
+    if ! curl -sf -m 5 -o /dev/null "http://$PUBLIC_ECR/v2/"; then
+        say "WARNING: no registry answers at PUBLIC_ECR, $PUBLIC_ECR: pulling from public.ecr.aws"
+        unset PUBLIC_ECR
+    fi
+}
+keep_ecr_cache
 if [ -n "${PUBLIC_ECR:-}" ]; then
     ecr_cache=$(docker ps -q --filter "publish=${PUBLIC_ECR##*:}")
-    [ -n "$ecr_cache" ] || fail "PUBLIC_ECR is $PUBLIC_ECR, and no container listens there"
-    docker network connect --alias public-ecr-cache "$name" "$ecr_cache"
+    if [ -z "$ecr_cache" ] || ! docker network connect --alias public-ecr-cache "$name" "$ecr_cache"; then
+        say "WARNING: the node does not reach the registry at PUBLIC_ECR, $PUBLIC_ECR: pulling from public.ecr.aws"
+        unset PUBLIC_ECR
+    fi
+fi
+if [ -n "${PUBLIC_ECR:-}" ]; then
     docker exec -i "$name-control-plane" sh -ec 'mkdir -p /etc/containerd/certs.d/public.ecr.aws; cat >/etc/containerd/certs.d/public.ecr.aws/hosts.toml' <<'EOF'
 server = "https://public.ecr.aws"
 [host."http://public-ecr-cache:5000"]
@@ -316,6 +330,7 @@ metadata: {name: aws-local}
 stringData: {credentials: "[default]\naws_access_key_id = local\naws_secret_access_key = local\n"}
 EOF
     k wait --for=condition=Ready --timeout=180s pod/dynamodb pod/issuer >/dev/null || fail "DynamoDB Local and the fixed STS answer"
+    keep_ecr_cache
     helm install ack-dynamodb "${ACK_DYNAMODB_CHART/public.ecr.aws/${PUBLIC_ECR:-public.ecr.aws}}" ${PUBLIC_ECR:+--plain-http} -n "$ns" --wait --timeout 3m \
         --set "image.tag=${ACK_DYNAMODB_IMAGE#*:}" --set aws.region=eu-west-1 --set aws.credentials.secretName=aws-local \
         --set aws.endpoint_url="http://dynamodb.$ns:8000" --set aws.identity_endpoint_url="http://issuer.$ns" \

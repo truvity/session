@@ -187,11 +187,22 @@ jobs:
       - name: The key of the cache of public.ecr.aws
         id: ecr
         run: echo "key=$(bash hack/public-ecr-cache.sh key lambda)" >>"$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: ecr-restore
+        continue-on-error: true
         with:
           path: ${{ runner.temp }}/public-ecr
           key: public-ecr-lambda-${{ runner.arch }}-${{ steps.ecr.outputs.key }}
       - run: devbox run -- just public-ecr-cache lambda "$RUNNER_TEMP/public-ecr"
+      # Saved here and not at the end, so that a test that fails does not lose it. PUBLIC_ECR is set only after a complete fill. A cache
+      # cannot be written again under its key: a damaged one is repaired in each run, from public.ecr.aws, until it is deleted or
+      # `layout` in the script is raised, and a save that is refused for that fails nothing.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: env.PUBLIC_ECR != '' && steps.ecr-restore.outputs.cache-hit != 'true'
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/public-ecr
+          key: public-ecr-lambda-${{ runner.arch }}-${{ steps.ecr.outputs.key }}
       - run: devbox run -- just build-lambda 0.0.0-dev
       - run: devbox run -- just test-lambda
 
@@ -232,13 +243,21 @@ jobs:
         if: matrix.store == 'dynamodb'
         id: ecr
         run: echo "key=$(bash hack/public-ecr-cache.sh key dynamodb)" >>"$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: matrix.store == 'dynamodb'
+        id: ecr-restore
+        continue-on-error: true
         with:
           path: ${{ runner.temp }}/public-ecr
           key: public-ecr-dynamodb-${{ runner.arch }}-${{ steps.ecr.outputs.key }}
       - if: matrix.store == 'dynamodb'
         run: devbox run -- just public-ecr-cache dynamodb "$RUNNER_TEMP/public-ecr"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.store == 'dynamodb' && env.PUBLIC_ECR != '' && steps.ecr-restore.outputs.cache-hit != 'true'
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/public-ecr
+          key: public-ecr-dynamodb-${{ runner.arch }}-${{ steps.ecr.outputs.key }}
       - run: devbox run -- just test-chart-${{ matrix.store }}
 
   vuln:
