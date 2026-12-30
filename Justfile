@@ -271,7 +271,9 @@ test-lambda:
         rm -rf "$work"
     }
     trap cleanup EXIT
-    base=$((20000 + RANDOM % 20000))
+    # Every port here, up to base+18, stays below 32768, where Linux's ports of outgoing connections begin: one of those on a
+    # function's port ends its start, and the emulator then answers with an empty body.
+    base=$((20000 + RANDOM % 12000))
     kc=$base mport=$((base + 1)) ddb=$((base + 2)) kms=$((base + 3)) gw=$((base + 4))
     signin=$((base + 5)) signinapi=$((base + 6)) authz=$((base + 7)) authzapi=$((base + 8)) app=$((base + 9)) admin=$((base + 10))
     just_() { {{ just_executable() }} --justfile "{{ justfile() }}" "$@"; }
@@ -416,6 +418,7 @@ test-lambda:
     SESSION_TEST_LAMBDA_SHARED="$shared" SESSION_TEST_KEYCLOAK="http://127.0.0.1:$kc" SESSION_TEST_KEYCLOAK_ADMIN_PASSWORD="$password" \
     SESSION_TEST_LAMBDA_SIGNIN="http://127.0.0.1:$signin/2015-03-31/functions/function/invocations" \
     SESSION_TEST_LAMBDA_AUTHORIZER="http://127.0.0.1:$authz/2015-03-31/functions/function/invocations" \
+    SESSION_TEST_LAMBDA_SIGNIN_CONTAINER="${functions[0]}" SESSION_TEST_LAMBDA_AUTHORIZER_CONTAINER="${functions[1]}" \
     SESSION_TEST_LAMBDA_MINT="$work/mint.sh" SESSION_TEST_LAMBDA_GATEWAY="127.0.0.1:$gw" SESSION_TEST_LAMBDA_KMS="127.0.0.1:$kms" \
       go test -count=1 -v ./lambda/ 2>&1 \
       | awk '!/^=== (RUN|PAUSE|CONT|NAME)/ && !/^[[:space:]]*--- PASS/ && !/^PASS$/' ; test "${PIPESTATUS[0]}" -eq 0

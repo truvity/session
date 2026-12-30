@@ -22,6 +22,9 @@ import (
 type keyCalls struct {
 	keyv1alpha1connect.KeyStoreServiceClient
 	running, failed atomic.Int64
+	// cut counts the calls that failed after they were cancelled. The block's handler sees a cancellation both when its caller
+	// cancelled and when its caller's time ended first, so only the caller can say which it was (told).
+	cut atomic.Int64
 }
 
 func counted[S any](ctx context.Context, k *keyCalls, call func() (S, error)) (S, error) {
@@ -29,8 +32,12 @@ func counted[S any](ctx context.Context, k *keyCalls, call func() (S, error)) (S
 	// The failure is counted before the call stops counting as running, so that a reader that looks at running first misses neither.
 	defer k.running.Add(-1)
 	res, err := call()
-	// A caller that cancelled says nothing about the key store, and nor does a blob that does not open.
-	if err != nil && !errors.Is(ctx.Err(), context.Canceled) && connect.CodeOf(err) != connect.CodeInvalidArgument {
+	// A blob that does not open says nothing about the key store.
+	switch {
+	case err == nil || connect.CodeOf(err) == connect.CodeInvalidArgument:
+	case errors.Is(ctx.Err(), context.Canceled):
+		k.cut.Add(1)
+	default:
 		k.failed.Add(1)
 	}
 	return res, err
@@ -52,18 +59,22 @@ func (k *keyCalls) GenerateDataKey(ctx context.Context, r *connect.Request[keyv1
 	})
 }
 
+// keyFailures is what the key calls had counted before a call of the block.
+type keyFailures struct{ failed, cut int64 }
+
 // failedSoFar is read before a call of the block, and given to told with its error.
-func (s *Sealer) failedSoFar() int64 {
+func (s *Sealer) failedSoFar() keyFailures {
 	if s.keys == nil {
-		return 0
+		return keyFailures{}
 	}
-	return s.keys.failed.Load()
+	return keyFailures{failed: s.keys.failed.Load(), cut: s.keys.cut.Load()}
 }
 
 // told marks the error of a call of the block with core.ErrKeyStore when it is the key store's: the block's refusal says that the
 // key port or the root did not answer or refused, or the call ran out of time (or was refused as stale) while a call for a data key
-// was running or had just failed.
-func (s *Sealer) told(failedBefore int64, err error) error {
+// was running or had just failed. A key call that was cancelled counts too, unless it is the caller of the block (ctx) that
+// cancelled: a caller that cancelled says nothing about the key store.
+func (s *Sealer) told(ctx context.Context, before keyFailures, err error) error {
 	word, refused := refusal.Reason(err)
 	switch {
 	case refused && (word == seal.ReasonKey || word == seal.ReasonRoot || word == seal.ReasonDenied):
@@ -76,7 +87,9 @@ func (s *Sealer) told(failedBefore int64, err error) error {
 		if !late && !stale {
 			return err
 		}
-		if s.keys.running.Load() == 0 && s.keys.failed.Load() == failedBefore {
+		// running is read first: a call that ends meanwhile has been counted by then.
+		if s.keys.running.Load() == 0 && s.keys.failed.Load() == before.failed &&
+			(errors.Is(ctx.Err(), context.Canceled) || s.keys.cut.Load() == before.cut) {
 			return err
 		}
 	}
