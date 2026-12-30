@@ -6,6 +6,13 @@ What changed in session, newest first. What is built and what is not is in the
 ## Unreleased
 
 - An example of the chart with the root key at a self-hosted key service, [examples/kubernetes/key-service](examples/kubernetes/README.md#a-key-service), **not production ready**, and a test of session with atoom's driver against a stand-in of such a service (`just test-key-service`). No chart or code changes. Not breaking.
+- The Lambda authorizer before a first run on AWS ([decision 0075](docs/decisions/0075-the-authorizer-on-lambda-before-a-first-run.md), proposed; [docs/lambda.md](docs/lambda.md)). Not proven on AWS Lambda. Not breaking; no new flag, key or right. What a deployment may notice:
+  - `lambda/functions.json` says memory and timeout: 512 MB for both functions, 8 s for the authorizer, 25 s for the sign-in function. A deployment sets them; Lambda's defaults do not suit.
+  - The authorizer opens the signing pair at its cold start, with calls on the root there, and **does not start when the key store is not available**.
+  - On Lambda, what is kept for a time (opened keys, the identity header's reuse, the JWKS) is timed by the wall clock, so it does not live longer while the environment is frozen.
+  - The authorizer waits, at most 1.5 s, for the audit record of a signing key's change before it answers.
+  - [docs/lambda.md](docs/lambda.md#the-roles) states the rights of the functions' roles and of the root's key policy, and a test holds them to the chart `session-infra`.
+  - `just test-lambda` also runs `session serve` in a container beside the authorizer, on one table and one set of keys, in both data key modes.
 
 ## v0.14.0 - 2026-12-30
 

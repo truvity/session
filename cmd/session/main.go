@@ -192,8 +192,10 @@ type serveFlags struct {
 	revokedKids    listFlag
 	// dataKeys says where the data keys lie (--data-keys, decision 0073), "" being the default, wrapped.
 	dataKeys string
-	// clock is the time of the token blocks; nil is time.Now. For tests.
+	// clock is the time of the seal and token blocks; nil is time.Now, and on Lambda the wall clock alone (build). Set by tests.
 	clock func() time.Time
+	// opensPairs is set by the authorizer: its start opens the pairs that sign now, as serve's does (decision 0075).
+	opensPairs bool
 	// makeLabRoot lets the local run of `session serve` make the lab root that --root-key lab names (decision 0065).
 	makeLabRoot bool
 	// harden is what `serve` and `authorizer` accept of the process hardening (--allow-memory-read-by-same-user, decision 0066);
@@ -610,6 +612,7 @@ func authorizer(args []string) error {
 		return err
 	}
 	defer stopTelemetry()
+	f.opensPairs = true
 	app, err := buildApp(ctx, f, false)
 	if err != nil {
 		return err
@@ -625,7 +628,9 @@ func authorizer(args []string) error {
 	}
 	app.startRunners(ctx)
 	// The table is the authorizer's check: with --site it refuses a request whose host is not the site's, as a deny (D2 and D8).
-	lambda.StartWithOptions((&apigateway.Authorizer{Core: app.table}).Handle, lambda.WithContext(ctx))
+	// The start may have changed a ring: its record is sent before the environment can be frozen.
+	app.finishRecords(ctx)
+	lambda.StartWithOptions(app.finishingRecords((&apigateway.Authorizer{Core: app.table}).Handle), lambda.WithContext(ctx))
 	return nil
 }
 

@@ -109,6 +109,8 @@ type siteApp struct {
 	// tokens are the token blocks of the site that hold a ring: the wrapped rings', and the anchor client assertion's when the site
 	// has one.
 	tokens []tokenv1alpha1connect.TokenServiceClient
+	// keyRing sends the audit records of the changes of the site's rings, in the background.
+	keyRing *audit.KeyRing
 	// runners run beside the servers until the context ends: the policy loader's refresh, and in serve the rings' Reconcile.
 	runners []func(context.Context) error
 	closers []func()
@@ -133,11 +135,20 @@ func (a *app) close() {
 // build starts the installation: the drivers it shares, then each site on its own (decision 0039, D4). A site that fails any step
 // is not served: its host answers 503, the reason is logged and session_site_up{site} is 0. The start fails only when no site can
 // be served, or when the key store stays away for as long as a start waits for it: then no site starts without its keys (decision
-// 0070). With serve false (the authorizer) the sites have no sign-in handler, and nothing waits.
+// 0070). With serve false (the authorizer, `ring`, `site erase`) the sites have no sign-in handler, and nothing waits; the
+// authorizer still opens the pairs that sign now (decision 0075).
 func build(ctx context.Context, f serveFlags, serve bool) (*app, error) {
+	// A Lambda execution environment is frozen between requests, and its monotonic clock does not count that time: what the seal and
+	// token blocks keep for a time is timed by the wall clock (decision 0075).
+	if f.harden.Place.Lambda() && f.clock == nil {
+		f.clock = wallClock
+	}
 	a := &app{f: f}
-	if serve {
+	switch {
+	case serve:
 		a.start = newStartWait(f.harden.Place.Lambda())
+	case f.opensPairs:
+		a.start = newStartWait(true) // one attempt
 	}
 	defer a.start.done()
 	ok := false
@@ -785,7 +796,7 @@ func (a *app) assemble(ctx context.Context, sa *siteApp, doc []byte, serve bool)
 	if err != nil {
 		return err
 	}
-	sa.core, sa.signer, sa.ident, sa.tokens = c, signer, identity, sg.tokens()
+	sa.core, sa.signer, sa.ident, sa.tokens, sa.keyRing = c, signer, identity, sg.tokens(), sg.keyRing
 	if !serve {
 		return nil
 	}

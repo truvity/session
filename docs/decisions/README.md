@@ -75,6 +75,7 @@ Each record stands alone: status and date, context, decision, consequences and r
 | [0071](0071-opentelemetry.md) | OpenTelemetry in every build: logs and metrics on, traces off, nothing sent without an address; the new metrics (proposed) |
 | [0072](0072-session-finishes-the-issuers-logout-itself.md) | A verified back-channel logout is finished by session, for up to 2 minutes, also when the store is slow or the issuer no longer waits; the issuer has its answer within 4 seconds (proposed) |
 | [0073](0073-data-keys-under-the-root-and-a-key-service.md) | An installation may keep its data keys under the root key, `--data-keys under-root`, and the root may be at a key service over the network; the key service's example and test are built, the shape not production ready (proposed) |
+| [0075](0075-the-authorizer-on-lambda-before-a-first-run.md) | On Lambda what is kept for a time is timed by the wall clock; the authorizer finishes the audit records of a ring's change inside the request and opens the signing pair at its start; the functions' memory, timeout and rights (proposed) |
 
 ## How the records are kept
 

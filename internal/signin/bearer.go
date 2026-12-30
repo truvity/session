@@ -61,7 +61,9 @@ func newBearerKeys(url string, c *http.Client, now func() time.Time) *bearerKeys
 	if now == nil {
 		now = time.Now
 	}
-	return &bearerKeys{url: url, http: c, now: now, floor: BearerKeysFloor}
+	// The wall clock alone: the life of the copy runs also while the process stands still (decision 0075).
+	wall := func() time.Time { return now().Round(0) }
+	return &bearerKeys{url: url, http: c, now: wall, floor: BearerKeysFloor}
 }
 
 var _ core.BearerVerifier = (*bearerKeys)(nil)
@@ -107,7 +109,8 @@ func (k *bearerKeys) refresh(ctx context.Context) ([]jose.JSONWebKey, error) {
 	k.mu.RLock()
 	keys, trusted, last := k.keys, now.Before(k.expires), k.last
 	k.mu.RUnlock()
-	if !last.IsZero() && now.Sub(last) < k.floor {
+	// A wall clock that stepped back does not hold the next fetch.
+	if !last.IsZero() && !now.Before(last) && now.Sub(last) < k.floor {
 		if trusted {
 			return keys, nil
 		}
