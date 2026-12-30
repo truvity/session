@@ -3,11 +3,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -39,6 +42,8 @@ const underMarker = "under-root " + testRootInstallation
 type storeLog struct {
 	mu    sync.Mutex
 	calls []string
+	// fail answers a recorded call in place of the store when it returns an error.
+	fail func(ctx context.Context, call string) error
 	// items is a client of the same store that is not recorded.
 	items storev1alpha1connect.ItemServiceClient
 }
@@ -48,7 +53,32 @@ type loggedItems struct {
 	log *storeLog
 }
 
-func (l *storeLog) add(s string) { l.mu.Lock(); defer l.mu.Unlock(); l.calls = append(l.calls, s) }
+func (l *storeLog) add(ctx context.Context, s string) error {
+	l.mu.Lock()
+	l.calls = append(l.calls, s)
+	fail := l.fail
+	l.mu.Unlock()
+	if fail == nil {
+		return nil
+	}
+	return fail(ctx, s)
+}
+
+// failOn makes the store answer the calls of the name as unavailable; "" takes it back.
+func (l *storeLog) failOn(call string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if call == "" {
+		l.fail = nil
+		return
+	}
+	l.fail = func(_ context.Context, c string) error {
+		if c == call {
+			return connect.NewError(connect.CodeUnavailable, errors.New("injected"))
+		}
+		return nil
+	}
+}
 
 // take are the calls so far, which are then forgotten.
 func (l *storeLog) take() []string {
@@ -60,12 +90,16 @@ func (l *storeLog) take() []string {
 }
 
 func (i loggedItems) Get(ctx context.Context, r *connect.Request[storev1.ItemGetRequest]) (*connect.Response[storev1.ItemGetResponse], error) {
-	i.log.add("Get " + string(r.Msg.GetKey()))
+	if err := i.log.add(ctx, "Get "+string(r.Msg.GetKey())); err != nil {
+		return nil, err
+	}
 	return i.ItemServiceClient.Get(ctx, r)
 }
 
 func (i loggedItems) Query(ctx context.Context, r *connect.Request[storev1.QueryRequest]) (*connect.Response[storev1.QueryResponse], error) {
-	i.log.add("Query " + string(r.Msg.GetPrefix()))
+	if err := i.log.add(ctx, "Query "+string(r.Msg.GetPrefix())); err != nil {
+		return nil, err
+	}
 	return i.ItemServiceClient.Query(ctx, r)
 }
 
@@ -77,7 +111,9 @@ func (i loggedItems) Transact(ctx context.Context, r *connect.Request[storev1.Tr
 	for _, d := range r.Msg.GetDeletes() {
 		s += " -" + string(d.GetKey())
 	}
-	i.log.add(s)
+	if err := i.log.add(ctx, s); err != nil {
+		return nil, err
+	}
 	return i.ItemServiceClient.Transact(ctx, r)
 }
 
@@ -235,6 +271,44 @@ func TestTheDataKeysFlagRefusals(t *testing.T) {
 	}
 }
 
+// The names a ring and a wrapping key have in the store are derived, so the lists below name them "R" and "K".
+var (
+	ringName     = regexp.MustCompile(`\.ring-[a-z0-9]+`)
+	recipientOfK = regexp.MustCompile(`(/ring-entry/1/)[a-z0-9]+$`)
+)
+
+// defaultCalls are the store calls of one start of each process of a default installation of one site, with how often each is made.
+// The one call that decision 0073 added is the Get of <site>/data-keys.
+var defaultCalls = map[string]map[string]int{
+	"mint": {
+		"Get %s/data-keys":                                1,
+		"Get %s/token-ring-wrapped/client-assertion":      2,
+		"Get %s/token-ring-wrapped/identity-header":       2,
+		"Transact %s/token-ring-wrapped/client-assertion": 1,
+		"Transact %s/token-ring-wrapped/identity-header":  1,
+	},
+	"serve": {
+		"Get %s/data-keys": 1,
+		"Get %[1]s/seal-wrapped/mark2/%[1]s.ring-R/ring-entry/1":        2,
+		"Get %[1]s/seal-wrapped/wrap2/%[1]s.ring-R/ring-entry/1/K":      4,
+		"Query %[1]s/seal-wrapped/wrap2/%[1]s.ring-R/ring-entry/":       4,
+		"Transact %[1]s/seal-wrapped/wrap2/%[1]s.ring-R/ring-entry/1/K": 2,
+		"Query %s/seal/wrap/":                             2,
+		"Get %s/token-ring-wrapped/client-assertion":      3,
+		"Get %s/token-ring-wrapped/identity-header":       3,
+		"Transact %s/token-ring-wrapped/client-assertion": 1,
+		"Transact %s/token-ring-wrapped/identity-header":  1,
+	},
+	"ring show": {
+		"Get %s/data-keys": 1,
+		"Get %[1]s/seal-wrapped/mark2/%[1]s.ring-R/ring-entry/1":   2,
+		"Get %[1]s/seal-wrapped/wrap2/%[1]s.ring-R/ring-entry/1/K": 2,
+		"Query %s/seal/wrap/":                        1,
+		"Get %s/token-ring-wrapped/client-assertion": 2,
+		"Get %s/token-ring-wrapped/identity-header":  2,
+	},
+}
+
 // A default installation makes the calls and keeps the items it did, but for one read of the marker of each site at a start.
 func TestADefaultStartOnlyReadsTheMarker(t *testing.T) {
 	for _, mode := range []string{"", "wrapped"} {
@@ -242,18 +316,21 @@ func TestADefaultStartOnlyReadsTheMarker(t *testing.T) {
 			m, log := dataKeysStand(t, mode, "docs", "wiki")
 			check := func(process string) {
 				t.Helper()
-				calls := log.take()
+				var calls, want []string
+				for _, c := range log.take() {
+					calls = append(calls, recipientOfK.ReplaceAllString(ringName.ReplaceAllString(c, ".ring-R"), "${1}K"))
+				}
 				for _, s := range []string{"docs", "wiki"} {
-					if n := count(calls, "Get "+s+"/data-keys"); n != 1 {
-						t.Errorf("%s: %d reads of the marker of %s", process, n, s)
+					for call, n := range defaultCalls[process] {
+						for range n {
+							want = append(want, fmt.Sprintf(call, s))
+						}
 					}
 				}
-				for _, c := range calls {
-					// The block itself looks under <site>/seal-wrapped/wrap2/<ring>/, never at the whole of it as the guard does.
-					if strings.Contains(c, "data-keys") && !strings.HasPrefix(c, "Get ") || strings.HasSuffix(c, "/seal-wrapped/wrap2/") ||
-						strings.HasSuffix(c, "/seal/wrap2/") && process == "mint" || strings.Contains(c, "rootkey") {
-						t.Errorf("%s: %s", process, c)
-					}
+				slices.Sort(calls)
+				slices.Sort(want)
+				if !slices.Equal(calls, want) {
+					t.Errorf("%s: the store calls are\n%s\nwant\n%s", process, strings.Join(calls, "\n"), strings.Join(want, "\n"))
 				}
 			}
 			if _, err := m.run(t); err != nil {
@@ -376,14 +453,15 @@ func TestTheCallsOfEachProcessUnderTheRoot(t *testing.T) {
 }
 
 func TestTheGuardOfDataKeys(t *testing.T) {
-	const other = "devel/another-installation"
-	// refused runs serve, ring show and, when it may, mint, and wants each to say all of says, before any call under the root.
-	refused := func(t *testing.T, m *mintStand, minter bool, says ...string) {
+	const other = otherRootInstallation
+	// refused runs serve and, when they may, ring show and mint, and wants each to say all of says, before any call under the root.
+	refused := func(t *testing.T, m *mintStand, commands bool, says ...string) {
 		t.Helper()
 		before := len(m.kms.RootCalls())
 		_, serveErr := m.start(t)
-		errs := map[string]error{"serve": serveErr, "ring show": m.ringShow(t)}
-		if minter {
+		errs := map[string]error{"serve": serveErr}
+		if commands {
+			errs["ring show"] = m.ringShow(t)
 			_, errs["mint"] = m.run(t)
 		}
 		for process, err := range errs {
@@ -411,7 +489,9 @@ func TestTheGuardOfDataKeys(t *testing.T) {
 			t.Fatal(err)
 		}
 		under := m.as("under-root", "")
-		refused(t, under, false, `site "wiki"`, "wrapped data keys", "--data-keys wrapped", "docs/key-rotation.md")
+		refused(t, under, false, `site "wiki"`, "wrapped data keys", "give --data-keys wrapped", "docs/key-rotation.md")
+		// `ring` does not list: the store has no marker, so it stops.
+		wantError(t, under.ringShow(t), "start serve first")
 		for _, s := range []string{"docs", "wiki"} {
 			if v := log.marker(t, s); v != "" {
 				t.Errorf("a marker in %s: %q", s, v)
@@ -422,7 +502,7 @@ func TestTheGuardOfDataKeys(t *testing.T) {
 		m, log := dataKeysStand(t, "under-root", "docs")
 		m.mustRun(t)
 		refused(t, m.as("wrapped", ""), true, `site "docs"`, "data keys under the root", "docs/data-keys", "--data-keys under-root")
-		refused(t, m.as("under-root", other), true, `site "docs"`, testRootInstallation, other, "--root-installation")
+		refused(t, m.as("under-root", other), true, `site "docs"`, testRootInstallation, other, "--root-installation", "empty the store")
 		if v := log.marker(t, "docs"); v != underMarker {
 			t.Errorf("the marker is %q", v)
 		}
@@ -445,7 +525,11 @@ func TestTheGuardOfDataKeys(t *testing.T) {
 		m, log := dataKeysStand(t, "under-root", "docs")
 		m.mustRun(t)
 		log.put(t, "docs/seal/wrap2/x", "v")
-		refused(t, m, false, "wrapped data keys", "docs/seal/wrap2/")
+		refused(t, m, false, "docs/data-keys", "wrapped data keys", "docs/seal/wrap2/", "an older version", "empty the store")
+		// The message does not send the operator to the other mode, which the marker refuses.
+		if _, err := m.start(t); err == nil || strings.Contains(err.Error(), "give --data-keys") {
+			t.Errorf("serve: %v", err)
+		}
 	})
 	t.Run("claimed by another between the look and the write", func(t *testing.T) {
 		m, log := dataKeysStand(t, "under-root", "docs")
@@ -454,7 +538,7 @@ func TestTheGuardOfDataKeys(t *testing.T) {
 		if err := a.openInstallation(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		if err := a.lookDataKeys(t.Context(), "docs"); err != nil {
+		if err := a.checkDataKeys(t.Context(), "docs"); err != nil {
 			t.Fatal(err)
 		}
 		log.put(t, "docs/data-keys", "under-root "+other)
@@ -463,6 +547,238 @@ func TestTheGuardOfDataKeys(t *testing.T) {
 			t.Errorf("the claim: %v", err)
 		}
 	})
+}
+
+const otherRootInstallation = "devel/another-installation"
+
+// untouched fails when the store holds other items than before.
+func untouched(t *testing.T, log *storeLog, calls []string) {
+	t.Helper()
+	for _, c := range calls {
+		if strings.HasPrefix(c, "Transact") {
+			t.Errorf("a write: %s", c)
+		}
+	}
+	for _, s := range []string{"docs", "wiki"} {
+		if v := log.marker(t, s); v != "" {
+			t.Errorf("a marker in %s: %q", s, v)
+		}
+	}
+}
+
+// Under the root `ring` takes no store: it reads the markers and stops at a site without one, and an unknown --ring-site stops it
+// before anything is read.
+func TestRingUnderTheRootTakesNoStore(t *testing.T) {
+	m, log := dataKeysStand(t, "under-root", "docs", "wiki")
+	if _, err := m.run(t); err != nil {
+		t.Fatal(err)
+	}
+	log.take()
+	before := len(m.kms.RootCalls())
+	for name, stand := range map[string]*mintStand{"the right flags": m, "a mistyped --root-installation": m.as("under-root", otherRootInstallation)} {
+		wantError(t, stand.ringShow(t), "start serve first")
+		wantError(t, ring(append([]string{"revoke", "--audit-stdout", "--ring-site", "docs", "--purpose", "identity-header", "--kid", "k"},
+			stand.args...), io.Discard), "start serve first")
+		calls := log.take()
+		for _, c := range calls {
+			if !strings.HasSuffix(c, "/data-keys") || !strings.HasPrefix(c, "Get ") {
+				t.Errorf("%s: %s", name, c)
+			}
+		}
+		untouched(t, log, calls)
+	}
+	err := ring(append([]string{"show", "--audit-stdout", "--ring-site", "dosc"}, m.args...), io.Discard)
+	wantError(t, err, `--ring-site "dosc" is not a site of this installation`)
+	if calls := log.take(); len(calls) != 0 {
+		t.Errorf("an unknown --ring-site: %v", calls)
+	}
+	if n := len(m.kms.RootCalls()) - before; n != 0 {
+		t.Errorf("%d calls under the root", n)
+	}
+	// After the first start of serve it works, and writes no marker.
+	a, err := m.start(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.close()
+	log.take()
+	if err := m.ringShow(t); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range log.take() {
+		if strings.HasSuffix(c, "/data-keys") && !strings.HasPrefix(c, "Get ") || strings.HasSuffix(c, "/seal-wrapped/wrap2/") ||
+			strings.HasSuffix(c, "/seal/wrap2/") {
+			t.Errorf("ring show: %s", c)
+		}
+	}
+}
+
+// Under the root a site that cannot be looked at, or whose marker names another installation, ends the whole start and every
+// command, and no site is marked.
+func TestUnderTheRootOneSiteStopsTheWholeStart(t *testing.T) {
+	for name, call := range map[string]string{
+		"the marker":   "Get wiki/data-keys",
+		"the wraps":    "Query wiki/seal/wrap2/",
+		"the wrapped":  "Query wiki/seal-wrapped/wrap2/",
+		"first marker": "Get docs/data-keys",
+	} {
+		t.Run("no answer for "+name, func(t *testing.T) {
+			m, log := dataKeysStand(t, "under-root", "docs", "wiki")
+			if _, err := m.run(t); err != nil {
+				t.Fatal(err)
+			}
+			log.take()
+			log.failOn(call)
+			before := len(m.kms.RootCalls())
+			_, err := m.start(t)
+			wantError(t, err, "injected")
+			if strings.HasPrefix(call, "Get ") {
+				out, err := m.run(t)
+				wantError(t, err, "injected")
+				if out != "" {
+					t.Errorf("mint: %s", out)
+				}
+				wantError(t, m.ringShow(t), "injected")
+			}
+			untouched(t, log, log.take())
+			if n := len(m.kms.RootCalls()) - before; n != 0 {
+				t.Errorf("%d calls under the root", n)
+			}
+		})
+	}
+	t.Run("a marker that cannot be written", func(t *testing.T) {
+		m, log := dataKeysStand(t, "under-root", "docs", "wiki")
+		if _, err := m.run(t); err != nil {
+			t.Fatal(err)
+		}
+		log.failOn("Transact wiki/data-keys")
+		_, err := m.start(t)
+		wantError(t, err, "data keys: write wiki/data-keys")
+	})
+	t.Run("another installation in one site", func(t *testing.T) {
+		m, log := dataKeysStand(t, "under-root", "docs", "wiki")
+		log.put(t, "wiki/data-keys", "under-root "+otherRootInstallation)
+		before := len(m.kms.RootCalls())
+		_, err := m.start(t)
+		wantError(t, err, `site "wiki"`)
+		out, err := m.run(t)
+		wantError(t, err, `site "wiki"`)
+		if out != "" {
+			t.Errorf("mint: %s", out)
+		}
+		wantError(t, m.ringShow(t), `site "wiki"`)
+		if v := log.marker(t, "docs"); v != "" || len(m.kms.RootCalls()) != before {
+			t.Errorf("docs is marked %q, or a call under the root was made", v)
+		}
+	})
+}
+
+// Wrapped, a marker stops its own site and no other, with an ERROR line that says what to do. A marker that cannot be read is not
+// taken for none.
+func TestAMarkerStopsOnlyItsSiteWhenWrapped(t *testing.T) {
+	for name, arrange := range map[string]func(*testing.T, *storeLog){
+		"a marker":                    func(t *testing.T, log *storeLog) { log.put(t, "wiki/data-keys", underMarker) },
+		"a marker that does not read": func(_ *testing.T, log *storeLog) { log.failOn("Get wiki/data-keys") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			says := "give --data-keys under-root"
+			if name != "a marker" {
+				says = "injected"
+			}
+			m, log := dataKeysStand(t, "wrapped", "docs", "wiki")
+			m.mustRun(t)
+			arrange(t, log)
+			logs := captureLog(t)
+			noWrite := func(process string) {
+				t.Helper()
+				for _, c := range log.take() {
+					if strings.HasPrefix(c, "Transact wiki/") {
+						t.Errorf("%s: %s", process, c)
+					}
+				}
+			}
+			log.take()
+
+			a, err := m.start(t)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if a.table.Served() != 1 || len(a.sites) != 1 || a.sites[0].name != "docs" {
+				t.Errorf("serve: %d sites are served", a.table.Served())
+			}
+			a.close()
+			noWrite("serve")
+			found := logs.records("site not served")
+			if len(found) != 1 || found[0].attrs["site"] != "wiki" || !strings.Contains(fmt.Sprint(found[0].attrs["error"]), says) {
+				t.Errorf("serve: the log is %+v", found)
+			}
+
+			_, err = m.run(t)
+			if err == nil || !strings.Contains(err.Error(), "site wiki: ") || strings.Contains(err.Error(), "site docs: ") {
+				t.Errorf("mint: %v", err)
+			}
+			noWrite("mint")
+			var out bytes.Buffer
+			err = ring(append([]string{"show", "--audit-stdout"}, m.args...), &out)
+			if err == nil || !strings.Contains(err.Error(), says) || strings.Contains(err.Error(), "site docs: ") {
+				t.Errorf("ring show: %v", err)
+			}
+			if !strings.Contains(out.String(), "SITE docs") || strings.Contains(out.String(), "SITE wiki") {
+				t.Errorf("ring show printed:\n%s", out.String())
+			}
+			noWrite("ring show")
+			if name == "a marker" {
+				for _, msg := range []string{"site not minted for", "site not opened"} {
+					if found := logs.records(msg); len(found) != 1 || found[0].attrs["site"] != "wiki" {
+						t.Errorf("%s: %+v", msg, found)
+					}
+				}
+			}
+		})
+	}
+}
+
+// A message repeats at most 200 bytes of a stored value, and no control character.
+func TestAStoredMarkerIsCutInAMessage(t *testing.T) {
+	long := strings.Repeat("b", 1000)
+	for name, value := range map[string]string{"unreadable": "x\x1b\n\x00" + long, "another installation": "under-root " + long} {
+		t.Run(name, func(t *testing.T) {
+			m, log := dataKeysStand(t, "under-root", "docs")
+			log.put(t, "docs/data-keys", value)
+			_, err := m.start(t)
+			if err == nil {
+				t.Fatal("accepted")
+			}
+			got := err.Error()
+			if !strings.Contains(got, strings.Repeat("b", 190)) || strings.Contains(got, strings.Repeat("b", 201)) ||
+				strings.Contains(got, `\x`) || strings.Contains(got, `\n`) {
+				t.Errorf("the message: %s", got)
+			}
+		})
+	}
+}
+
+// A store that takes a read of the guard and never answers ends the start after the deadline of one call.
+func TestTheGuardOfDataKeysHasADeadline(t *testing.T) {
+	m, log := dataKeysStand(t, "under-root", "docs")
+	prev := startClock
+	t.Cleanup(func() { startClock = prev })
+	startClock.callTimeout = 50 * time.Millisecond
+	for _, stuck := range []string{"Get docs/data-keys", "Query docs/seal/wrap/"} {
+		log.fail = func(ctx context.Context, call string) error {
+			if call != stuck {
+				return nil
+			}
+			select {
+			case <-ctx.Done():
+				return connect.NewError(connect.CodeDeadlineExceeded, ctx.Err())
+			case <-time.After(10 * time.Second):
+				return errors.New("no deadline")
+			}
+		}
+		_, err := m.start(t)
+		wantError(t, err, "deadline")
+	}
 }
 
 // The offboarding under the root calls nothing on the key store, and takes the data keys and the marker of the one site.

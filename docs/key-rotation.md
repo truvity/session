@@ -12,13 +12,17 @@ session signs two kinds of token: the `private_key_jwt` client assertion it send
 | wrapping, `alias/<prefix>/<installation>/wrapping` (when the wrapping key is on KMS) | `ECC_NIST_P384`, `KEY_AGREEMENT` | none | `kms:DescribeKey`, `kms:GetPublicKey`, `kms:DeriveSharedSecret` |
 | anchor client assertion, `alias/<prefix>/<site>/client-assertion-a` (only for a site named by `--anchor-client-assertion`) | `ECC_NIST_P256`, `SIGN_VERIFY` | none | `kms:DescribeKey`, `kms:GetPublicKey`, `kms:Sign` |
 
+The table is for data keys in the default mode, `wrapped`. With `--data-keys under-root` ([below](#where-the-data-keys-lie)) there is no wrapping key, the data keys lie under the root too, and `serve`, `authorizer` and `ring` also need `kms:GenerateDataKey` on it, for the domain `seal`, and `kms:Decrypt` for the domain `seal` beside `token`. `mint` needs what the table says.
+
 `<prefix>` is `--kms-alias-prefix` (`session` by default) and `<installation>` is `--installation`, the local name. A key may be named instead of found by its alias: `--root-key awskms:KEY` (a key ID, key ARN or alias name), `--key wrapping=awskms:KEY`.
 
 ### The root's encryption context
 
 Every call on the root carries an encryption context of exactly five fields, and no other: `domain` (`token`), `installation`, `scope` (the site's name), `purpose` (`client-assertion` or `identity-header`) and `generation` (the number of the day's pair). The **`installation` is the string given by `--root-installation`, used exactly as given**: there is no default and it is never derived from `--installation` or a site. The form is `<env>/<vendor>-session-<customer>` (for example `test/example-session-acme`). It must equal the string that the root's key policy pins in its conditions on the context, or every call is refused. `serve`, `mint`, `authorizer` and `ring` refuse to start without `--root-installation` and `--root-key`.
 
-The root is a custody key of the deployment: its creation, key policy and deletion are the owner's decisions. The key policy gives `mint`'s role the one call `GenerateDataKeyPairWithoutPlaintext` and `serve`'s role the one call `Decrypt`, each under the context above, and both `DescribeKey`, which KMS knows no context for; session's drivers declare the same split (`mint` holds the root encrypt-only, the others decrypt-only), so a policy that is wider is not used.
+With `--data-keys under-root` the root is used for the data keys as well. Their calls have the domain `seal`, the same five field names and the same `installation`; `purpose`, `scope` and `generation` are the data key's. `serve`, the authorizer and `ring` make them (`GenerateDataKey`) and open them (`Decrypt`); `session site erase` then needs `--root-installation` and `--root-key` too, and calls nothing on the root. With a key driver over `--key-socket`, the data keys are under a second purpose, the data root `data-root-<installation>`, beside `root-<installation>`; on AWS KMS both are the one key.
+
+The root is a custody key of the deployment: its creation, key policy and deletion are the owner's decisions. The key policy gives `mint`'s role the one call `GenerateDataKeyPairWithoutPlaintext` and `serve`'s role the one call `Decrypt`, each under the context above, and both `DescribeKey`, which KMS knows no context for; session's drivers declare the same split (`mint` holds the root encrypt-only, the others decrypt-only), so a policy that is wider is not used. Under `under-root` the key policy also gives `serve`'s role `GenerateDataKey` and `Decrypt` for the domain `seal`.
 
 ## The flags
 
@@ -53,7 +57,16 @@ An anchored site has its signing key in both modes. The charts have no value for
 
 With `under-root`, `--key wrapping=...` and `--wraps first-form` are refused, and every context under the root, the data keys' too, names the installation of `--root-installation`. **Two installations must not share both the root key and `--root-installation`:** their data keys would be interchangeable.
 
-Every process of an installation has the same mode. Under the root, `serve`, the authorizer and `ring` write an item `<site>/data-keys` that names the mode and `--root-installation`, and every process reads it at its start. A process with another mode, or with `under-root` and another `--root-installation`, does not start and says what differs. A version of session older than this setting does not know the item. A running process does not look again.
+Every process of an installation has the same mode. Under the root, `serve` and the authorizer write an item `<site>/data-keys` that names the mode and `--root-installation`, and every process reads it at its start:
+
+| Process | What it does |
+| --- | --- |
+| `serve`, `authorizer`, `under-root` | Look at every site before they write the item of any. A site that cannot be looked at, that holds wrapped data keys, or whose item names another `--root-installation`, ends the whole start |
+| `ring`, `under-root` | Writes nothing. Stops at a site without the item (start `serve` first), or with another `--root-installation` |
+| `mint`, `under-root` | Writes nothing. A site without the item is minted for, since `mint` runs before the first start. Another `--root-installation` ends the run |
+| all four, `wrapped` | A site that has the item is not served, or not minted for, with an ERROR line; the other sites go on. When no site is left, the start fails |
+
+A version of session older than this setting does not know the item. A running process does not look again.
 
 ### AWS KMS
 
@@ -78,14 +91,14 @@ atoom's software driver keeps a file for each root name, so `data-root-<installa
 
 ### The rights on the store
 
-No new right. Every process reads the item `<site>/data-keys` with the right it reads other items with; under the root `serve`, the authorizer and `ring` also write it.
+No new right. Every process reads the item `<site>/data-keys` with the right it reads other items with; under the root `serve` and the authorizer also write it.
 
 ### Switching an installation
 
 A switch moves no data: the store is emptied. **Lost:** every session, sign-ins in progress, cached tokens, tombstones, the signing pairs and their revocations; pseudonyms in audit records are new from then on. Kept: the keys in the key store, site files, the clients at the issuers. An empty installation needs steps 5 to 7 alone.
 
 1. Upgrade to a version that has `--data-keys`, still `wrapped`: an ordinary rolling update.
-2. Give the server's role the new rights and take none away: `kms:GenerateDataKey` and `kms:Decrypt` for the domain `seal` on the root.
+2. Give the server's role **and the root's key policy** the new rights and take none away: `kms:GenerateDataKey` and `kms:Decrypt` for the domain `seal` on the root. A key policy that pins the domain `token` refuses them whatever the role allows.
 3. Stop every `serve` and authorizer (scale to zero; on Lambda, reserved concurrency 0), stop `mint`'s schedule and wait for a run that is under way.
 4. Empty the store, as when [the store is lost](choose-installation.md#when-the-store-is-lost).
 5. Set `--data-keys under-root` on every process and remove `--key wrapping=...`. Give your own key drivers the new purposes.
