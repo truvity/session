@@ -1,4 +1,4 @@
-package lambda_test
+package kmstest
 
 import (
 	"context"
@@ -8,15 +8,12 @@ import (
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/service/kms"
-
-	"github.com/truvity/session/internal/kmstest"
 )
 
-// kmsHandler serves session's KMS double (internal/kmstest) over KMS's HTTP protocol (awsJson1.1), so that the functions in
-// their containers reach it as they would reach KMS. The emulator image of the other recipes has no DeriveSharedSecret, which
-// the wrapping key of a Lambda function needs. The SDK's input and output types have the wire's member names, and []byte is
-// base64 in both.
-func kmsHandler(k *kmstest.KMS) http.Handler {
+// Handler serves the double over KMS's HTTP protocol (awsJson1.1), so that a session in a process of its own reaches it as it
+// would reach KMS. The emulator image of the other recipes has no DeriveSharedSecret, which a wrapping key on KMS needs. The
+// SDK's input and output types have the wire's member names, and []byte is base64 in both.
+func Handler(k *KMS) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		var out any
