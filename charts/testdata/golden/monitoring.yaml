@@ -500,12 +500,12 @@ spec:
           expr: |-
             sum by (namespace, site, reason) (rate(session_checks_total{namespace="session",job="session/session",outcome="unavailable",reason!="gone"}[5m]))
               / on (namespace, site) group_left ()
-            sum by (namespace, site) (rate(session_checks_total{namespace="session",job="session/session"}[5m]))
+            sum by (namespace, site) (rate(session_checks_total{namespace="session",job="session/session",reason!="gone"}[5m]))
               > 0.01
             or (
               sum by (namespace, site, reason) (rate(session_checks_total{namespace="session",job="session/session",outcome="unavailable",reason!="gone"}[20m]))
                 / on (namespace, site) group_left ()
-              sum by (namespace, site) (rate(session_checks_total{namespace="session",job="session/session"}[20m]))
+              sum by (namespace, site) (rate(session_checks_total{namespace="session",job="session/session",reason!="gone"}[20m]))
                 > 0.01
               and sum by (namespace, site, reason) (increase(session_checks_total{namespace="session",job="session/session",outcome="unavailable",reason!="gone"}[20m])) > 2.5
               and sum by (namespace, site, reason) (increase(session_checks_total{namespace="session",job="session/session",outcome="unavailable",reason!="gone"}[10m])) > 0
@@ -560,7 +560,7 @@ spec:
             sum by (namespace, site) (
               increase(session_idle_refresh_failed_total{namespace="session",job="session/session"}[10m])
               + increase(session_exchange_cache_write_failed_total{namespace="session",job="session/session"}[10m])
-            ) / sum by (namespace, site) (increase(session_checks_total{namespace="session",job="session/session",outcome!="deny",reason!="bearer"}[10m])) > 0.02
+            ) / sum by (namespace, site) (increase(session_checks_total{namespace="session",job="session/session",outcome!="deny",reason!~"bearer|gone"}[10m])) > 0.02
           for: 15m
           labels: {severity: critical}
           annotations:

@@ -74,7 +74,7 @@ Every metric below is on `/metrics` and goes to the collector under the same nam
 | `session_refreshes_total` | `site`, `outcome` (`ok`, `ended`, `refused`, `error`) | Refreshes. `ended` is a session that the issuer ended |
 | `session_ring_last_generation_end_timestamp_seconds` | `site`, `purpose` | When the last signing pair of a ring ends, 0 without one. When it no longer moves, `session mint` does not run |
 | `session_pair_open_refused_total` | `site`, `purpose`, `kind` (`invalid_ciphertext`, `access_denied`, `refused`) | Signing pairs that the root key refused to open |
-| `session_audit_dropped_total` | `site` | Audit records that the transport did not take |
+| `session_audit_dropped_total` | `site` | Audit records that the transport did not take. A start that waits for its key store tries again, and a record lost in an attempt that failed is only an `ERROR` line in the log |
 | `session_idle_refresh_failed_total`, `session_exchange_cache_write_failed_total` | `site` | Writes of the store that failed and cost no request |
 | `session_logout_revocation_failed_total`, `session_logout_skipped_late_total`, `session_logout_iat_ahead_total` | `site` | Logouts |
 | `session_site_up`, `session_move_unfinished` | `site`; none | 1 or 0 |
@@ -89,7 +89,7 @@ The ends of a sign-in, `session_signins_total`:
 | `issuer` | `par`, `token` | The issuer did not serve the call, or refused session itself: also when it does not accept session's signature |
 | `unavailable` | `store`, `audit` | session could not serve it. With `audit`, nobody can sign in |
 | `gone` | `store`, `par`, `token` | The browser, or the proxy in front, went away while session waited: for the store, or for the issuer's answer to that call |
-| `refused` | `issuer`, `state`, `binding`, `iss`, `issuer_error`, `code`, `id_token`, `nonce`, `azp`, `logged_out`, `other` | This one browser's sign-in is not good. Some of them are normal |
+| `refused` | `issuer`, `state`, `binding`, `iss`, `issuer_error`, `code`, `id_token`, `nonce`, `azp`, `logged_out`, `other` | This one browser's sign-in is not good. Some of them are normal. But when the issuer's key set cannot be fetched, every sign-in ends as `id_token`: watch for a rise of it too, not only for `issuer` |
 
 A sign-in that a person leaves at the issuer has no end: `session_signins_started_total` counts it and `session_signins_total` does not.
 
