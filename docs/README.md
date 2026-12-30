@@ -1,14 +1,32 @@
 # Sign-in for the websites behind your gateway
 
-`session` signs people in to your websites. It runs beside the gateway in front of them (Envoy, nginx or AWS API Gateway), and the gateway asks it about each request: may this pass?
+`session` signs people in to the websites behind your gateway, at the OpenID Connect issuer you already have, and keeps their tokens on the server. The gateway asks `session` about each request: may this pass? It can take the place of oauth2-proxy or of the OIDC filter of Envoy Gateway.
 
-It is for teams that run websites behind such a gateway, already have an OpenID Connect issuer such as Keycloak, and do not want to build a sign-in into every app. `session` is a client of that issuer. It has no passwords and no second factor of its own.
+**State: released, and early.** <!-- newest-release -->The newest [release](https://github.com/truvity/session/releases)<!-- /newest-release --> is below 1.0: a new minor version can break an installation. The [changelog](../CHANGELOG.md) says what to change. The tests use emulators of AWS, and none runs against AWS itself.
 
-- **The access and refresh tokens stay on the server.** The session cookie holds only a session id ([0004](decisions/0004-browser-session-contract.md)).
-- **The app can get a signed header.** It says who is asking, and the app verifies it ([apps](apps.md)).
-- **A logout at the issuer ends the session here too**, when the issuer sends back-channel logouts ([0031](decisions/0031-logout-across-hosts.md)).
-- **One installation serves several sites**, each with its own host, keys and policy ([sites](sites.md)).
-- **Robots and AI agents can call too**, with an access token of your issuer, behind Envoy and nginx ([agents](agents.md)).
+<div class="grid cards" markdown>
+
+- **What you get**
+
+    - No token in the browser. The cookie holds only a session id.
+    - A sign-out at the issuer ends the session here too, when the issuer sends back-channel logouts.
+    - Rules for each route say who may open it, for example one group only.
+    - A signed header tells your app who is asking.
+    - One installation serves several sites.
+    - Programs and AI agents can call too, with a token of your issuer, behind Envoy and nginx.
+
+- **What you need**
+
+    - Envoy or nginx in front of your sites.
+    - An issuer that accepts a client with a key (`private_key_jwt`), such as Keycloak. `session` takes no client secret.
+    - PostgreSQL or DynamoDB.
+    - A key in AWS KMS, for production today. It works from outside AWS too. A self-hosted key service is in test.
+    - A place for the audit records: NATS, SQS or a socket, with a writer behind it. Without it nobody can sign in.
+    - In each app, `X-Requested-With: XMLHttpRequest` on each request other than `GET`, `HEAD` or `OPTIONS`. A route can lift this rule.
+
+</div>
+
+**Next:** [see when it does not fit](#it-does-not-fit-when), [try it](#try-it), or [choose an installation](choose-installation.md).
 
 ## How it fits together
 
@@ -22,45 +40,48 @@ flowchart TB
     S -->|keys| K[(Key store)]
 ```
 
-The app's traffic does not go through `session`. The gateway sends `session` the headers of a request, never the body. When the store does not answer, a request that needs a session is refused ([design](design.md#4-deployment-external-authorisation)).
+The app's traffic does not go through `session`. The gateway sends `session` the headers of a request, never the body. `session` is a client of your issuer and has no passwords of its own. When the store does not answer, a request that needs a session is refused.
+
+## It does not fit when
+
+- you need a reverse proxy in front of the app;
+- one sign-in cookie must work on several subdomains;
+- your issuer takes only a client secret, or is not OpenID Connect;
+- an app must read the person from plain `X-Forwarded-*` headers.
+
+[How it compares](../README.md#how-it-compares) with oauth2-proxy, the OIDC filter of Envoy Gateway and three others.
+
+## Try it
+
+1. **With Envoy Gateway today.** Give your `SecurityPolicy` to the generator. It writes five files, with a site file and a report among them. It makes no network call and reads no cluster. The steps are in [the move from Envoy Gateway](migrating-from-envoy-gateway-oidc.md).
+
+    ```
+    session from-securitypolicy --out-dir out securitypolicy.yaml httproute.yaml
+    ```
+
+2. **With Docker, Go and `just`.** [The sign-in stack](../examples/stack/README.md) starts Keycloak, Envoy, `session` and a demo page. It signs a test person in, prints PASS or FAIL, and removes it all. It opens no port.
+
+3. **In a cluster.** [The trial](../examples/kubernetes/README.md#the-trial) is for development only.
+
+The program `session` is in each [release](https://github.com/truvity/session/releases), as an archive and as the image `ghcr.io/truvity/session`.
 
 ## Ways to install it
 
-[Choose an installation](choose-installation.md) compares them: the store, the root key, and what each needs.
+Kubernetes with the Helm chart, one Linux machine with systemd, or AWS Lambda. AWS Lambda, behind AWS API Gateway, is a planned test: it has run in an emulator, not on AWS itself. [Choose an installation](choose-installation.md) compares the ways and says how far each is tested.
 
-| Way | Where it stands |
-| --- | --- |
-| [Kubernetes, with the Helm chart](install.md#kubernetes-with-the-chart) | Published with each release. CI installs it in a small cluster, with PostgreSQL and with DynamoDB Local. AWS roles and keys are checked as documents only. |
-| [One Linux machine, with systemd](one-machine.md) | The files are in each release. The tests run its commands in containers, not under systemd. For real use the root key is in AWS KMS: the form without a cloud, at a self-hosted key service, is not production ready. |
-| [AWS Lambda, behind API Gateway](lambda.md) | Tested in AWS's emulator only, **not run on real AWS Lambda**. One site, and no robots or agents. |
-
-The same browser tests run through Envoy and through nginx. The [example for Envoy Gateway](install.md#envoy-gateway) is not part of them, and neither is API Gateway.
-
-`session` is below version 1.0, so a new minor version can break an installation. The [changelog](../CHANGELOG.md) says what to change.
+The same browser tests run through Envoy and through nginx. They do not run through Envoy Gateway or API Gateway.
 
 ## Where to go next
 
-<div class="grid cards" markdown>
-
-- **Try it**
-
-    With Docker, one command starts Keycloak, Envoy, `session` and a demo page, signs a test person in, and removes it all: the [sign-in stack](../examples/stack/README.md). To work against your own issuer, start a [local run](install.md#a-developers-local-run).
-
-- **Install it**
-
-    Read [what an installation needs](install.md#what-an-installation-needs) and [the first start](install.md#the-first-start-mint-first). If you have a sign-in already, move [from Envoy Gateway's OIDC filter](migrating-from-envoy-gateway-oidc.md) or [from oauth2-proxy](replacing-oauth2-proxy.md).
-
-- **Check how it is secured**
-
-    Start with the [threat model](design.md#13-threat-model-summary), then [the keys](key-rotation.md) and [how it is tested](design.md#14-testing). The [decision records](decisions/README.md) give the reason for each choice.
-
-</div>
+- **Move to it:** [from oauth2-proxy](replacing-oauth2-proxy.md) or [from the OIDC filter of Envoy Gateway](migrating-from-envoy-gateway-oidc.md).
+- **Check how it is secured:** the [threat model](design.md#13-threat-model-summary), [the keys](key-rotation.md) and [how it is tested](design.md#14-testing). The [decision records](decisions/README.md) give the reason for each choice.
 
 ## Built with
 
-- <!-- atoom-link -->atoom<!-- /atoom-link -->: the stores, the keys, the sealing and the configuration.
-- [Cedar](https://www.cedarpolicy.com/), as the Go library [cedar-go](https://github.com/cedar-policy/cedar-go): who may reach a route.
-- [go-oidc](https://github.com/coreos/go-oidc), [oauth2](https://pkg.go.dev/golang.org/x/oauth2) and [go-jose](https://github.com/go-jose/go-jose): OpenID Connect and signed tokens.
-- [audit](https://github.com/truvity/audit): the security events.
+`session` uses <!-- atoom-link -->atoom<!-- /atoom-link -->, a public library of building blocks, for its keys, its encryption and its storage. There is nothing extra to install, unless you choose a driver that runs beside `session`. The library is early, and its interfaces can still change. `session` pins one version.
 
-`session` is written in Go, under the MIT licence. The source is [truvity/session](https://github.com/truvity/session).
+[Cedar](https://www.cedarpolicy.com/), as the Go library [cedar-go](https://github.com/cedar-policy/cedar-go), decides who may reach a route. OpenID Connect and the signed tokens come from [go-oidc](https://github.com/coreos/go-oidc), [oauth2](https://pkg.go.dev/golang.org/x/oauth2) and [go-jose](https://github.com/go-jose/go-jose).
+
+`session` is written in Go, under the MIT licence: [truvity/session](https://github.com/truvity/session).
+
+**Where this fits.** `session` is one of four things in a sign-in. Your issuer knows the people. Your gateway asks `session` about each request. `session` keeps the sign-in and the tokens. Your app decides what a person may do inside it. It sends its security events to [audit](https://github.com/truvity/audit).

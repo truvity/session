@@ -1,6 +1,8 @@
 """What the website needs beside MkDocs (mkdocs.yaml, `hooks`).
 
-- The changelog is a page, made from CHANGELOG.md at the root of the repository, so there is no copy of it.
+- The changelog is a page, made from CHANGELOG.md at the root of the repository, so there is no copy of it. Its nested lists are
+  indented as the site's Markdown wants them.
+- The start page names the newest release of CHANGELOG.md.
 - A relative Markdown link that works on GitHub works here (a link in raw HTML is not looked at): a link to a file with no page on the site (source code, a chart, an archived
   record) goes to that file on GitHub, and a link to a file that does not exist fails the strict build.
 - The decision records are pages only when the setting `extra.decision_pages` is on. While it is off, the menu links to GitHub.
@@ -14,6 +16,7 @@
 import logging
 import posixpath
 import re
+from datetime import date
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -34,11 +37,58 @@ MERMAID = {"mermaid.min.js": "assets/mermaid.min.js", "mermaid.LICENSE.txt": "as
 LINK = re.compile(r"(`+)(?!`).*?(?<!`)\1(?!`)|\]\(([^)\s#]+)(#[^)\s]*)?\)")
 FENCE = re.compile(r"^\s*(```+|~~~+)")
 ATOOM = re.compile(r"<!-- atoom-link -->(.*?)<!-- /atoom-link -->")
+# What stands between these reads on GitHub as it is. The site puts the newest release of CHANGELOG.md there.
+NEWEST = re.compile(r"<!-- newest-release -->(.*?)<!-- /newest-release -->")
+# A release's heading in CHANGELOG.md. Not every one has a date.
+RELEASE = re.compile(r"^## v(\d+\.\d+\.\d+)(?: - (\d{4}-\d\d-\d\d))?\s*$", re.M)
+ITEM = re.compile(r"( *)([-*+]|\d+\.) +")
+
+
+def widen_lists(markdown):
+    """Indents nested lists by four spaces a level: GitHub reads two, the site's Markdown does not. Fences are left as they are."""
+    out, fence, levels = [], None, []  # levels: the source indentation of each open list item
+    for line in markdown.split("\n"):
+        mark = FENCE.match(line)
+        if fence is not None:
+            if mark and mark[1].startswith(fence):
+                fence = None
+        elif mark:
+            fence = mark[1]
+        elif line.strip():
+            indent = len(line) - len(line.lstrip(" "))
+            if item := ITEM.match(line):
+                while levels and levels[-1] >= indent:
+                    levels.pop()
+                line = "    " * len(levels) + line.lstrip(" ")
+                levels.append(indent)
+            else:
+                # Text that goes on under an item, or ends the lists.
+                while levels and levels[-1] >= indent:
+                    levels.pop()
+                if levels:
+                    line = "    " * len(levels) + line.lstrip(" ")
+        out.append(line)
+    return "\n".join(out)
+
+
+def newest_release(config):
+    """The newest release of CHANGELOG.md, as Markdown: its version, and its date where the heading has one."""
+    text = (Path(config.config_file_path).parent / "CHANGELOG.md").read_text(encoding="utf-8")
+    m = RELEASE.search(text)
+    if not m:
+        log.warning("CHANGELOG.md has no heading of a release")
+        return "The newest release"
+    words = f"[Version {m[1]}]({config.repo_url.rstrip('/')}/releases/tag/v{m[1]})"
+    if m[2]:
+        day = date.fromisoformat(m[2])
+        words += f" of {day.day} {day:%B %Y}"
+    return words
 
 
 def on_files(files, config):
     root = Path(config.config_file_path).parent
-    page = File.generated(config, CHANGELOG, content=(root / "CHANGELOG.md").read_text(encoding="utf-8"))
+    content = widen_lists((root / "CHANGELOG.md").read_text(encoding="utf-8"))
+    page = File.generated(config, CHANGELOG, content=content)
     page.edit_uri = "../CHANGELOG.md"  # MkDocs joins it to its own edit_uri, edit/master/docs/
     files.append(page)
     for name, uri in MERMAID.items():
@@ -70,6 +120,9 @@ def on_page_markdown(markdown, page, config, files):
         )
         if places != 1:
             log.warning("docs/README.md has %d places for the link to atoom, want 1", places)
+        markdown, places = NEWEST.subn(lambda m: newest_release(config), markdown)
+        if places != 1:
+            log.warning("docs/README.md has %d places for the newest release, want 1", places)
     if uri in ("README.md", CHANGELOG):
         # A tab of one page: the menu beside it would hold only the page itself.
         page.meta.setdefault("hide", ["navigation"])

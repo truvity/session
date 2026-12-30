@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <!-- The picture of a shared link. social.png beside it is this file as a browser draws it, at 1200 x 630. -->
+  <rect width="1200" height="630" fill="#4051b5"/>
+  <g transform="translate(84 155) scale(10)" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M18 7h6v18h-6M7 16h11M13 11l5 5-5 5"/>
+  </g>
+  <text x="474" y="357" fill="#fff" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="140" font-weight="700">session</text>
+</svg>
