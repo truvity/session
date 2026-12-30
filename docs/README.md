@@ -59,7 +59,7 @@ The app's traffic does not go through `session`. The gateway sends `session` the
     session from-securitypolicy --out-dir out securitypolicy.yaml httproute.yaml
     ```
 
-2. **With Docker, Go and `just`.** [The sign-in stack](../examples/stack/README.md) starts Keycloak, Envoy, `session` and a demo page. It signs a test person in, prints PASS or FAIL, and removes it all. It opens no port.
+2. **With Docker, Go, `ko` and `just`.** [The sign-in stack](../examples/stack/README.md) starts Keycloak, Envoy, `session` and a demo page. It signs a test person in, prints PASS or FAIL, and removes it all. It opens no port.
 
 3. **In a cluster.** [The trial](../examples/kubernetes/README.md#the-trial) is for development only.
 
