@@ -432,7 +432,7 @@ func (s *Sealer) Seal(ctx context.Context, p string, aad, plaintext []byte) ([]b
 	before := s.failedSoFar()
 	res, err := s.C.Seal(ctx, connect.NewRequest(&sealv1.SealRequest{Purpose: p, Scope: s.Scope, Address: a, Plaintext: plaintext}))
 	if err != nil {
-		return nil, s.told(before, err)
+		return nil, s.told(ctx, before, err)
 	}
 	return res.Msg.GetEnvelope(), nil
 }
@@ -446,7 +446,7 @@ func (s *Sealer) Open(ctx context.Context, p string, aad, sealed []byte) ([]byte
 	before := s.failedSoFar()
 	res, err := s.C.Open(ctx, connect.NewRequest(&sealv1.OpenRequest{Items: []*sealv1.OpenItem{{Purpose: p, Scope: s.Scope, Address: a, Envelope: sealed}}}))
 	if err != nil {
-		return nil, s.told(before, err)
+		return nil, s.told(ctx, before, err)
 	}
 	if pts := res.Msg.GetPlaintexts(); len(pts) == 1 {
 		return pts[0], nil
@@ -461,7 +461,7 @@ func (s *Sealer) Pseudonym(ctx context.Context, label string, input []byte, gene
 	before := s.failedSoFar()
 	res, err := s.C.Mac(ctx, connect.NewRequest(&sealv1.MacRequest{Purpose: PseudonymPurpose, Scope: s.Scope, Label: label, Input: input, Generation: generation}))
 	if err != nil {
-		return nil, s.told(before, err)
+		return nil, s.told(ctx, before, err)
 	}
 	return res.Msg.GetMac(), nil
 }
@@ -471,7 +471,7 @@ func (s *Sealer) Mac(ctx context.Context, p string, data []byte) ([]byte, error)
 	before := s.failedSoFar()
 	res, err := s.C.Mac(ctx, connect.NewRequest(&sealv1.MacRequest{Purpose: p, Scope: s.Scope, Label: p, Input: data}))
 	if err != nil {
-		return nil, s.told(before, err)
+		return nil, s.told(ctx, before, err)
 	}
 	return res.Msg.GetMac(), nil
 }

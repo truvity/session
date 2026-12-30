@@ -76,7 +76,27 @@ func invoke(t *testing.T, fn string, event any) (answer []byte, fnError string) 
 	if json.Unmarshal(answer, &e) == nil && e.ErrorMessage != "" {
 		return nil, e.ErrorMessage
 	}
+	// A function that did not start is answered by the emulator with an empty body: only its log says why.
+	if res.StatusCode != http.StatusOK || len(answer) == 0 {
+		t.Fatalf("the emulator answered %s with the body %q; %s", res.Status, answer, logEnd(fn))
+	}
 	return answer, ""
+}
+
+// logEnd is the end of the log of the function behind an invoke URL, when the recipe named its container.
+func logEnd(fn string) string {
+	for _, f := range []string{"SIGNIN", "AUTHORIZER"} {
+		id := os.Getenv("SESSION_TEST_LAMBDA_" + f + "_CONTAINER")
+		if fn != os.Getenv("SESSION_TEST_LAMBDA_"+f) || id == "" {
+			continue
+		}
+		out, err := exec.Command("docker", "logs", "--tail", "40", id).CombinedOutput() //nolint:gosec // G204: the recipe's container
+		if err != nil {
+			return "no log of the function: " + err.Error()
+		}
+		return "the function's log ends:\n" + string(out)
+	}
+	return "the recipe prints the function's log"
 }
 
 // httpEvent is an HTTP API event on payload 2.0, as the proxy integration and the authorizer get it.
@@ -119,11 +139,11 @@ func proxy(t *testing.T, e env, method, path string, headers map[string]string, 
 	t.Helper()
 	answer, fnError := invoke(t, e.signin, httpEvent(method, path, headers, cookies))
 	if fnError != "" {
-		t.Fatalf("%s %s: the sign-in function failed: %s", method, path, fnError)
+		t.Fatalf("%s %s: the sign-in function failed: %s; %s", method, path, fnError, logEnd(e.signin))
 	}
 	var r response
 	if err := json.Unmarshal(answer, &r); err != nil {
-		t.Fatalf("%s %s: %v: %s", method, path, err, answer)
+		t.Fatalf("%s %s: %v: %q; %s", method, path, err, answer, logEnd(e.signin))
 	}
 	if r.Base64 {
 		b, err := base64.StdEncoding.DecodeString(r.Body)
