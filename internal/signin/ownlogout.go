@@ -18,7 +18,8 @@ import (
 // applied a delete whose answer was lost, and nothing would then record the logout or revoke the refresh token.
 
 // ownLogout is one session that requests are signing out, by the hash of its cookie id. It is there while a request or a run holds
-// it, so that a request that read the session before the run deleted it joins that run and does not start a second one.
+// it, so that a request that read the session before the run deleted it joins that run and does not start a second one. A run
+// that ends without deleting the session is taken off, so that the next request starts its own.
 type ownLogout struct {
 	refs int
 	run  *ownRun
@@ -123,6 +124,10 @@ func (h *Handler) runOwnLogout(ctx context.Context, id, key string, o *ownLogout
 		h.logouts.mu.Lock()
 		h.logouts.owning--
 		h.logouts.received--
+		if !deleted {
+			// The requests that wait hold the run itself; a new one must not join it.
+			o.run = nil
+		}
 		h.logouts.mu.Unlock()
 		close(run.done)
 	}()

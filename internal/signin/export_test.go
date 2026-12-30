@@ -34,6 +34,20 @@ func (h *Handler) OwnLogouts() (running, held int) {
 	return h.logouts.owning, held
 }
 
+// HoldOwn holds the entry of the session id, as a request that is still under way does, until release is called.
+func (h *Handler) HoldOwn(id string) (release func()) {
+	key := hashOf(id)
+	h.logouts.mu.Lock()
+	defer h.logouts.mu.Unlock()
+	o := h.logouts.own[key]
+	if o == nil {
+		o = &ownLogout{}
+		h.logouts.own[key] = o
+	}
+	o.refs++
+	return func() { h.releaseOwn(key, o) }
+}
+
 // SetOwnRunning says that n logouts of people run, for the test of the limit.
 func (h *Handler) SetOwnRunning(n int) {
 	h.logouts.mu.Lock()
