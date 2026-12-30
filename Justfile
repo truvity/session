@@ -50,7 +50,7 @@ public_ecr := env("PUBLIC_ECR", "public.ecr.aws")
 lambda_image := replace("public.ecr.aws/lambda/provided:al2023@sha256:4389209379db22f6caca72748d8cbfd86a470b5d0a9ff9efcdcf47198175edce", "public.ecr.aws", public_ecr)
 
 # Everything CI runs.
-check: lint check-catalogue check-atoom-images release-hold-test goreleaser-check chart build test test-dynamodb test-postgres test-nats test-keycloak test-sluis-v1 test-envoy test-nginx test-conformance test-oidf test-socket-drivers test-stack test-lambda test-one-machine test-chart-postgres test-chart-dynamodb snapshot vuln
+check: lint check-catalogue check-docs-reference check-atoom-images release-hold-test goreleaser-check chart build test test-dynamodb test-postgres test-nats test-keycloak test-sluis-v1 test-envoy test-nginx test-conformance test-oidf test-socket-drivers test-stack test-lambda test-one-machine test-chart-postgres test-chart-dynamodb snapshot vuln
 
 # Build every package. CGO is off: the binary is static.
 build:
@@ -69,6 +69,15 @@ check-catalogue:
         echo "::error file=deploy/audit/audit-catalogue.json::not what the action table makes: run 'just catalogue' and commit it"
         exit 1
     fi
+
+# The reference pages of the website, made from the program's flags and the charts' values (hack/docsref). Run it after a
+# change to a flag, its help text, values.yaml or values.schema.json.
+docs-reference:
+    go run ./hack/docsref
+
+# Fails while a committed reference page is old.
+check-docs-reference:
+    go run ./hack/docsref -check
 
 # The images and the chart, built as a release builds them, into dist/ (decision 0067). The images go to a registry of this run
 # on the loopback unless IMAGE_REPO names one, so nothing leaves the machine; hack/snapshot.sh says what it needs.

@@ -238,7 +238,7 @@ func commonFlags(fs *flag.FlagSet, f *serveFlags) {
 	fs.Var(&f.keys, "key", "the key driver of a key slot (wrapping, and client-assertion-a for a site named by --anchor-client-assertion): "+
 		"[SITE/]SLOT=software, [SITE/]SLOT=awskms (the KMS key under the alias alias/<kms-alias-prefix>/<site>/SLOT, the wrapping "+
 		"key's alias/<kms-alias-prefix>/<installation>/wrapping) or [SITE/]SLOT=awskms:KEY (a KMS key ID, key ARN or alias name); "+
-		"repeatable; one not named is on software. Without SITE/ a value is for that slot of every site, and a :KEY needs SITE/ when "+
+		"repeatable; a slot that is not named is on software, or on the socket when --key-socket is given. Without SITE/ a value is for that slot of every site, and a :KEY needs SITE/ when "+
 		"there are several sites, because a key is one site's; wrapping takes no site. The four signing slots of decisions 0038 and 0050 are "+
 		"retired (decision 0052): the signing keys are wrapped rings under --root-key")
 	fs.StringVar(&f.rootInstallation, "root-installation", "", "the installation of the root key's encryption context, exactly as the platform's key policy names it "+
@@ -246,7 +246,7 @@ func commonFlags(fs *flag.FlagSet, f *serveFlags) {
 		"signing ring is read or made (serve, mint, authorizer, ring)")
 	fs.StringVar(&f.rootKey, "root-key", "", "the driver of the installation's root key, the symmetric key that wraps the signing pairs: awskms (the KMS key under the alias "+
 		"alias/<kms-alias-prefix>/<installation>/root), awskms:KEY (a KMS key ID, key ARN or alias name) or socket (a key driver over --key-socket that "+
-		"declares the root purpose, see `session purposes`); lab (atoom's lab root, a file in --key-dir that `session serve` makes: NOT FOR REAL USE, "+
+		"declares the root purpose, see the command session purposes); lab (atoom's lab root, a file in --key-dir that session serve makes: NOT FOR REAL USE, "+
 		"accepted only with --memory-store-loses-everything, decision 0065); software is refused: the software driver inside session holds no root "+
 		"(a key/software driver of its own over --key-socket, with atoom's lab root, is for development and tests only). serve, authorizer and ring "+
 		"may only decrypt under it and mint may only make pairs under it, whatever the key policy says")
@@ -283,7 +283,7 @@ func commonFlags(fs *flag.FlagSet, f *serveFlags) {
 	fs.StringVar(&f.auditScope, "audit-scope", "", "the scope of the security-audit log, a label of the installation (unset is local); "+
 		"nothing in session decides by its value")
 	fs.StringVar(&f.table, "dynamodb-table", "", "the DynamoDB table of the store driver; exactly one store: --dynamodb-table, --store-socket, --postgres-dsn-file, "+
-		"--postgres-dsn-env or (`serve` on a developer's machine only) --memory-store-loses-everything")
+		"--postgres-dsn-env or (session serve on a developer's machine only) --memory-store-loses-everything")
 	fs.StringVar(&f.storeSocket, "store-socket", "", "the UNIX socket of a store driver that runs as a process of its own (atoom's store-rqlite serve --socket), "+
 		"in place of a store driver in this process (decision 0044)")
 	fs.StringVar(&f.postgresDSNFile, "postgres-dsn-file", "", "a file holding the PostgreSQL connection string (libpq keyword/value or URL): "+
@@ -292,9 +292,9 @@ func commonFlags(fs *flag.FlagSet, f *serveFlags) {
 		"in place of --postgres-dsn-file")
 	fs.StringVar(&f.postgresSchema, "postgres-schema", "", "the PostgreSQL schema of the store's tables; empty is atoom_store. One installation per schema")
 	fs.BoolVar(&f.memoryStore, "memory-store-loses-everything", false, "keep the store in the memory of this process, which loses every session and "+
-		"signing key when it stops: `session serve` on a developer's machine only, refused wherever a real installation shows (decision 0064)")
+		"signing key when it stops: for session serve on a developer's machine only, refused wherever a real installation shows (decision 0064)")
 	fs.StringVar(&f.keySocket, "key-socket", "", "the UNIX socket of a key driver that runs as a process of its own (atoom's key/software or key/yubikeypiv thin main): "+
-		"every key slot that --key does not name is on it, and --key SLOT=socket names one; the driver must declare the purposes of `session purposes`; "+
+		"every key slot that --key does not name is on it, and --key SLOT=socket names one; the driver must declare the purposes that the command session purposes prints; "+
 		"session is one more client of it and holds no key (decision 0044)")
 	fs.StringVar(&f.endpoint, "dynamodb-endpoint", "", "a DynamoDB endpoint other than AWS's (DynamoDB Local)")
 	fs.StringVar(&f.actorTokenFile, "actor-token-file", "", "a file holding this workload's own token for the issuer (such as a projected ServiceAccount token whose "+

@@ -108,7 +108,7 @@ func ring(args []string, w io.Writer) error {
 	fs.StringVar(&ringSite, "ring-site", "", "the site whose ring: one of the --site of the installation; required for revoke when it has several")
 	if op == "revoke" {
 		fs.StringVar(&purposeName, "purpose", "", "the purpose of the ring: client-assertion or identity-header")
-		fs.StringVar(&kid, "kid", "", "the kid of the key to revoke, as `session ring show` prints it")
+		fs.StringVar(&kid, "kid", "", "the kid of the key to revoke, as session ring show prints it")
 	}
 	// The serve-only flags are accepted and ignored, so that the command runs with the service's flags as they are.
 	var ignored string

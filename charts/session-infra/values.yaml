@@ -8,8 +8,8 @@
 # The table, the roles and the keys are three switches of their own: what this chart does not make, another program does, and you
 # name it here. charts/testdata/session-infra has an example of each combination; docs/install.md says what must exist first.
 
-nameOverride: ""
-fullnameOverride: ""
+nameOverride: ""       # in place of the chart's name in object names and labels; at most 40 characters are used
+fullnameOverride: ""   # the name of the objects, in place of the one made from the release name; at most 40 characters are used
 
 # The installation of the chart `session` that this is for. The names here must be the ones it uses.
 session:
@@ -28,7 +28,7 @@ session:
   namespace: ""               # empty is the namespace of this release
   # Its two ServiceAccounts. These are the names it makes when its release is called `session`.
   serviceAccount: session
-  mintServiceAccount: session-mint
+  mintServiceAccount: session-mint   # the minter's
 
 store:
   type: none                  # dynamodb | postgres | none
@@ -50,12 +50,12 @@ store:
     # a lost write can bring a signed-out session back.
     durability: required
     imageName: ""             # empty is the operator's own default. Pin it: name:tag@sha256:...
-    database: session
-    owner: session
+    database: session         # the database that the cluster is made with
+    owner: session            # the role that owns it
     storage:
-      size: 5Gi
+      size: 5Gi               # the volume of each instance
       storageClass: ""        # empty is the cluster's default class
-    resources:
+    resources:                # of each PostgreSQL instance
       requests: {cpu: 100m, memory: 512Mi}
       limits: {memory: 512Mi}
     podAntiAffinity: preferred   # required: an instance waits rather than share a node with another
@@ -63,7 +63,7 @@ store:
 aws:
   region: ""                  # of the table, the keys and the EKS cluster. Required for everything made in AWS
   accountId: ""               # twelve digits, quoted. Required with aws.roles.create
-  partition: aws
+  partition: aws              # the AWS partition in the ARNs that the chart writes
   clusterName: ""             # the EKS cluster session runs in. Required with aws.roles.create
   tags: {}                    # on the table, the roles, the associations and the keys
 
@@ -75,8 +75,8 @@ aws:
       auditQueueArn: ""       # the SQS queue of session's audit.transport: sqs
       policyArns: []          # further managed policies, e.g. to read AppConfig
     minter:                   # makes pairs under the root, never opens one
-      name: ""
-      policyArns: []
+      name: ""                # empty is <clusterName>-<namespace>-<mintServiceAccount>, 64 characters at most
+      policyArns: []          # further managed policies
 
   keys:
     create: false             # needs ACK's kms-controller
