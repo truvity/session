@@ -1,6 +1,6 @@
 # SessionSignInFailing
 
-Warning. New sign-ins of a site fail at the call to the issuer, your sign-in service. People who are signed in are not affected. Try one sign-in now. If yours fails too, nobody new can get in: repair it now. If yours works, it can wait until morning. [Go to the steps](#4-steps).
+Warning. New sign-ins of a site fail at the call to the issuer, your sign-in service. People who are signed in are usually not affected, but when session cannot sign, routes with an identity header or a token exchange can answer 503. Try one sign-in now. If yours fails too, nobody new can get in: repair it now. If yours works, it can wait until morning. [Go to the steps](#4-steps).
 
 ## 1. Purpose
 
@@ -27,7 +27,7 @@ The alert says that at least 3 sign-ins failed with `outcome="issuer"` in about 
 
 ### Step 1: Sign in yourself
 
-Open `https://HOST/` in a private window and sign in. If it works, read step 2 to find the odd client, and repair nothing in a hurry.
+Open `https://HOST/` in a private window and sign in. If it works, read step 2 to find the odd client, and repair nothing in a hurry. From outside and by schedule, `session-signin check` does this test with a test identity.
 
 Roll back: none.
 

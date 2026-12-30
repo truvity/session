@@ -65,14 +65,14 @@ Roll back a block at the proxy by removing it.
 
 ### Step 3: Add room
 
-Change your values file: more replicas (`replicaCount`), or a higher `siteMaxInflight`. See the current ones:
+Add more replicas (`replicaCount`), or raise `siteMaxInflight`. `helm upgrade --values` replaces all values of the release, so the file must hold ALL current values. Start from the release, not from an old file: an old file can reset `keys.wraps`, `keys.entries` or `keys.revokedKids`.
 
 ```sh
-helm -n NAMESPACE get values RELEASE
+helm -n NAMESPACE get values RELEASE -o yaml > values.yaml
 helm -n NAMESPACE list
 ```
 
-Then upgrade with the same chart version, shown by `helm list`:
+Change the value in `values.yaml`. Then upgrade with the same chart version, shown by `helm list`:
 
 ```sh
 helm upgrade --install RELEASE oci://ghcr.io/truvity/charts/session --version X.Y.Z --namespace NAMESPACE --values values.yaml

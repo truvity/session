@@ -104,7 +104,7 @@ Forward the port first, as above. `session_login_required_total` has a `cause`: 
 kubectl -n NAMESPACE logs -l app.kubernetes.io/instance=RELEASE,app.kubernetes.io/component=server --since=2h --tail=2000 | grep -E "back-channel logout|person's logout"
 ```
 
-Follow [SessionLogoutUnfinished](how-to/alerts/sessionlogoutunfinished.md). No line at all means that the issuer's logout may not reach session: check the logout address registered [at the issuer](install.md#register-the-client-at-the-issuer), and your proxy's access log.
+Follow [SessionLogoutUnfinished](how-to/alerts/sessionlogoutunfinished.md). No line proves nothing: a logout that works at the first try logs nothing, and a logout token that session refuses leaves only an audit record. So look for the logout in your audit records, and for the issuer's request in your proxy's access log. If neither has it, check the logout address registered [at the issuer](install.md#register-the-client-at-the-issuer).
 
 ### Pods do not start
 
@@ -116,5 +116,5 @@ Follow [SessionDown](how-to/alerts/sessiondown.md), step 2. A rollout whose new 
 
 ## What no alert sees
 
-- Failed sign-ins that are not the issuer's. `session_signins_total` counts all of them by outcome and reason ([telemetry](telemetry.md#metrics)). A sign-in from outside, on a schedule, sees them all.
+- Failed sign-ins that are not the issuer's. `session_signins_total` counts all of them by outcome and reason ([telemetry](telemetry.md#metrics)). A sign-in from outside, on a schedule, sees them all: `session-signin check` does one with a test identity.
 - The 503 of a site over its cap and of a site that is not served are not in `session_checks_total`. They have alerts of their own, [SessionSiteBusy](how-to/alerts/sessionsitebusy.md) and [SessionSiteNotServed](how-to/alerts/sessionsitenotserved.md).

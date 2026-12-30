@@ -50,12 +50,7 @@ If the log was rotated, the values show the same two settings. This step only re
 
 ### Step 2: Do the next stage
 
-Follow the stages in [the move](../../key-rotation.md#moving-to-proven-wraps-and-entries). With the chart:
-
-- **A to B** needs a short stop. Suspend the CronJob, stop the service with `replicaCount: 0`, upgrade with `keys.wraps: proven`, `keys.entries: unproven` and the replicas back, run one `mint` Job, then resume the CronJob.
-- **B to C** is `keys.entries: proven`, at least 10 minutes after B, as a rolling update. Before it, keep the kids that `session ring show` lists as `dropped`: see [SessionItemsSkipped](sessionitemsskipped.md).
-
-The commands to suspend and resume are:
+Do the next stage exactly as [the move](../../key-rotation.md#moving-to-proven-wraps-and-entries) says, with every step and waiting time. With the chart, change values with [a values file that holds all current values](sessionsitebusy.md#step-3-add-room), and stop the service with `replicaCount: 0`. To stop and start the schedule of `mint`:
 
 ```sh
 kubectl -n NAMESPACE patch cronjob NAME-mint -p '{"spec":{"suspend":true}}'

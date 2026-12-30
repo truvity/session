@@ -28,7 +28,8 @@ A server that can serve no site does not start: then [SessionDown](sessiondown.m
 | --- | --- |
 | A repair takes effect only at a start | The alert stays after the file is fixed |
 | Other replicas may still serve the site | Failures come and go |
-| A server with a site not served does not watch that site's signing pairs | [SessionSigningPairsEnding](sessionsigningpairsending.md) is quiet for it |
+| A new pod is ready with only one served site, so a restart can replace pods that serve a site with pods that do not | More failures after a restart |
+| A site that any one replica does not serve is not watched for its signing pairs, on any replica | [SessionSigningPairsEnding](sessionsigningpairsending.md) is quiet for it |
 | A signed site file is refused | `site files are plain YAML; signed site files were removed` |
 
 ## 4. Steps
@@ -45,7 +46,7 @@ Sample output:
 [pod/session-7c9d8b5f4-4kq2m/session] {"time":"2027-01-12T03:02:11Z","level":"ERROR","msg":"site not served","site":"wiki","host":"wiki.example.com","error":"EXAMPLE"}
 ```
 
-The `error` field says what is wrong. The line is written at the start of the server. If the log was rotated away, `kubectl -n NAMESPACE rollout restart deploy/NAME` writes it again. Do that only after you checked that the other pods serve the site.
+The `error` field says what is wrong. The line is written at the start of the server. If the log was rotated away, `kubectl -n NAMESPACE rollout restart deploy/NAME` writes it again. A restart can make things worse: a new pod is ready with one served site, so it can replace a pod that serves this site with one that does not.
 
 This step only reads.
 
@@ -58,10 +59,10 @@ This step only reads.
 | A key | Look at the key's policy, the role and `keys.rootInstallation`, or the key service |
 | An issuer | Check that it answers from the cluster, and the egress rules |
 
-To check site files (plain YAML), run the program of your release:
+To check site files (plain YAML), run the image of your release in the directory that holds them (`X.Y.Z` is the version; the files must be readable by user 65532):
 
 ```sh
-session check --site site-docs.yaml --site site-wiki.yaml
+docker run --rm -v "$PWD:/d:ro" ghcr.io/truvity/session:X.Y.Z check --site /d/site-docs.yaml --site /d/site-wiki.yaml
 ```
 
 Sample output:
@@ -74,14 +75,14 @@ It also finds a host or a name that is used twice. Roll back a file change by re
 
 ### Step 3: Make the servers load it
 
-With `config.documents`, `helm upgrade` with your values rolls the pods by itself. With your own ConfigMap or AppConfig, restart:
+A change of `config.documents` through `helm upgrade` rolls the pods by itself; use [a values file that holds all current values](sessionsitebusy.md#step-3-add-room). After any other repair, such as of a key, a role, an issuer, or your own ConfigMap or AppConfig, nothing restarts. Restart, but know that a new pod is ready with only one served site, so check the new pods at once (step 4):
 
 ```sh
 kubectl -n NAMESPACE rollout restart deploy/NAME
 kubectl -n NAMESPACE rollout status deploy/NAME
 ```
 
-A new pod becomes ready when it serves at least one site, so a ready pod does not prove the repair. The old pods stay until new ones are ready. Roll back with `helm -n NAMESPACE rollback RELEASE REVISION`, not across a change of `keys.wraps`, `keys.entries` or `keys.dataKeys`.
+A new pod becomes ready when it serves at least one site, so a ready pod does not prove the repair, and the old pods go as soon as the new ones are ready. Roll back with `helm -n NAMESPACE rollback RELEASE REVISION`, not across a change of `keys.wraps`, `keys.entries` or `keys.dataKeys`.
 
 ### Step 4: Check every new server
 

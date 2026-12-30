@@ -198,7 +198,7 @@ spec:
               {{ `For 15 minutes more than 2% of the checks of the site {{ $labels.site }}, refused requests, bearer
               callers and callers that went away not counted, have failed to write to the store. If the store refuses all writes, nobody can sign in or sign out,
               a route that needs a new token of the issuer answers 503, and people who are signed in are signed out at the idle limit
-              although they are active. Until then their other requests pass.` }}
+              although they are active. Until then their other requests pass, except on a site with refresh_every_route, once the sign-in token is due.` }}
             runbook_url: {{ $doc }}/sessionstorewritefailed.md
         # 2.5 and not 2: increase() extrapolates, so 2 failures come out a little above 2.
         - alert: SessionLogoutRevocationFailed

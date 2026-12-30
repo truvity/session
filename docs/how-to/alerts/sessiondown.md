@@ -103,7 +103,7 @@ If that works, the fault is between Prometheus and the pod. Look at:
 3. The PodMonitor and its labels: `kubectl -n NAMESPACE get podmonitor NAME -o yaml`. Your Prometheus selects PodMonitors by a label.
 4. With a scrape of your own, `monitoring.rules.job`. It must be the label `job` of the series, and the series need the label `namespace`.
 
-Change a wrong value with `helm upgrade` and your values. Roll back with `helm -n NAMESPACE rollback RELEASE REVISION`; `helm -n NAMESPACE history RELEASE` lists the revisions. Heed the last trap above.
+Change a wrong value with `helm upgrade` and [a values file that holds all current values](sessionsitebusy.md#step-3-add-room). Roll back with `helm -n NAMESPACE rollback RELEASE REVISION`; `helm -n NAMESPACE history RELEASE` lists the revisions. Heed the last trap above.
 
 ## 5. Afterwards
 
