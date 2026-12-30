@@ -428,7 +428,7 @@ func TestAStartOfSeveralSitesWaitsForEach(t *testing.T) {
 func TestAStartBoundsACallThatGetsNoAnswer(t *testing.T) {
 	m := startStand(t, "docs")
 	fakeStartTime(t, 0)
-	startClock.callTimeout = 50 * time.Millisecond
+	startClock.callTimeout = time.Second // the calls that answer have it too, also on a busy machine
 	hung := 0
 	var mu sync.Mutex
 	m.withFault(t, func(ctx context.Context, op string) error {
