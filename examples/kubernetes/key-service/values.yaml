@@ -1,0 +1,96 @@
+# session on Kubernetes with its root key at a self-hosted key service: NOT PRODUCTION READY (../README.md, "A key service").
+# atoom's program atoom-key-service runs as a sidecar on session's key socket. The data keys stay wrapped, by a wrapping key in files;
+# under-root.yaml, given after this file, puts them under the root. Every name here is an example: change the address, the audience,
+# the scopes, the site, the store, the queue and the proxy's namespace.
+#
+# Make these first:
+#   the key service, with the rights of the two ServiceAccounts, session and session-mint (../README.md)
+#   the image of the key driver in place of KEY_DRIVER_IMAGE, by digest
+#   the ConfigMap key-service-ca with the key ca.pem: the authority of the service's certificate
+#   the ConfigMaps of purposes: kubectl -n session apply -f purposes.yaml
+#   the claim session-wrapping-key, ReadWriteMany, writable by uid 65532 and not setgid (not with under-root.yaml)
+#   the Secret session-postgres with the key dsn, and the queue with the audit writer that reads it
+# The nodes have no swap, or the sidecar may lock its memory.
+store:
+  type: postgres
+  postgres: {existingSecret: session-postgres, key: dsn}
+
+keys:
+  # Exactly the string that the key service's rules expect.
+  rootInstallation: example/session-docs
+  wrapping: software
+  software: {existingClaim: session-wrapping-key}
+  root: {driver: socket}
+  socket:
+    # The server's sidecar only opens; the minter's only seals. What holds them to it is the key service's rights.
+    serveSidecar:
+      image: KEY_DRIVER_IMAGE
+      args:
+        - serve
+        - --socket=/run/session/key/key.sock
+        - --address=keys.example.com:8443
+        - --ca-file=/etc/key-service/ca/ca.pem
+        - --token-file=/var/run/secrets/key-service/token
+        - --target=root-docs=session-pairs/docs
+        - --max-calls=4       # per pod: all replicas are one identity at the service
+        - --purposes=/etc/key-service/purposes/purposes.json
+      volumeMounts:
+        - {name: key-service-token, mountPath: /var/run/secrets/key-service, readOnly: true}
+        - {name: key-service-ca, mountPath: /etc/key-service/ca, readOnly: true}
+        - {name: purposes-serve, mountPath: /etc/key-service/purposes, readOnly: true}
+    mintSidecar:
+      image: KEY_DRIVER_IMAGE
+      args:
+        - serve
+        - --socket=/run/session/key/key.sock
+        - --address=keys.example.com:8443
+        - --ca-file=/etc/key-service/ca/ca.pem
+        - --token-file=/var/run/secrets/key-service/token
+        - --target=root-docs=session-pairs/docs
+        - --max-calls=4
+        - --purposes=/etc/key-service/purposes/purposes.json
+      volumeMounts:
+        - {name: key-service-token, mountPath: /var/run/secrets/key-service, readOnly: true}
+        - {name: key-service-ca, mountPath: /etc/key-service/ca, readOnly: true}
+        - {name: purposes-mint, mountPath: /etc/key-service/purposes, readOnly: true}
+
+audit:
+  transport: sqs
+  sqs: {queueUrl: "https://sqs.eu-example-1.amazonaws.com/000000000000/audit.fifo"}
+
+extraEnv:
+  - {name: AWS_REGION, value: eu-example-1}
+
+# Both pods get these volumes. Each pod's token is of its own ServiceAccount; only the sidecar mounts it.
+extraVolumes:
+  - name: key-service-token
+    projected:
+      defaultMode: 0444
+      sources:
+        - serviceAccountToken: {audience: key-service, expirationSeconds: 3600, path: token}
+  # Mounted as directories, never with subPath, so that a change reaches the sidecar.
+  - {name: key-service-ca, configMap: {name: key-service-ca}}
+  - {name: purposes-serve, configMap: {name: key-purposes-serve}}
+mint:
+  extraVolumes:
+    - {name: purposes-mint, configMap: {name: key-purposes-mint}}
+
+networkPolicy:
+  proxyFrom:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: gateway}}
+  # With egress.enabled, egress.rules must let both pods reach the key service too.
+
+config:
+  documents:
+    site: |
+      site: docs
+      host: docs.example.com
+      issuers:
+        - id: corp
+          label: Example Corp
+          issuer: https://issuer.example.com/realms/staff
+          client: {id: session-docs, auth: private_key_jwt}
+          scopes: [openid]
+      session: {idle: 30m, max: 8h}
+      routes:
+        - {match: {prefix: /}, mode: session}

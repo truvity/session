@@ -1,0 +1,20 @@
+# The purposes of the two sidecars, for the site `docs`: what `session purposes --site docs --root-for serve|mint` writes (for
+# under-root.json with --data-keys under-root too), with the roots only: the key service driver refuses every other purpose.
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: key-purposes-serve}
+data:
+  purposes.json: |
+    {"purposes": [{"name": "root-docs", "algorithm": "ROOT", "operations": ["decrypt"]}]}
+  under-root.json: |
+    {"purposes": [
+      {"name": "data-root-docs", "algorithm": "ROOT", "operations": ["data_key", "decrypt"]},
+      {"name": "root-docs", "algorithm": "ROOT", "operations": ["decrypt"]}
+    ]}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: key-purposes-mint}
+data:
+  purposes.json: |
+    {"purposes": [{"name": "root-docs", "algorithm": "ROOT", "operations": ["encrypt"]}]}
