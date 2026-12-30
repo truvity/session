@@ -3,7 +3,7 @@
 What changed in session, newest first. What is built and what is not is in the
 [design](docs/design.md#16-status-and-next-steps).
 
-## Unreleased
+## v0.13.1
 
 - atoom 0.40.1 (before: 0.38.0), a security fix: please update. Not breaking: an ordinary rolling update of every process, with no change of data, flags or rights. The driver images of atoom, where a deployment runs them as processes of their own, move to 0.40.1.
 - The WARN line `item skipped` for an entry of a signing ring says the entry's `state` ([after the move](docs/key-rotation.md#moving-to-proven-wraps-and-entries)). Not breaking.
