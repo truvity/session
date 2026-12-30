@@ -1,0 +1,97 @@
+# SessionAuditDropped
+
+Critical. session could not send at least one audit record. While it cannot send, nobody can sign in, and records of other events are lost for good. Act now. A single lost record while sign-ins work can wait until morning. [Go to the steps](#4-steps).
+
+## 1. Purpose
+
+At the end, audit records reach your audit writer again.
+
+An **audit record** is what session sends for each security event: a sign-in, a logout, a refused request, a change of a signing key. The **transport** carries it to the writer: `nats`, `sqs`, `socket`, or `stdout` for development (`audit.transport` in the values).
+
+| The record of | What happened |
+| --- | --- |
+| A sign-in | The sign-in was refused with 503. Nothing happened without a record |
+| Anything else | It happened, and the record is lost. The next record that arrives carries the number lost since the process started |
+
+## 2. Preconditions
+
+- The chart `session` made the installation.
+- You may read pods and logs and forward a port.
+- You can look at the transport and the audit writer.
+- In the commands, `NAMESPACE` and `RELEASE` are those of the Helm release. `NAME` is the name of session's Deployment: `RELEASE` when the release name contains `session`, and `RELEASE-session` otherwise.
+
+## 3. Before you start
+
+| Trap | What it looks like |
+| --- | --- |
+| A restart forgets the count of lost records, and ends the alert without a repair | The alert is gone, records are still lost |
+| A server starts even when the transport is not there, so `/healthz` answers | Healthy pods, and every sign-in refused |
+| Without the wrapping key, the pseudonym in a record cannot be made | Records fail while the transport is healthy |
+| Refused requests make records without a sign-in, so a flood can overload a slow transport | Lost records at high traffic |
+
+## 4. Steps
+
+### Step 1: See whether it goes on
+
+```sh
+kubectl -n NAMESPACE port-forward deploy/NAME 9090:9090
+```
+
+In a second terminal:
+
+```sh
+curl -s http://127.0.0.1:9090/metrics | grep session_audit_dropped_total
+```
+
+Sample output:
+
+```text
+session_audit_dropped_total{site="docs"} 14
+```
+
+Run it again after a minute. A rising number means that records are still lost. Then look for refused sign-ins:
+
+```sh
+kubectl -n NAMESPACE logs -l app.kubernetes.io/instance=RELEASE,app.kubernetes.io/component=server --since=30m --tail=1000 | grep -E '"reason":"audit"|audit record of a signing key'
+```
+
+Sample output:
+
+```text
+{"time":"2027-01-12T03:02:11Z","level":"INFO","msg":"sign-in path refused","step":"callback","reason":"audit","status":503,"code":"unavailable"}
+{"time":"2027-01-12T03:05:00Z","level":"ERROR","msg":"the audit record of a signing key's change is lost","site":"docs","purpose":"identity-header","kid":"EXAMPLE","change":"joined","state":"pre_published","code":"unavailable"}
+```
+
+Not every lost record has a log line. These steps only read.
+
+### Step 2: Check the transport
+
+`helm -n NAMESPACE get values RELEASE` shows `audit.transport`.
+
+| Transport | Look at |
+| --- | --- |
+| `nats` | The NATS server answers, a JetStream stream captures `audit.nats.subject`, and the credentials of `audit.nats.credsSecret` or `tokenSecret` are accepted. session creates no stream |
+| `sqs` | The queue `audit.sqs.queueUrl` exists, and the server's role may `sqs:SendMessage` to it. With the chart `session-infra`, set `aws.roles.server.auditQueueArn` |
+| `socket` | The sidecar: `kubectl -n NAMESPACE logs POD -c audit`, and the writer behind it |
+
+Then look at the egress rules of the network policy, and at the writer's own health.
+
+This step only reads.
+
+### Step 3: Repair
+
+Correct the transport, the rights, or the writer. If the value was wrong, change it with `helm upgrade` and your values. Roll back with `helm -n NAMESPACE rollback RELEASE REVISION`, not across a change of `keys.wraps`, `keys.entries` or `keys.dataKeys`.
+
+If the transport was only slow once, there is nothing to repair. session waits about 1 second for a best-effort record and 10 seconds for a sign-in's.
+
+### Step 4: Check
+
+Sign in once, and see the record arrive at the writer. The counter must stop rising.
+
+## 5. Afterwards
+
+- The alert ends 15 minutes after the last lost record.
+- Note the time span of the outage. The records of that span, except sign-ins, are missing for good.
+- Tell the people who own the audit log. They may need to reconstruct from the issuer's log and the proxy's access log.
+
+Sources: [the rule](../../../charts/session/templates/prometheusrule.yaml), [the design of audit](../../design.md#audit), [the emitter](../../../internal/audit/audit.go).

@@ -23,4 +23,4 @@ tests:
                 The time left is under 1h, or there is none, until the last signing pair of the ring identity-header of the site docs
                 ends. session mint does not make new pairs, or a server cannot read the ring. When the pairs end, sign-in and every
                 request that needs a signature fail.
-              runbook_url: https://github.com/truvity/session/blob/master/docs/install.md#sessionsigningpairsending
+              runbook_url: https://github.com/truvity/session/blob/master/docs/how-to/alerts/sessionsigningpairsending.md

@@ -96,7 +96,11 @@ func promtool(t *testing.T, dir string, args ...string) {
 	}
 }
 
-// Each alert says what it is, and its runbook is a section of docs/install.md that exists.
+// alertPages is where the runbook pages are, one for each alert.
+const alertPages = "../docs/how-to/alerts"
+
+// Each alert says what it is, has its page in the form of a runbook, and keeps its entry in docs/install.md, where the alerts of
+// released charts link. A page that no alert has says in which release its alert was removed.
 func TestEveryAlertHasItsRunbook(t *testing.T) {
 	doc, err := os.ReadFile(filepath.Join("..", "docs", "install.md"))
 	if err != nil {
@@ -119,6 +123,7 @@ func TestEveryAlertHasItsRunbook(t *testing.T) {
 		t.Fatal(err)
 	}
 	seen := 0
+	alerts := map[string]bool{}
 	for _, g := range file.Groups {
 		for _, r := range g.Rules {
 			seen++
@@ -130,16 +135,85 @@ func TestEveryAlertHasItsRunbook(t *testing.T) {
 			if s := r.Labels["severity"]; s != "warning" && s != "critical" {
 				t.Errorf("%s: severity %q", r.Alert, s)
 			}
-			if !strings.HasSuffix(r.Annotations["runbook_url"], "/docs/install.md#"+strings.ToLower(r.Alert)) {
+			name := strings.ToLower(r.Alert)
+			alerts[name+".md"] = true
+			if !strings.HasSuffix(r.Annotations["runbook_url"], "/blob/master/docs/how-to/alerts/"+name+".md") {
 				t.Errorf("%s: the runbook is %s", r.Alert, r.Annotations["runbook_url"])
 			}
-			if !regexp.MustCompile(`(?m)^#+ ` + r.Alert + `$`).Match(doc) {
-				t.Errorf("docs/install.md has no section %s", r.Alert)
+			entry := `(?m)^#+ ` + r.Alert + `\n\n[^#]*\nRunbook: \[` + r.Alert + `\]\(how-to/alerts/` + name + `\.md\)\.$`
+			if !regexp.MustCompile(entry).Match(doc) {
+				t.Errorf("docs/install.md has no section %s that links its runbook", r.Alert)
+			}
+			page, err := os.ReadFile(filepath.Join(alertPages, name+".md"))
+			if err != nil {
+				t.Errorf("%s: %v", r.Alert, err)
+				continue
+			}
+			if !strings.HasPrefix(string(page), "# "+r.Alert+"\n") {
+				t.Errorf("%s: the page does not start with its name", r.Alert)
+			}
+			for _, h := range []string{"Purpose", "Preconditions", "Before you start", "Steps", "Afterwards"} {
+				if !regexp.MustCompile(`(?m)^## [0-9]\. ` + h + `$`).Match(page) {
+					t.Errorf("%s: the page has no heading %q", r.Alert, h)
+				}
 			}
 		}
 	}
 	if seen == 0 {
 		t.Error("no alert")
+	}
+	pages, err := os.ReadDir(alertPages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range pages {
+		if alerts[p.Name()] {
+			continue
+		}
+		page, err := os.ReadFile(filepath.Join(alertPages, p.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(page), "Removed in") {
+			t.Errorf("%s: no alert has this page, and it does not say \"Removed in\"", p.Name())
+		}
+	}
+}
+
+// The runbook of an alert is the page of the release that the chart is of. A chart from git or from a snapshot build has no tag.
+func TestRunbooksAreOfTheRelease(t *testing.T) {
+	for version, ref := range map[string]string{"1.2.3": "v1.2.3", "0.0.0": "master", "0.0.0-snapshot.abc1234": "master"} {
+		t.Run(version, func(t *testing.T) {
+			// helm template takes no --version for a chart in a directory: the copy gets the version, as a release does.
+			dir := t.TempDir()
+			if err := os.CopyFS(dir, charts.Files); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, "session", "Chart.yaml")
+			b, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b = regexp.MustCompile(`(?m)^version: .*$`).ReplaceAll(b, []byte("version: "+version))
+			if err := os.WriteFile(path, b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command("helm", "template", "session", filepath.Join(dir, "session"), "--namespace", "session",
+				"--set", "images.session.digest="+digest, "--values", filepath.Join("testdata", "monitoring.yaml")).CombinedOutput()
+			if err != nil {
+				t.Fatalf("helm template: %v\n%s", err, out)
+			}
+			links := regexp.MustCompile(`runbook_url: (\S+)`).FindAllStringSubmatch(string(out), -1)
+			if len(links) == 0 {
+				t.Fatal("no runbook_url")
+			}
+			want := "https://github.com/truvity/session/blob/" + ref + "/docs/how-to/alerts/"
+			for _, l := range links {
+				if !strings.HasPrefix(l[1], want) {
+					t.Errorf("the runbook is %s, not under %s", l[1], want)
+				}
+			}
+		})
 	}
 }
 

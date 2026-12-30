@@ -280,7 +280,7 @@ tests:
               description: >-
                 A server left out items of the kind ring-entry of the site docs, more than expected: counted 3 times within an hour.
                 A ring entry is counted once an hour, a wrap up to 4 times. The WARN line "item skipped" names them.
-              runbook_url: https://github.com/truvity/session/blob/master/docs/install.md#sessionitemsskipped
+              runbook_url: https://github.com/truvity/session/blob/master/docs/how-to/alerts/sessionitemsskipped.md
 
   - name: one wrap is skipped, and counted every 15 minutes
     interval: 1m
@@ -298,7 +298,7 @@ tests:
               description: >-
                 A server left out items of the kind wrap of the site docs, more than expected: counted 4 times within an hour. A ring
                 entry is counted once an hour, a wrap up to 4 times. The WARN line "item skipped" names them.
-              runbook_url: https://github.com/truvity/session/blob/master/docs/install.md#sessionitemsskipped
+              runbook_url: https://github.com/truvity/session/blob/master/docs/how-to/alerts/sessionitemsskipped.md
 
   - name: the move stays unfinished over a restart of the servers
     interval: 1m

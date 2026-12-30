@@ -20,7 +20,22 @@ nav:
       - Agents: agents.md
   - Operate:
       - Key rotation: key-rotation.md
-      - Monitoring: https://truvity.github.io/session/install/#monitoring
+      - Monitoring: monitoring.md
+      - Alerts:
+          - SessionDown: how-to/alerts/sessiondown.md
+          - SessionSiteNotServed: how-to/alerts/sessionsitenotserved.md
+          - SessionCheckUnavailable: how-to/alerts/sessioncheckunavailable.md
+          - SessionSigningPairsEnding: how-to/alerts/sessionsigningpairsending.md
+          - SessionMintNotSucceeding: how-to/alerts/sessionmintnotsucceeding.md
+          - SessionSignInFailing: how-to/alerts/sessionsigninfailing.md
+          - SessionIssuerRefusesClient: how-to/alerts/sessionissuerrefusesclient.md
+          - SessionSiteBusy: how-to/alerts/sessionsitebusy.md
+          - SessionAuditDropped: how-to/alerts/sessionauditdropped.md
+          - SessionStoreWriteFailed: how-to/alerts/sessionstorewritefailed.md
+          - SessionLogoutRevocationFailed: how-to/alerts/sessionlogoutrevocationfailed.md
+          - SessionLogoutUnfinished: how-to/alerts/sessionlogoutunfinished.md
+          - SessionItemsSkipped: how-to/alerts/sessionitemsskipped.md
+          - SessionMoveUnfinished: how-to/alerts/sessionmoveunfinished.md
       - Telemetry: telemetry.md
   - Reference:
       - Command line: reference/cli.md
