@@ -197,9 +197,10 @@ tests:
     interval: 1m
     input_series:
       - {series: 'session_site_up{namespace="session",job="session/session",pod="a",site="docs"}', values: 1x300}
-      # docs: one every hour. wiki: exactly two. blog: two on each server.
+      # docs: one every hour. wiki: exactly two after five old ones, which increase() makes a little more than two (from 0 it does
+      # not). blog: two on each server.
       - {series: 'session_logout_revocation_failed_total{namespace="session",job="session/session",pod="a",site="docs"}', values: 0x59 1x59 2x59 3x59 4x59}
-      - {series: 'session_logout_revocation_failed_total{namespace="session",job="session/session",pod="a",site="wiki"}', values: 0x59 1x59 2x179}
+      - {series: 'session_logout_revocation_failed_total{namespace="session",job="session/session",pod="a",site="wiki"}', values: 5x59 6x59 7x179}
       - {series: 'session_logout_revocation_failed_total{namespace="session",job="session/session",pod="a",site="blog"}', values: 0x209 2x89}
       - {series: 'session_logout_revocation_failed_total{namespace="session",job="session/session",pod="b",site="blog"}', values: 0x209 2x89}
       - {series: 'kube_cronjob_created{namespace="session",cronjob="session-mint"}', values: 0x300}
