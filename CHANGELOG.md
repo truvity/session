@@ -3,7 +3,7 @@
 What changed in session, newest first. What is built and what is not is in the
 [design](docs/design.md#16-status-and-next-steps).
 
-## Unreleased
+## v0.14.0 - 2026-12-30
 
 - A new setting, `--data-keys wrapped|under-root`, on `serve`, `authorizer`, `mint`, `ring`, `site erase` and `session purposes` ([where the data keys lie](docs/key-rotation.md#where-the-data-keys-lie), [decision 0073](docs/decisions/0073-data-keys-under-the-root-and-a-key-service.md), proposed). `wrapped`, the default, is what session did before. With `under-root` the data keys lie under the root: one key fewer to make, pay for and grant, and the server needs one more right on the root, to make a data key. Not breaking: **the default changes nothing**, but for one read of an item, `<site>/data-keys`, for each site at a start, with the right that reads the store's other items. What to know:
   - `under-root` is for an empty installation, or one whose sessions may be lost. No data is moved: [a switch empties the store](docs/key-rotation.md#switching-an-installation), and so does a change of `--root-installation` under it.
