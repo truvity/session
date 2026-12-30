@@ -31,6 +31,7 @@ type fakeIssuer struct {
 	slowRef   time.Duration // how long a refresh takes
 	refLife   time.Duration // the lifetime a refresh names: 0 is 5 minutes, negative is none
 	refLeft   time.Duration // the time the last refresh call had
+	excLeft   time.Duration // the time the last exchange call had, 0 when it had no limit
 	expiresIn time.Duration
 	refuse    string // an OAuth error code for every exchange
 	refuseRef string // an OAuth error code for every refresh
@@ -46,6 +47,10 @@ func (f *fakeIssuer) Exchange(ctx context.Context, subject, audience string) (co
 	f.mu.Lock()
 	f.subjects = append(f.subjects, subject)
 	delay, down, refuse, exp := f.delay, f.down, f.refuse, f.expiresIn
+	f.excLeft = 0
+	if end, ok := ctx.Deadline(); ok {
+		f.excLeft = time.Until(end)
+	}
 	f.mu.Unlock()
 	if delay > 0 {
 		select {
@@ -305,7 +310,11 @@ func TestAnIssuerOutageIs503(t *testing.T) {
 		t.Fatalf("down: %+v", d)
 	}
 	iss.mu.Lock()
-	// The issuer would answer in an hour: that the check answers at all says that the exchange timeout ended the call.
+	// Before the issuer that does not answer: the call has a time limit, and it is the exchange timeout's, not a longer one.
+	if iss.excLeft == 0 || iss.excLeft > 200*time.Millisecond {
+		t.Fatalf("the exchange call had %v", iss.excLeft)
+	}
+	// The issuer would answer in an hour: that the check answers at all says that the time limit ended the call.
 	iss.down, iss.delay = false, time.Hour
 	iss.mu.Unlock()
 	d = e.core.Check(ctx, req("GET", "/api/billing/x", "Cookie", e.cookie(id)))

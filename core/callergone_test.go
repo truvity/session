@@ -3,6 +3,7 @@ package core_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -203,6 +204,9 @@ func TestACheckWhoseCallerWentAwayIsCountedApart(t *testing.T) {
 					}
 					cancel()
 					<-ctx.Done()
+					if !errors.Is(ctx.Err(), context.Canceled) {
+						t.Errorf("the read did not end with the caller: %v", ctx.Err())
+					}
 					return connect.NewError(connect.CodeCanceled, ctx.Err())
 				}
 			}
