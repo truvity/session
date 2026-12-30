@@ -252,7 +252,7 @@ store:
       args: [serve, --socket, /run/session/store/store.sock, --rqlite-url, "http://rqlite:4001", --namespace, durable]
 ```
 
-A key driver that keeps keys in files needs state that all replicas share. **The driver of `serve` and the driver of `mint` must each have a state directory of its own**, on one volume or two: a driver does not start on a directory that holds a key of a purpose it does not declare. The pod has no `fsGroup` by default: with one, volumes are setgid, which atoom 0.40.1's file key driver refuses. A claim for key files must be writable by uid 65532.
+A key driver that keeps keys in files needs state that all replicas share. **The driver of `serve` and the driver of `mint` must each have a state directory of its own**, on one volume or two: a driver does not start on a directory that holds a key of a purpose it does not declare. The pod has no `fsGroup` by default: with one, volumes are setgid, which atoom 0.41.0's file key driver refuses. A claim for key files must be writable by uid 65532.
 
 To run a build of `master`, install from the git tree and set `images.session.tag` and `images.session.digest` to that image.
 
