@@ -7,9 +7,12 @@ nav:
       - From Envoy Gateway OIDC: migrating-from-envoy-gateway-oidc.md
   - Choose an installation: choose-installation.md
   - Install:
-      - Kubernetes, and every installation: install.md
+      - Kubernetes: install.md
+      - Connect your proxy: proxies.md
       - One machine: one-machine.md
       - AWS Lambda: lambda.md
+      - Try it: how-to/trial.md
+      - Uninstall: how-to/uninstall.md
   - Configure:
       - Sites: sites.md
       - Policy: policy.md
@@ -24,6 +27,7 @@ nav:
       - Chart values: reference/chart-values.md
   - Design:
       - Design: design.md
+      - How it is tested: explanation/how-it-is-tested.md
       # A link to the records on GitHub, unless extra.decision_pages in mkdocs.yaml makes them pages (hack/site/hooks.py).
       - Decision records: decisions
   # Made from CHANGELOG.md at the root of the repository when the site is built.

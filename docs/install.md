@@ -1,227 +1,366 @@
-# Installing session in front of a site
+# Install session on Kubernetes
 
-Not sure which store, key and place to take? Start with [choose-installation.md](choose-installation.md).
+At the end, session runs in your cluster, your proxy asks it about each request, and a person can sign in. The path below uses AWS: DynamoDB for the store and AWS KMS for the keys. [Without AWS](#without-aws-postgresql), the store can be PostgreSQL.
 
-For operators: what an installation needs, how each kind of proxy asks session, and what to watch at the first start and at the switch of a live route. The site file is in [design, section 10](design.md#10-site-configuration), with a full example in [examples/site.yaml](../examples/site.yaml). Apps behind session are served by [apps.md](apps.md). One machine without a cluster, with systemd and PostgreSQL: [one-machine.md](one-machine.md).
+**Sign-ins need a queue for security records and a writer that reads it.** You bring both. When the queue does not take a record, session refuses the sign-in with 503. The service starts and looks healthy all the same.
+
+The charts are published with each release. The tests run them in a small cluster with emulators, **not on AWS** ([how it is tested](explanation/how-it-is-tested.md)). AWS Lambda is a planned test: it [has not run there](lambda.md). Other shapes and their state: [Choose an installation](choose-installation.md).
+
+## The words of this page
+
+| Word | Meaning |
+| --- | --- |
+| Site | One website behind your proxy, with its own host name |
+| Site file | A YAML file that says the site's host, its issuer and its routes |
+| Issuer | Your sign-in server (an OpenID Connect provider) |
+| Store | The database for sessions and wrapped signing pairs |
+| Root key | The key that wraps the signing pairs. Who can use it can sign as your site |
+| Wrapping key | The second key, which protects the data keys that seal the store |
+| Signing pair | A key pair that signs for one day. `session mint` makes it ahead of time |
+| Ring | The signing pairs of one site for one purpose |
+| Installation name | A short name in the key aliases. With one site it is the site's name |
+| Root string | A string that every call on the root key carries. The root key's policy pins it |
 
 ## What an installation needs
 
-| Need | What | Where to read |
-| --- | --- | --- |
-| A site file, and a policy document if you want one | Served by `--config-dir DIR` or `--source-appconfig APP/ENV[/PROFILE]` | [design section 10](design.md#10-site-configuration), [policy.md](policy.md) |
-| A store, exactly one | `--dynamodb-table NAME`, `--postgres-dsn-file FILE` or `--postgres-dsn-env NAME` ([PostgreSQL](#postgresql)), or `--store-socket PATH` for a store driver in its own process. For a [local run](#a-developers-local-run) only, `--memory-store-loses-everything` | [design section 9](design.md#9-built-on-atoom-ports-blocks-policy-audit) |
-| Keys | The wrapping key (`--key`) and the root key that wraps the signing pairs (`--root-installation`, `--root-key`) | [key-rotation.md](key-rotation.md) |
-| The signing pairs | Made by `session mint`, run by a scheduler every hour | [key-rotation.md](key-rotation.md#session-mint) |
-| An audit transport | One of `--audit-socket`, `--audit-nats`, `--audit-sqs`; `--audit-stdout` for local development | [design section 9](design.md#9-built-on-atoom-ports-blocks-policy-audit) |
-| A client at the issuer | Confidential, `private_key_jwt`, PKCE S256, no client secret | below |
-
-The audit writer must have session's catalogue (`session catalogue` makes it), or it quarantines every record of session ([design, Audit](design.md#audit)).
-
-The image runs `session serve` as a non-root user. It needs `RLIMIT_MEMLOCK` unlimited or `CAP_IPC_LOCK`, or a node without swap, because `serve` and `mint` lock their memory and do not start otherwise.
-
-Check the site file before you deploy it: `session check --site site.yaml`.
-
-### PostgreSQL
-
-The connection string is a libpq connection string, keyword/value or URL, in a file (`--postgres-dsn-file`, such as a mounted Secret) or in an environment variable whose **name** you give (`--postgres-dsn-env`). It is read at the start: after a password changes, restart. The libpq variables (`PGHOST`, `PGPASSFILE` and the others) fill what the string leaves out.
-
-- Use `sslmode=verify-full` with `sslrootcert`: without an `sslmode` the client also connects without TLS.
-- `pool_max_conns` in the string sets the size of the connection pool.
-- `--postgres-schema` names the schema of the tables, `atoom_store` when unset. **One schema for each installation.**
-- The start makes the tables when they are absent. `session ring` and `session site erase` never make them.
-- A role without the right to make them needs them made before by another role, with the SQL that atoom's `store-postgres schema --schema NAME` prints. That SQL has no grants, so add them:
-
-    ```sql
-    GRANT USAGE ON SCHEMA atoom_store TO session;
-    GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA atoom_store TO session;
-    ```
-
-- The start gives the server one minute to answer and to have its tables, and one connection 10 seconds unless the string has a `connect_timeout`.
-- The server must be a primary with `fsync` on.
-- session's lines name a failure by its SQLSTATE and leave the server's text out, which may name the user, the database or the host; the server's own log has it.
-
-Give `session mint`, `session ring` and `session site erase` the same flags.
-
-### A developer's local run
-
-`session serve --memory-store-loses-everything` needs no database and no `session mint`: it keeps everything in its memory, makes its signing generations itself, and **loses every session and key when it stops**. It starts only when nothing shows a real installation: `--config-dir`, `--audit-stdout`, a root that is the [lab root](decisions/0065-the-lab-root-on-a-developers-local-run.md) (`--root-key lab`) or on a KMS emulator (`--root-key awskms` with `--kms-endpoint` on the loopback), every listener (`--listen`, `--check-grpc`, `--check-http`, `--check-nginx`, `--admin`) on a loopback address, and no Lambda, Kubernetes or ECS variable in the environment (`AWS_LAMBDA_FUNCTION_NAME`, `AWS_LAMBDA_RUNTIME_API`, `KUBERNETES_SERVICE_HOST`, `AWS_EXECUTION_ENV`, `ECS_CONTAINER_METADATA_URI`, `ECS_CONTAINER_METADATA_URI_V4`). An address is a literal one, such as `127.0.0.1` or `[::1]`: a name, `localhost` included, is refused ([decision 0064](decisions/0064-postgresql-and-a-memory-store-in-the-process.md)). `--listen` and `--check-grpc` listen on every address by default, so give both.
-
-What it needs:
-
-- A directory for `--config-dir` with the site file as `site.jws`, and its policy document if it names one. The issuer of the site file has to answer at the start.
-- A directory for `--key-dir`, mode 0700 (the start makes it when its parent exists).
-- A root. The simplest is the lab root, `--root-key lab`: a key in a file of `--key-dir`, which `serve` makes when there is none. It is accepted only with `--memory-store-loses-everything`. **It is not for real use:** nothing protects the file but its mode. A copy of the directory holds the root and the other keys there; the signing pairs are only in the memory of the running process, so the copy alone does not sign identity headers. An anchor key in it (`--anchor-client-assertion`) does sign client assertions, for as long as the issuer holds its public key.
-- With the lab root, **a directory of its own** for `--key-dir`: never one that holds a real installation's keys. The start refuses, and writes nothing, unless the directory is absent, empty, or holds this installation's lab root and no file that is not this run's.
-
-```
-session serve --memory-store-loses-everything --config-dir ./config --key-dir ./lab-keys \
-  --root-installation local/session --root-key lab \
-  --audit-stdout --listen 127.0.0.1:8080 --check-grpc 127.0.0.1:9001
-```
-
-The other way is a KMS emulator, to run what a real installation runs against AWS KMS. It needs:
-
-- An emulator on the loopback that holds a symmetric key under the alias `alias/session/NAME/root`, `NAME` being `--installation`, or the site's name without it. The emulator of [examples/stack](../examples/stack/README.md) takes the key and the alias from a seed file ([kms-seed.yaml](../examples/stack/config/kms-seed.yaml)); name the alias there, or give the one you have with `--root-key awskms:alias/...`.
-- A region and credentials for the KMS client, any values for an emulator.
-
-A `--key-dir` that was used with the lab root holds its file, and a start with another root refuses it: use another directory.
-
-```
-export AWS_REGION=eu-west-1 AWS_ACCESS_KEY_ID=local AWS_SECRET_ACCESS_KEY=local
-session serve --memory-store-loses-everything --config-dir ./config --key-dir ./keys \
-  --root-installation local/session --root-key awskms --kms-endpoint http://127.0.0.1:4599 \
-  --audit-stdout --listen 127.0.0.1:8080 --check-grpc 127.0.0.1:9001
-```
-
-The process is hardened as in a real installation (above).
-
-### The listeners
-
-| Flag | Default | What listens | Who calls it |
-| --- | --- | --- | --- |
-| `--listen` | `:8080` | The sign-in paths under `/_session/` | Browsers, through the proxy; the issuer (back-channel logout) |
-| `--check-grpc` | `:9001` | Envoy `ext_authz` over gRPC | Envoy |
-| `--check-http` | off | Envoy `ext_authz` over HTTP, path prefix `/check` | Envoy |
-| `--check-nginx` | off | nginx `auth_request`, paths `/auth` and `/error-page` | nginx |
-| `--admin` | `127.0.0.1:9090` | `/healthz` and `/metrics` | Probes and the metrics scraper |
-
-`--admin` listens on loopback only unless you set it. A probe or a scraper that comes from outside the pod needs `--admin :9090`. `/healthz` answers 200 while at least one site is served; with several sites, watch `session_site_up` for each. The metrics, and sending them, the log and traces to an OpenTelemetry collector: [telemetry.md](telemetry.md).
-
-`/healthz` does not answer before the start is complete, and a start can wait up to 2 minutes for its key store ([key-rotation.md](key-rotation.md#when-the-key-store-is-not-available)). In manifests of your own, give the container a startup probe that allows at least 145 seconds, as the chart's does (every 5 seconds, 30 failures). That is enough in the ordinary case and no bound: slow reads of the policy or of the issuers come on top, and then the kubelet restarts the service, which begins its wait again. Allow more with many sites or slow issuers. A liveness probe alone would restart the service each time it waits.
-
-Only the proxy should reach the check listeners. Only the proxy should reach the app: a caller that reaches the app directly is not checked.
-
-### Register the client at the issuer
-
-- Redirect URI: `https://<host>/_session/callback`.
-- Post-logout redirect URI: `https://<host>/`, or what `signin.post_logout_redirect` says.
-- Back-channel logout URI: `https://<host>/_session/backchannel-logout`.
-- Client authentication: signed JWT, with the key set at `https://<host>/_session/jwks`. The issuer must be able to read that address. An issuer that cannot read a key set by URL needs `--anchor-client-assertion` ([key-rotation.md](key-rotation.md)).
-
-## The first start: mint first
-
-A new site has no signing pair until `session mint` has run once. `session serve` started before that **does not start**: it exits with an error that names the site and the purpose and says to run `session mint`. An installation of several sites does not start when any one of its served sites has no active generation.
-
-So the order is:
-
-1. The store, the keys and their grants.
-2. Run `session mint` once, and see it exit 0 with a `minted` or `nothing to mint` line for each site and purpose.
-3. Start `session serve`.
-4. Keep `mint` scheduled hourly.
-
-Start `serve` on the UTC day of the first `mint` ([key-rotation.md](key-rotation.md#moving-to-proven-wraps-and-entries) says what to do when it was later).
-
-**An installation that holds data of an earlier release** does not upgrade on the defaults: it moves in stages, with `--wraps` and `--entries`, or `keys.wraps` and `keys.entries` of the chart ([the move](key-rotation.md#moving-to-proven-wraps-and-entries)). With the chart, stage A is a `helm upgrade` with `keys.wraps: first-form` and `keys.entries: unproven`. For stage B, suspend the CronJob and stop the service with `replicaCount: 0` in the values (a manual scale is reverted under GitOps); then upgrade with `keys.wraps: proven`, `keys.entries: unproven` and the replicas back, run one `mint` Job, and resume the CronJob.
-
-Where the server and the minting job are applied together, the server fails and restarts until the first mint has run. With the chart you start no job by hand: it runs `mint` as a Job at install (`mint.firstRun`). Start one only when that Job failed ([When the first mint has failed](#when-the-first-mint-has-failed)). In manifests of your own, do not wait for the next hourly run: start the job by hand.
+Every shape needs a [site file](#write-the-site-file), a [client at an issuer](#register-the-client-at-the-issuer), one store, a root key and a wrapping key, an audit transport with a writer, and a [proxy](proxies.md). The issuer must accept a client with a key (`private_key_jwt`); session is tested with Keycloak. Other shapes: [One machine](one-machine.md), [AWS Lambda](lambda.md).
 
 ## Kubernetes with the charts: what must exist first
 
-The chart `session` takes the names of things that exist: a store, a root key, a wrapping key (none with [`keys.dataKeys: under-root`](#data-keys-under-the-root)), and on AWS a role for each of its two ServiceAccounts. A second chart, `charts/session-infra`, can make them ([decision 0069](decisions/0069-a-chart-for-what-session-needs-around-it.md)). It is published beside the first as `oci://ghcr.io/truvity/charts/session-infra`, since v0.13.0. The two do not depend on each other.
+The chart `session` installs the service. It takes the names of things that exist. A second chart, `session-infra`, can make the table, the keys and the roles. Check the cluster before you start:
 
-| Switch | What it makes | The operator that must run in the cluster |
+| Need | How to check |
+| --- | --- |
+| Kubernetes 1.30 or newer | `kubectl version` |
+| Nodes without swap, because session locks its memory (or an unlimited memory lock limit) | `swapon --show` on a node prints nothing |
+| Helm 3.8 or newer, which reads OCI charts | `helm version` |
+| An EKS cluster with the Pod Identity agent (for the roles of `session-infra`) | `kubectl -n kube-system get daemonset eks-pod-identity-agent` |
+| The [ACK](https://aws-controllers-k8s.github.io/community/) controllers `dynamodb`, `iam`, `eks` and `kms` (for `session-infra`) | `kubectl get crd tables.dynamodb.services.k8s.aws roles.iam.services.k8s.aws podidentityassociations.eks.services.k8s.aws keys.kms.services.k8s.aws aliases.kms.services.k8s.aws` |
+| An SQS FIFO queue for security records, and its writer | `aws sqs get-queue-url --queue-name audit.fifo` |
+
+You also need an issuer where you may register a client, and the address of your app behind the proxy.
+
+## Steps
+
+1. [Choose the release and the names](#choose-the-release-and-the-names).
+2. [Write the site file](#write-the-site-file).
+3. [Register the client at the issuer](#register-the-client-at-the-issuer).
+4. [On AWS: KMS and DynamoDB](#on-aws-kms-and-dynamodb).
+5. [Kubernetes with the chart](#kubernetes-with-the-chart).
+6. [The first start: mint first](#the-first-start-mint-first).
+7. [Connect the proxy](#connect-the-proxy).
+
+All names are examples: the namespace and the releases `session` and `session-infra`, the site `docs`, the host `docs.example.com`. Keep the release name `session`, so that the commands fit.
+
+### Choose the release and the names
+
+Take the newest version from the [releases](https://github.com/truvity/session/releases), without the `v`. The commands write it as `X.Y.Z`. Read the [changelog](../CHANGELOG.md): below 1.0 a new minor version can break an installation.
+
+Choose two names once:
+
+| Name | Value on this page | Where it goes |
 | --- | --- | --- |
-| `store.type: postgres` | A PostgreSQL cluster and its Secret | [CloudNativePG](https://cloudnative-pg.io) |
-| `store.type: dynamodb` with `store.dynamodb.create` | The table | [ACK](https://aws-controllers-k8s.github.io/community/), `dynamodb-controller` |
-| `aws.roles.create` | The two roles and their EKS Pod Identity associations | ACK, `iam-controller` and `eks-controller`; the EKS Pod Identity agent |
-| `aws.keys.create` | The two KMS keys and their aliases | ACK, `kms-controller` |
+| Installation name | `docs` | `session.installation` for `session-infra`; the key aliases `alias/session/docs/root` and `alias/session/docs/wrapping` |
+| Root string | `devel/example-session-docs` | `keys.rootInstallation` for `session`, `session.rootInstallation` for `session-infra` |
 
-Everything is off by default, and any subset works: what this chart does not make, you name (`store.dynamodb.table`, `aws.keys.root.key`, `aws.keys.wrapping.key`), by name or ARN, a key also by its alias. **Why keep the roles and the keys outside: whoever controls this chart's ACK controller could change who may use the root key.** [charts/testdata/session-infra](../charts/testdata/session-infra) has an example of each combination, and [values.yaml](../charts/session-infra/values.yaml) says what each value is.
+The root string must be the same everywhere, character for character. A signing pair made under one string does not open under another. The custom form is `<env>/<vendor>-session-<customer>`; session accepts any printable ASCII without a space.
 
-Install it first. Its notes print the values to add to those of `session` (`helm get notes session-infra -n session` shows them again). In the commands, replace `X.Y.Z` with a version from the [releases](https://github.com/truvity/session/releases).
+Result: a version number and two names, written down.
+
+### Write the site file
+
+Copy the text under `config.documents.site` from the [settings file](#kubernetes-with-the-chart) below into `site.yaml`. Set your host, your issuer and your client id. All settings are in [design, section 10](design.md#10-site-configuration), with a full [example](../examples/site.yaml). Then check the file with the program in the image:
+
+```sh
+docker run --rm -v "$PWD:/site:ro" ghcr.io/truvity/session:X.Y.Z check --site /site/site.yaml
+```
+
+Result:
+
+```text
+site file ok
+```
+
+### Register the client at the issuer
+
+Make a confidential client with these values:
+
+| Setting | Value |
+| --- | --- |
+| Client id | `session-docs`, or the `client.id` of your site file |
+| Redirect URI | `https://docs.example.com/_session/callback` |
+| Post-logout redirect URI | `https://docs.example.com/`, or what `signin.post_logout_redirect` says |
+| Back-channel logout URI | `https://docs.example.com/_session/backchannel-logout` |
+| Client authentication | Signed JWT, with the key set at `https://docs.example.com/_session/jwks` |
+
+The issuer must be able to read the key set address. An issuer that cannot read a key set by URL needs an [anchor key](key-rotation.md#the-flags) (`--anchor-client-assertion`).
+
+session uses pushed authorization requests (PAR). For an issuer without them, set `par: unavailable` under `client` in the site file.
+
+Result: the issuer knows the client. It cannot read the key set yet, and that is fine.
 
 ### On AWS: KMS and DynamoDB
+
+`session-infra` makes the table, the two keys and two roles: one role serves, one makes the signing pairs. Put your values in `infra.yaml`:
 
 ```yaml
 # infra.yaml
 session:
-  installation: docs                      # session's `installation`, or the name of its one site
-  rootInstallation: devel/example-session-internal   # session's keys.rootInstallation, character for character
+  installation: docs
+  rootInstallation: devel/example-session-docs
 store: {type: dynamodb, dynamodb: {create: true, table: session}}
 aws:
   region: eu-example-1
-  accountId: "000000000000"               # quoted
-  clusterName: example                    # the EKS cluster
-  roles: {create: true}
+  accountId: "000000000000"   # quoted
+  clusterName: example        # the EKS cluster
+  roles:
+    create: true
+    server: {auditQueueArn: "arn:aws:sqs:eu-example-1:000000000000:audit.fifo"}
   keys: {create: true}
 ```
+
+`auditQueueArn` gives the server the right to send to your queue. **Without that right every sign-in is answered 503.**
 
 ```sh
 helm upgrade --install session-infra oci://ghcr.io/truvity/charts/session-infra --version X.Y.Z --namespace session --create-namespace --values infra.yaml
 kubectl -n session wait --for=condition=ACK.ResourceSynced --timeout=10m tables.dynamodb.services.k8s.aws,keys.kms.services.k8s.aws,aliases.kms.services.k8s.aws,roles.iam.services.k8s.aws,podidentityassociations.eks.services.k8s.aws --all
-helm upgrade --install session oci://ghcr.io/truvity/charts/session --version X.Y.Z --namespace session --values values.yaml
+helm get notes session-infra -n session
 ```
 
-with this in `values.yaml`, beside the site file, the audit transport and the proxy ([below](#kubernetes-with-the-chart)):
+Result: each object prints `condition met`, and the notes print the values that the chart `session` needs. A new key alias can take KMS up to five minutes to honour in a policy.
+
+#### The key policy
+
+Without `aws.keys.root.policy` a key gets KMS's default policy: the account's IAM decides, and the two roles' own policies are enough. A stricter policy must itself allow the two roles the calls of [what the deployment provides](key-rotation.md#what-the-deployment-provides). To take a policy back, write KMS's default policy out: ACK ignores an emptied one.
+
+#### Other choices of `session-infra`
+
+Every switch is off by default, and any subset works ([values.yaml](../charts/session-infra/values.yaml)).
+
+- **A table or a key that exists:** turn `create` off and name it. The chart `session` finds the wrapping key by its alias alone: give it `alias/session/docs/wrapping`.
+- **Keys and roles outside the chart:** whoever controls the ACK controller could change who may use the root key.
+- **Several installations on one pair of keys:** the root string separates them on the root. Nothing separates them on the wrapping key.
+- **AppConfig or an anchor key:** add a policy with `aws.roles.server.policyArns` and `aws.roles.minter.policyArns`. **Never give one role a policy with the other role's call on the root.**
+- **Roles without a real key, for a trial:** `aws.keys.create: false`, a root key ID that does not exist (`00000000-0000-0000-0000-000000000000`) and `aws.keys.wrapping.enabled: false`.
+- **A required prefix in object names:** `fullnameOverride`, before the first install. AWS names do not change. Use your name where the commands say `session-infra`.
+
+Without the ACK controllers, make the table (binary keys `pk` and `sk`, time to live on `ttl`), the two keys (see the head of the settings file below) and two roles yourself. This command prints the exact policies of the roles:
+
+```sh
+helm template session-infra oci://ghcr.io/truvity/charts/session-infra --version X.Y.Z --namespace session --values infra.yaml
+```
+
+### Kubernetes with the chart
+
+First give your audit writer session's catalogue. Without it, the writer quarantines every record of session.
+
+```sh
+docker run --rm ghcr.io/truvity/session:X.Y.Z catalogue --release X.Y.Z > audit-catalogue.json
+```
+
+Put the file, unchanged, in your writer's source as the document `audit-catalogue`. Do it again before each upgrade ([design, Audit](design.md#audit)).
+
+This is one complete settings file, [the example for DynamoDB and KMS](../examples/kubernetes/kms-dynamodb/values.yaml). Save it as `values.yaml`:
+
+<!-- example: examples/kubernetes/kms-dynamodb/values.yaml -->
 
 ```yaml
-store: {type: dynamodb, dynamodb: {table: session}}
-keys: {rootInstallation: devel/example-session-internal, wrapping: awskms, root: {driver: awskms}}
-extraEnv: [{name: AWS_REGION, value: eu-example-1}]
+# session on Kubernetes, with DynamoDB for the store and AWS KMS for both keys. `just test-shapes` installs this file.
+# Every name here is an example: change the region, the account, the queue, the roles, the site and the proxy's namespace.
+#
+# Make these first, by hand or with the chart session-infra (docs/install.md, docs/key-rotation.md):
+#   the table `session`: keys pk and sk, both binary; time to live on the attribute ttl
+#   the root key, alias/session/docs/root (symmetric), and the wrapping key, alias/session/docs/wrapping (ECC_NIST_P384, KEY_AGREEMENT)
+#   two roles: one that serves, one that makes the signing pairs, each with its own rights on the keys
+#   the queue, and the audit writer that reads it
+store:
+  type: dynamodb
+  dynamodb: {table: session}
+
+keys:
+  # Exactly the string that the root key's policy pins.
+  rootInstallation: devel/example-session-docs
+  wrapping: awskms
+  root: {driver: awskms}
+
+audit:
+  transport: sqs
+  sqs: {queueUrl: "https://sqs.eu-example-1.amazonaws.com/000000000000/audit.fifo"}
+
+extraEnv:
+  - {name: AWS_REGION, value: eu-example-1}
+
+serviceAccount:
+  annotations: {eks.amazonaws.com/role-arn: "arn:aws:iam::000000000000:role/session-serve"}
+mint:
+  serviceAccount:
+    annotations: {eks.amazonaws.com/role-arn: "arn:aws:iam::000000000000:role/session-mint"}
+
+networkPolicy:
+  proxyFrom:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: gateway}}
+
+config:
+  documents:
+    site: |
+      site: docs
+      host: docs.example.com
+      issuers:
+        - id: corp
+          label: Example Corp
+          issuer: https://issuer.example.com/realms/staff
+          client: {id: session-docs, auth: private_key_jwt}
+          scopes: [openid]
+      session: {idle: 30m, max: 8h}
+      routes:
+        - {match: {prefix: /}, mode: session}
 ```
 
-These three lines are not a complete file. A complete one is [the example for DynamoDB and KMS](../examples/kubernetes/kms-dynamodb/values.yaml): put your names in it. `keys.rootInstallation` must be the same string as in `infra.yaml`. With `aws.roles.create`, leave out its `serviceAccount` and `mint` blocks, because Pod Identity gives the roles.
+Change these:
 
-- **The audit queue.** With `audit.transport: sqs` and the roles of this chart, set `aws.roles.server.auditQueueArn` in `infra.yaml` to the ARN of the queue. The server's role then has `sqs:SendMessage` on it. Without that right every sign-in is answered 503.
-- **Helm replaces a list, it does not join two.** When your values already have an `extraEnv` (`SSL_CERT_FILE`, or `PGSSLMODE` and `PGSSLROOTCERT` for PostgreSQL), add the `AWS_REGION` entry to that list. The notes' values as a second `--values` file would drop yours without a word, and with it `verify-full`.
-- A pod gets its role when it starts: pods that were there before the associations need a `kubectl rollout restart`. A new alias can take KMS up to five minutes to honour in a policy, and until then the calls are refused.
-- **The key policy.** Without `aws.keys.root.policy` a key gets KMS's default policy: the account's IAM decides, and the two roles' own policies are enough. A key with a stricter policy, made here or elsewhere, must itself allow the two roles the calls of [key-rotation.md](key-rotation.md#what-the-deployment-provides). To take a policy back, write KMS's default policy out: ACK ignores a policy that was emptied and leaves the last one in force.
-- **Several installations may share a pair of keys.** The encryption context separates them on the root. Nothing separates them on the wrapping key. The chart `session` finds the wrapping key by its alias alone, so a shared one needs one more alias for each installation, `alias/session/<installation>/wrapping`. The root can be named instead: `keys.root.key`.
-- **Try the roles without a key.** With `aws.keys.create: false` the roles name the root that you give. For a trial that shall reach no key, set `aws.keys.root.key` to a key ID that does not exist (`00000000-0000-0000-0000-000000000000`) and `aws.keys.wrapping.enabled: false`. IAM does not check that a key exists, and the roles then open no key. Their other rights stay, and `session` cannot work with such a root.
-- An admission policy of your cluster may ask for a prefix in the names of objects, also in an association's `roleRef`. `fullnameOverride` sets the first part of the objects' names, not the names in AWS; use your name where this guide's commands say `session-infra`. Set it before the first install, because a new name makes new objects.
-- The roles do not cover an anchor client assertion (`--anchor-client-assertion`) or a site file in AppConfig: add a policy with `aws.roles.server.policyArns` and `aws.roles.minter.policyArns`. **Never give one role a policy that has the other one's call on the root.**
+| Setting | Your value |
+| --- | --- |
+| `keys.rootInstallation` | Your root string |
+| `audit.sqs.queueUrl`, `AWS_REGION` | Your queue and region |
+| `serviceAccount`, `mint` | With the roles of `session-infra`, **delete both blocks**: Pod Identity gives the roles. With roles of your own, put their ARNs |
+| `networkPolicy.proxyFrom` | The namespace where your proxy's pods run |
+| `config.documents.site` | The text of your checked `site.yaml` |
 
-### Data keys under the root
-
-With `under-root` the installation needs the root only: one key fewer to make, pay for and grant ([where the data keys lie](key-rotation.md#where-the-data-keys-lie)). Say it in both charts, before the first start:
-
-```yaml
-# infra.yaml, beside the rest
-session: {dataKeys: under-root}
+```sh
+helm upgrade --install session oci://ghcr.io/truvity/charts/session --version X.Y.Z --namespace session --create-namespace --values values.yaml
 ```
 
-```yaml
-# values.yaml of session: no keys.wrapping
-keys: {dataKeys: under-root, rootInstallation: devel/example-session-internal, root: {driver: awskms}}
+Result: Helm prints notes with the commands for your names (`helm get notes session -n session` shows them again).
+
+The published chart carries the digest of its image, and runs it as a non-root user. It installs two replicas, `session mint` as a CronJob every hour and as a Job at install, two ServiceAccounts, NetworkPolicies, a Service and a PodDisruptionBudget. It makes no route and no gateway policy, and no cloud key, role, table or queue.
+
+Three rules of the chart:
+
+- A misspelled value fails the install. Each value is explained in [values.yaml](../charts/session/values.yaml).
+- The server and `mint` must have two different ServiceAccounts. `mint.extraEnv`, `mint.extraVolumes` and `mint.extraVolumeMounts` add to the minter's pods only.
+- **Helm replaces a list, it does not join two.** When your values already have an `extraEnv` (`SSL_CERT_FILE`, or `PGSSLMODE` and `PGSSLROOTCERT`), add `AWS_REGION` to that list. The notes' values as a second `--values` file would drop yours without a word, and with it `verify-full`.
+
+### The first start: mint first
+
+A new site has no signing pair until `session mint` has run once. `session serve` **does not start** without one.
+
+**This is the normal first start:** the server pods exit and restart until the first mint Job is complete. Their log says ``run `session mint` first``. The chart starts that Job itself (`mint.firstRun`), so **you start no job by hand**.
+
+```sh
+kubectl -n session wait --for=condition=complete --timeout=10m job -l app.kubernetes.io/instance=session,app.kubernetes.io/component=mint
+kubectl -n session logs -l app.kubernetes.io/instance=session,app.kubernetes.io/component=mint --tail=50
+kubectl -n session rollout status deployment/session --timeout=10m
 ```
 
-`session-infra` then makes no wrapping key and asks for none, and the server's role may also make and open data keys under the root; a permissions boundary on that role, if it has one, must allow these calls too. A wrapping key that `session-infra` made stays.
+Result: the log has a `minted` or `nothing to mint` line for each ring, and the last command says that the deployment is rolled out:
 
-An installation that holds data switches with an empty store, in this order ([the whole procedure](key-rotation.md#switching-an-installation)):
+```text
+minted site=docs purpose=identity-header generation=... kid=... state=pre_published request_id=...
+minted site=docs purpose=client-assertion generation=... kid=... state=pre_published request_id=...
+```
 
-1. Upgrade both charts, still `wrapped`.
-2. Stop `serve` and the authorizer, suspend `mint`, and wait for a run that is under way.
-3. Upgrade `session-infra` with `under-root`, and wait until the roles are updated.
-4. Empty the store.
-5. Upgrade `session` with `keys.dataKeys: under-root`. An upgrade sets the replicas back, so not before the store is empty, or with `replicaCount: 0`.
-6. Run `mint`, then start `serve`.
+Keep the CronJob running every hour. Without new pairs, sign-in stops within two days.
 
-The way back is the same with `wrapped`, with `helm upgrade` and not `helm rollback`: Helm 3 cannot take the kept wrapping key back in a rollback.
+### Connect the proxy
+
+The proxy reaches the Service `session.session.svc`: port 8080 for the paths under `/_session/`, port 9001 for Envoy's check over gRPC. Route `/_session/` to session, and point the check of all other requests at it. Follow [Connect your proxy](proxies.md).
+
+> **Warning:** adding or replacing the check on a route that serves traffic can let requests reach the app **with no check** for up to about 60 seconds. Read [the closed order](proxies.md#changing-the-policy-of-a-live-route-leaves-it-unchecked-for-a-while) first.
+
+Result: a browser that opens `https://docs.example.com/` is sent to your issuer.
+
+## Check that it worked
+
+1. The pods: two `session` pods are ready, and the mint pod is completed.
+
+    ```sh
+    kubectl -n session get pods
+    ```
+
+2. The server serves the site. Run the first command in one terminal, the second one in another. The result is `ok`.
+
+    ```sh
+    kubectl -n session port-forward deploy/session 9090
+    ```
+
+    ```sh
+    curl http://127.0.0.1:9090/healthz
+    ```
+
+3. The keys. Take the `session ring show` command from `helm get notes session -n session`, and run it. Each ring has one line with `yes` under `SIGNS`.
+
+4. The proxy, signed out. This needs no identity:
+
+    ```sh
+    docker run --rm ghcr.io/truvity/session-signin:X.Y.Z smoke https://docs.example.com
+    ```
+
+    Result: a `PASS` line for each check, and `0 failed`.
+
+5. A sign-in. Open `https://docs.example.com/` in a browser and sign in. Your app appears. `https://docs.example.com/_session/whoami` answers with who you are.
+
+6. The security record. Your audit writer has a `session.sign-in` record for that sign-in, not in quarantine.
+
+## If something goes wrong
+
+The server's log:
+
+```sh
+kubectl -n session logs -l app.kubernetes.io/instance=session,app.kubernetes.io/component=server
+```
+
+| What you see | Cause and what to do |
+| --- | --- |
+| `helm` says that a value `is required` | A value of the [settings file](#kubernetes-with-the-chart) is missing |
+| Pods restart for more than a few minutes, with ``run `session mint` first`` | The first mint did not succeed. See [below](#when-the-first-mint-has-failed) |
+| `mint` log: `failed site=... purpose=...` with access denied | Compare the root string in both charts and in the key policy. A new alias needs up to five minutes. Pods that were there before the Pod Identity associations need `kubectl -n session rollout restart deployment/session` |
+| Log: `the key store is not available` | KMS or the role does not answer yet. The start [waits up to 2 minutes](key-rotation.md#when-the-key-store-is-not-available), then restarts |
+| Every sign-in answers 503, log `sign-in path refused`, reason `audit` | The queue does not take records: check `audit.sqs.queueUrl`, `auditQueueArn` and the queue |
+| Sign-ins work, but your writer has no records | The writer lacks the [catalogue](#kubernetes-with-the-chart), or does not read the queue |
+| Sign-in fails with step `par` | The issuer refuses or does not answer. Check that it can read `/_session/jwks`, and that it has PAR (or set `par: unavailable`) |
+| The log says that the issuer's certificate is unknown | See [an issuer with a private CA](#an-issuer-with-a-private-ca) |
+| The proxy gets no answer from session | `networkPolicy.proxyFrom` does not name the proxy's namespace |
+| You changed a Secret, or a ConfigMap of your own, and nothing happens | It does not restart the pods: `kubectl -n session rollout restart deployment/session` |
+| You ran `session ring revoke` | Make a new pair at once, with the command below. Until then sign-in and the identity header answer 503 |
+
+### When the first mint has failed
+
+The Job that runs `mint` at install is made again only when its pods' spec or the documents change. A `helm upgrade` that changes neither does not run it again. After you have fixed the cause, start one from the CronJob:
+
+```sh
+kubectl -n session create job --from=cronjob/session-mint mint-now
+```
+
+## Other choices
 
 ### Without AWS: PostgreSQL
 
+PostgreSQL holds the store, **not the keys**. You still need a root key: on AWS KMS, or in a key driver over a socket. [No driver safe for production is tested yet](choose-installation.md#not-supported-yet). A [self-hosted key service](../examples/kubernetes/README.md#a-key-service) is **not production ready**. The software key driver of the [trial](how-to/trial.md#a-trial-with-the-software-key-driver) is for trials only.
+
+`session-infra` can make the database with [CloudNativePG](https://cloudnative-pg.io). The difference from the AWS files:
+
 ```yaml
-# infra.yaml
+# infra.yaml, in place of the store block
 store:
   type: postgres
   postgres:
     storage: {size: 5Gi, storageClass: ""}
 ```
 
-```sh
-helm upgrade --install session-infra oci://ghcr.io/truvity/charts/session-infra --version X.Y.Z --namespace session --create-namespace --values infra.yaml
-kubectl -n session wait --for=condition=Ready --timeout=10m cluster.postgresql.cnpg.io/session-infra-db
-```
-
-and for `session`:
-
 ```yaml
+# values.yaml, in place of the store block
 store: {type: postgres, postgres: {existingSecret: session-infra-db-app, key: uri}}
 ```
 
-**PostgreSQL holds the store, not the keys.** An installation without AWS still needs a root key: on AWS KMS after all, or in a key driver over a socket (`keys.root.driver: socket`), for which [no driver safe for production is tested yet](choose-installation.md#not-supported-yet). The software key driver of [the trial below](#a-trial-with-the-software-key-driver) is for trials only. To put the root at a self-hosted key service there is [an example](../examples/kubernetes/README.md#a-key-service), **not production ready**: tested against a stand-in; the `wrapped` and the `under-root` form each ran once, with one site and two replicas, against a real key service in a test cluster.
+Take `tables.dynamodb.services.k8s.aws` out of the wait of step 4, and wait for the database too:
 
-- **TLS.** The operator's connection string names no `sslmode`. The connection is then encrypted, because the operator's servers offer TLS, but session does not check who answers, and would go on in clear text with a server that offers none. For `verify-full` add the operator's CA (`ca.crt` alone: the same Secret holds the CA's private key) to `extraVolumes`, `extraVolumeMounts` and `extraEnv`, beside what is there:
+```sh
+kubectl -n session wait --for=condition=Ready --timeout=10m cluster.postgresql.cnpg.io/session-infra-db
+```
+
+A complete file for a database of your own is [the example for PostgreSQL and KMS](../examples/kubernetes/kms-postgres/values.yaml).
+
+- **TLS.** The operator's connection string has no `sslmode`. The connection is encrypted, but session does not check who answers, and would use clear text with a server that offers no TLS. For `verify-full` add the operator's CA. Use `ca.crt` alone: the same Secret holds the CA's private key.
 
     ```yaml
     extraVolumes: [{name: postgres-ca, secret: {secretName: session-infra-db-ca, items: [{key: ca.crt, path: ca.crt}]}}]
@@ -229,54 +368,47 @@ store: {type: postgres, postgres: {existingSecret: session-infra-db-app, key: ur
     extraEnv: [{name: PGSSLMODE, value: verify-full}, {name: PGSSLROOTCERT, value: /etc/postgres-ca/ca.crt}]
     ```
 
-    session reads the CA when it starts, and the operator renews it in the last 7 of its 90 days. **With `verify-full`, restart session twice a week** (`kubectl -n session rollout restart deployment/session`), because a weekly restart can miss those 7 days by an hour. Or give the operator a longer `EXPIRING_CHECK_THRESHOLD`, such as 30 days, and restart every week. A pod that has only the old CA cannot open a new connection once that one has ended.
+    session reads the CA at its start, and the operator renews it in the last 7 of its 90 days. **With `verify-full`, restart session twice a week** (`kubectl -n session rollout restart deployment/session`): a weekly restart can miss those days. Or give the operator a longer `EXPIRING_CHECK_THRESHOLD`, such as 30 days, and restart every week.
 
-- **Three instances, and a write waits for one replica** (`store.postgres.durability: required`). A sign-out that is answered and then lost in a failover would bring the session back, so only a replica that has every answered write takes over. With three instances the loss of one stops nothing. With two, writes stop until the second one is back; `preferred` goes on without it and may lose the last writes. One instance is for trials, with `durability: none`.
+- **Three instances, and a write waits for one replica** (`store.postgres.durability: required`), so that a failover does not bring a signed-out session back. With three, the loss of one stops nothing. With two, writes stop until the second is back; `preferred` goes on and may lose the last writes. One instance is for trials, with `durability: none`.
 - Put the instances on different nodes: `store.postgres.podAntiAffinity: required`.
 
-### What stays after an uninstall
+### PostgreSQL
 
-`helm uninstall` removes the roles and their associations, and leaves everything that holds data or a key: the table, the keys, their aliases and the PostgreSQL cluster. Installing again with the same release name and namespace takes the objects back. There is no backup: when a store is lost, everybody signs in again and `session mint` makes new pairs ([stop the servers first](choose-installation.md#when-the-store-is-lost)), and a restored copy would bring back sessions that were signed out.
+For a database of your own, the Secret holds a libpq connection string. Use `sslmode=verify-full`: without an `sslmode` the client also connects without TLS. The schema, the grants and the timeouts: [the connection string and the tables](one-machine.md#postgresql-the-connection-string-and-the-tables).
 
-**Argo CD** takes Helm's `helm.sh/resource-policy: keep` as "do not delete with the application" only, and would still prune an object that is no longer rendered: after a change of `store.type`, of `clusterName` or of the release name. For the PostgreSQL cluster that means its volumes. The same objects therefore carry `argocd.argoproj.io/sync-options: Prune=false,Delete=false`. Argo CD then shows a left object as out of sync until you remove it by hand.
+### Data keys under the root
 
-When an ACK object is gone all the same, its AWS resource is still there (`deletion-policy: retain`), but ACK does not take it back by itself. The next sync makes a new `Table` object, which ACK refuses until `store.dynamodb.adopt: true`. **A new `Key` object makes a new key**, and its `Alias` is refused, because the old key still has that name: turn `aws.keys.create` off and name the old keys, or adopt them as below.
+With `under-root` the installation needs the root only: one key fewer to make, pay for and grant ([where the data keys lie](key-rotation.md#where-the-data-keys-lie)). Say it in both charts, before the first start:
 
-To remove them by hand, for good:
-
-| What | How |
-| --- | --- |
-| The PostgreSQL cluster | `kubectl -n session delete cluster.postgresql.cnpg.io/session-infra-db`: this deletes its volumes too |
-| The table | Delete the `Table` object, which leaves the table in AWS (ACK's `deletion-policy: retain`). Then `aws dynamodb update-table --table-name session --no-deletion-protection-enabled` and `aws dynamodb delete-table --table-name session`. Or let ACK delete it, **with all its data**. While the chart is still installed, upgrade with `store.dynamodb.deletionProtection: false`, and wait until `aws dynamodb describe-table --table-name session --query Table.DeletionProtectionEnabled` prints `false`. Then `helm uninstall session-infra -n session`, `kubectl -n session annotate tables.dynamodb.services.k8s.aws/session-infra services.k8s.aws/deletion-policy=delete --overwrite`, and `kubectl -n session delete tables.dynamodb.services.k8s.aws/session-infra` |
-| A key | Delete the `Alias` and `Key` objects, which leaves both in AWS. Then `aws kms delete-alias` and `aws kms schedule-key-deletion` (7 to 30 days). Without the root no signing pair opens; without the wrapping key no session does |
-
-To take over what exists in AWS:
-
-- A table: `store.dynamodb.adopt: true` with its name. ACK then changes it to what the chart says, and it must have the chart's keys: `pk` and `sk`, both binary.
-- A key: name it in `aws.keys` and leave it where it is. To have ACK manage it, apply an object of your own, outside the chart, with ACK's [adoption annotations](https://aws-controllers-k8s.github.io/docs/guides/adoption/): `services.k8s.aws/adoption-policy: adopt`, `services.k8s.aws/adoption-fields: '{"keyID": "..."}'` and `services.k8s.aws/deletion-policy: retain`.
-
-## Kubernetes with the chart
-
-The chart is published with each [release](https://github.com/truvity/session/releases) since v0.11.0, as `oci://ghcr.io/truvity/charts/session`. It carries the digest of its image.
-
-```sh
-helm upgrade --install session oci://ghcr.io/truvity/charts/session --version X.Y.Z --namespace session --values values.yaml
+```yaml
+# infra.yaml, inside session
+session: {installation: docs, rootInstallation: devel/example-session-docs, dataKeys: under-root}
 ```
 
-It installs the service (two replicas), `session mint` as a CronJob every hour and as a Job at install, two ServiceAccounts (one that serves, one that makes keys), NetworkPolicies and a PodDisruptionBudget. It installs no store, database, key service, issuer or audit writer, and makes no cloud key, role or table. It makes no route and no policy of your gateway: you route `/_session/` to its Service and point the proxy's check at it.
+```yaml
+# values.yaml: no wrapping key
+keys: {dataKeys: under-root, wrapping: "", rootInstallation: devel/example-session-docs, root: {driver: awskms}}
+```
 
-You must say: `store.type`, `keys.rootInstallation`, `keys.wrapping` (not with [`keys.dataKeys: under-root`](#data-keys-under-the-root)), `keys.root.driver`, `audit.transport`, a source of the site file (`config.*`) and who the proxy is (`networkPolicy.proxyFrom`). [charts/testdata](../charts/testdata) holds the inputs of the chart's render tests for DynamoDB, PostgreSQL and drivers over sockets. Its driver images and arguments are placeholders that do not run; for a working set of sidecars see [the trial below](#a-trial-with-the-software-key-driver). [values.yaml](../charts/session/values.yaml) says what each value is. A misspelled value fails the install.
+`session-infra` then makes no wrapping key. The server's role may also make and open data keys under the root; a permissions boundary on it must allow these calls too. A wrapping key that exists stays. An installation that holds data switches with an empty store: [the whole procedure](key-rotation.md#switching-an-installation).
 
-- The nodes need no swap: `serve` and `mint` lock their memory, and the chart adds no capability.
-- Kubernetes 1.30 or newer (native sidecars, and the wait before a stop).
-- The server and `mint` must have two different ServiceAccounts. `mint.extraEnv`, `mint.extraVolumes` and `mint.extraVolumeMounts` add to the minter's pods only.
-- A change in a Secret or in a ConfigMap of your own does not restart the pods: `kubectl rollout restart`.
-- With `keys.wrapping: software`, every replica must mount the same claim: make it `ReadWriteMany`, and prepare it before the install (writable by uid 65532, not setgid). The chart adds no step that prepares it, and refuses an `fsGroup` with it.
-- After `session ring revoke`, make a new pair at once: `kubectl -n session create job --from=cronjob/session-mint mint-now`. Until then sign-in and the identity header answer 503.
+### An issuer with a private CA
 
-A store, key or audit driver as a sidecar (`store.type: socket`, `keys.*: socket`, `audit.transport: socket`) is a container you describe, its image by digest, sharing a volume for the socket with session. The store sidecar has a default image; a key sidecar and the audit sidecar have none. You always give the arguments of the store and key drivers. The pod runs as uid 65532; a driver that runs as another user needs `--allow-uid 65532` or `--socket-gid`. **The driver's atoom version must be session's** (the version of the atoom modules in [go.mod](../go.mod)): before atoom 1.0 nothing but the key and seal contracts is promised to stay compatible.
+`serve` reads the issuer over TLS. For a CA of your own, mount it from a ConfigMap (here `issuer-ca`, key `ca.crt`). Add these entries to the lists you have:
 
-The rqlite store driver, the default image, needs its server and namespace beside the socket:
+```yaml
+extraVolumes:
+  - {name: issuer-ca, configMap: {name: issuer-ca}}
+extraVolumeMounts: [{name: issuer-ca, mountPath: /etc/issuer-ca, readOnly: true}]
+extraEnv:
+  - {name: AWS_REGION, value: eu-example-1}
+  - {name: SSL_CERT_FILE, value: /etc/issuer-ca/ca.crt}
+```
+
+### Drivers as sidecars
+
+A store, key or audit driver can run beside session in the pod (`store.type: socket`, `keys.*: socket`, `audit.transport: socket`). You describe the container, with its image by digest; it shares a volume for the socket. The store sidecar has a default image, the rqlite store driver. It needs its server and namespace:
 
 ```yaml
 store:
@@ -286,109 +418,19 @@ store:
       args: [serve, --socket, /run/session/store/store.sock, --rqlite-url, "http://rqlite:4001", --namespace, durable]
 ```
 
-A key driver that keeps keys in files needs state that all replicas share. **The driver of `serve` and the driver of `mint` must each have a state directory of its own**, on one volume or two: a driver does not start on a directory that holds a key of a purpose it does not declare. The pod has no `fsGroup` by default: with one, volumes are setgid, which atoom 0.41.0's file key driver refuses. A claim for key files must be writable by uid 65532.
+The rules for users, volumes and `fsGroup` stand beside each setting in [values.yaml](../charts/session/values.yaml). Three more:
 
-To run a build of `master`, install from the git tree and set `images.session.tag` and `images.session.digest` to that image.
+- **The driver's atoom version is session's** ([go.mod](../go.mod)). atoom is the library of session's stores and keys.
+- The drivers of `serve` and of `mint` each have **a state directory of their own**. A driver does not start on a directory with a key of a purpose it does not declare.
+- With `keys.wrapping: software`, every replica mounts the same claim, prepared before the install. The chart adds no step that prepares it.
 
-### A trial with the software key driver
+A set of sidecars that runs is in the [trial](how-to/trial.md).
 
-**Development only.** The software key driver with `--lab-root` keeps the root in a plain file: whoever can read the volume has the root. Do not use it for a real installation.
+### Manifests of your own, and several sites
 
-The same as files that run, with a database: [examples/kubernetes/trial](../examples/kubernetes/README.md#the-trial). The example is one site, `docs`, in the namespace `session`, with a release named `session`. The root is made by hand, before the first install: without it `mint` fails with `the root layer of the key port did not serve the call`, and the pods restart in a loop.
+Without the chart, keep this order: store and keys, `session mint` once, `session serve` on the same UTC day ([why](key-rotation.md#moving-to-proven-wraps-and-entries)), then `mint` hourly. The [ports and probes](proxies.md#the-service-and-its-ports) are on the proxy page.
 
-**1. The purposes of each driver.** `session purposes` writes them. The image runs `session`, so it can be run from there:
-
-```sh
-docker run --rm ghcr.io/truvity/session:X.Y.Z purposes --site docs --root-for serve > purposes-serve.json
-docker run --rm ghcr.io/truvity/session:X.Y.Z purposes --site docs --root-for mint > purposes-mint.json
-kubectl create namespace session
-kubectl -n session create configmap purposes-serve --from-file=purposes.json=purposes-serve.json
-kubectl -n session create configmap purposes-mint --from-file=purposes.json=purposes-mint.json
-```
-
-With several sites, or an `--installation`, give the same flags here as `serve` has; the root is then `root-<installation>`, not `root-<site>`.
-
-**2. The volume and the root.** The root is made once, in the directory of `mint`'s driver, and copied to the directory of `serve`'s driver. Save this as `root.yaml`, put the key driver's image (`atoom_key_software_image` in the [Justfile](../Justfile)) where it says `KEY_DRIVER_IMAGE`, and apply it with `kubectl -n session apply -f root.yaml`:
-
-```yaml
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata: {name: session-keys}
-spec:
-  accessModes: [ReadWriteOnce]   # ReadWriteMany when the pods run on more than one node
-  resources: {requests: {storage: 64Mi}}
----
-apiVersion: batch/v1
-kind: Job
-metadata: {name: session-root}
-spec:
-  backoffLimit: 0
-  template:
-    spec:
-      restartPolicy: Never
-      securityContext: {runAsUser: 65532, runAsGroup: 65532}
-      initContainers:
-        - name: root
-          image: KEY_DRIVER_IMAGE
-          args: [root-version, --state-dir, /var/lib/atoom-keys/mint, --purposes, /etc/atoom/purposes.json, --purpose, root-docs]
-          volumeMounts: [{name: keys, mountPath: /var/lib/atoom-keys}, {name: purposes, mountPath: /etc/atoom}]
-      containers:
-        - name: copy
-          image: busybox:1.37
-          command: [sh, -ec, "umask 077; mkdir -p /keys/serve; cp /keys/mint/root-docs.root /keys/serve/"]
-          volumeMounts: [{name: keys, mountPath: /keys}]
-      volumes:
-        - {name: keys, persistentVolumeClaim: {claimName: session-keys}}
-        - {name: purposes, configMap: {name: purposes-mint}}
-```
-
-Wait for it (`kubectl -n session wait --for=condition=complete job/session-root`). Run it once: it is not part of an upgrade. The claim has to be writable by uid 65532 and not setgid; prepare it first when your storage class does not give that.
-
-**3. The values.** Add them to the site file, the store and the rest of your values. `KEY_DRIVER_IMAGE` is the same image as above:
-
-```yaml
-keys:
-  rootInstallation: lab/session
-  wrapping: socket
-  root: {driver: socket}
-  socket:
-    serveSidecar:
-      image: KEY_DRIVER_IMAGE
-      args: [serve, --lab-root, --socket, /run/session/key/key.sock, --state-dir, /var/lib/atoom-keys/serve, --purposes, /etc/atoom/purposes.json]
-      volumeMounts: [{name: keys, mountPath: /var/lib/atoom-keys}, {name: purposes-serve, mountPath: /etc/atoom}]
-    mintSidecar:
-      image: KEY_DRIVER_IMAGE
-      args: [serve, --lab-root, --socket, /run/session/key/key.sock, --state-dir, /var/lib/atoom-keys/mint, --purposes, /etc/atoom/purposes.json]
-      volumeMounts: [{name: keys, mountPath: /var/lib/atoom-keys}, {name: purposes-mint, mountPath: /etc/atoom}]
-audit: {transport: stdout}   # development only: it reaches no audit writer
-extraVolumes:
-  - {name: keys, persistentVolumeClaim: {claimName: session-keys}}
-  - {name: purposes-serve, configMap: {name: purposes-serve}}
-mint:
-  extraVolumes:              # the mint pods only
-    - {name: purposes-mint, configMap: {name: purposes-mint}}
-```
-
-A `mint` container that only says its socket is missing means its key sidecar did not start: read the sidecar's log (`kubectl logs POD -c key`).
-
-### An issuer with a private CA
-
-`serve` reads the issuer over TLS. For a CA of your own, mount it from a ConfigMap (here `issuer-ca`, with the key `ca.crt`) and name it in `SSL_CERT_FILE`. Add these to `extraVolumes` beside what is there:
-
-```yaml
-extraVolumes:
-  - {name: issuer-ca, configMap: {name: issuer-ca}}
-extraVolumeMounts: [{name: issuer-ca, mountPath: /etc/issuer-ca, readOnly: true}]
-extraEnv: [{name: SSL_CERT_FILE, value: /etc/issuer-ca/ca.crt}]
-```
-
-### When the first mint has failed
-
-The Job that runs `mint` at install is made again only when its pods' spec or the documents change. A `helm upgrade` that changes neither does not run it again. After you have fixed the cause, start one from the CronJob:
-
-```sh
-kubectl -n session create job --from=cronjob/session-mint mint-now
-```
+Several sites: [Sites](sites.md). One site without signing pairs stops the start of the whole installation. There is no key rotation to run by hand ([keys](key-rotation.md)). To remove session: [Uninstall](how-to/uninstall.md).
 
 ## Monitoring
 
@@ -506,51 +548,32 @@ Warning. For 3 days `keys.wraps` or `keys.entries` has not been on its default. 
 
 ## Envoy
 
-The configuration the tests run is [examples/envoy/envoy.yaml](../examples/envoy/envoy.yaml), with both modes. What every site needs from it:
-
-- `normalize_path`, `merge_slashes` and `path_with_escaped_slashes_action: REJECT_REQUEST`, so the check sees the path the router uses;
-- a route for `/_session/` with `ext_authz` disabled, and one for `/.well-known/oauth-protected-resource` and every path under it when a route takes a bearer ([an AI agent calling your site](agents.md));
-- `failure_mode_allow: false` and `status_on_error: ServiceUnavailable`;
-- `allowed_headers`: `cookie`, `authorization`, `accept`, `sec-fetch-mode`, `sec-fetch-site`, `origin`, `x-requested-with`;
-- a check timeout longer than session's store timeout plus its exchange timeout (1.5 s + 2 s by default; the example has 4 s). With a store that reads in time and is slow to write, a check can take one store timeout more, for the write of the idle time, at most once a minute for each session, or of the lock of an exchange;
-- an access log that does not print `cookie` or `authorization`.
+The rules for Envoy are now in [Connect your proxy](proxies.md#envoy). The check timeout must be longer than session's store timeout plus its exchange timeout.
 
 ## Envoy Gateway
 
-[examples/envoy-gateway/site.yaml](../examples/envoy-gateway/site.yaml) states the same rules in Envoy Gateway's API. It has not been run in CI, so check it against your Envoy Gateway version. It is three things: an `HTTPRoute` for `/_session/` with no `SecurityPolicy`, the app's `HTTPRoute` with a `SecurityPolicy` that has `extAuth` (`failOpen: false`, `headersToExtAuth`), and a `ClientTrafficPolicy` for the path rules.
-
-Coming from Envoy Gateway's `oidc` filter, generate these from your policy: [migrating-from-envoy-gateway-oidc.md](migrating-from-envoy-gateway-oidc.md).
+The Envoy Gateway objects are now in [Connect your proxy](proxies.md#envoy-gateway).
 
 ### Changing the policy of a live route leaves it unchecked for a while
 
-**Adding or replacing the `SecurityPolicy` of a route that is serving traffic can let requests reach the backend with no check for up to about 60 seconds on each gateway pod.** Envoy Gateway puts the filter of a policy on the listener and turns it on for each route. A connection that was open before the change keeps the old listener configuration until it is drained, but follows the new routes, which name a filter it does not have. New connections are checked. A deny-by-default policy on the listener does not close this. This was observed on a running gateway; the drain time is the gateway's setting, so measure it on yours.
-
-The closed order, for an app that may be unavailable for a few minutes:
-
-1. Take the backend away: scale the app to zero, or point the route at nothing.
-2. Apply the new policy. Run `session mint` first if the site is new.
-3. Send requests without a session, marked so you can find them in the logs, until every gateway pod answers them with session's refusal.
-4. Wait longer than the drain time (90 seconds for a 60 second drain), and send them again.
-5. Bring the backend back.
-
-A rollback has the same window, so it takes the same order. An app that cannot be unavailable must accept the window or keep its own authentication until the switch is over. No way to switch with the app up has been proven here.
+A change of the check on a route that serves traffic can let requests through unchecked. Read [the whole warning and the closed order](proxies.md#changing-the-policy-of-a-live-route-leaves-it-unchecked-for-a-while).
 
 ## nginx
 
-The configuration the tests run is [examples/nginx/nginx.conf](../examples/nginx/nginx.conf). Start `session serve` with `--check-nginx`. Copy the whole of it: the path check of `$session_bad_path`, `X-Original-URI` and `X-Original-Method`, `Host $http_host`, every header session owns set on every request (so that a browser's own copy never reaches the app), and `@session_answer`, which turns session's 401 with markers into the redirect or the refusal. A check that cannot be reached is a 503.
+The nginx configuration is now in [Connect your proxy](proxies.md#nginx).
 
-A controller that only lets you name an auth URL (such as an ingress annotation) is not enough on its own: without `@session_answer` a navigation gets a bare 401 and no redirect to sign in.
+## A developer's local run
 
-One difference from Envoy: only the first `Set-Cookie` of the check's answer reaches the browser.
+The run with the memory store is now in [Try it](how-to/trial.md#a-developers-local-run).
 
-## Other proxies
+## A trial with the software key driver
 
-session speaks three protocols: Envoy `ext_authz` (gRPC and HTTP), nginx `auth_request`, and an API Gateway Lambda authorizer. It works with any proxy that speaks `ext_authz`. It has no adapter for other forward-auth conventions, such as Traefik's `forwardAuth` or Caddy's `forward_auth`, which send the original request in other headers.
+The trial in a cluster, for development only, is now in [Try it](how-to/trial.md#a-trial-with-the-software-key-driver).
 
-session is not a reverse proxy: it answers "may this request pass?" and never carries the app's traffic.
+## What stays after an uninstall
 
-The Lambda authorizer (`session authorizer`, with `session serve` behind the Lambda Web Adapter for `/_session/`) has code and tests and has not run in a real account. It serves one site and takes no bearer routes.
+`helm uninstall` leaves the table, the keys and the database. See [Uninstall](how-to/uninstall.md#what-stays-after-an-uninstall).
 
-## Several sites, and the signing keys
+## Sources
 
-Several sites of one installation: [sites.md](sites.md). Rotation, revocation and the move from the old key slots: [key-rotation.md](key-rotation.md). There is no rotation to run by hand: every day has its own pair.
+The charts `charts/session` and `charts/session-infra` and the commands `cmd/session` and `cmd/session-signin`. No installation on AWS was run for this page. Checked against the repository: 2026-12-30, without the section Monitoring.
