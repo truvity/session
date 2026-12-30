@@ -640,7 +640,7 @@ func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 // there is no live session, so that "sign out" always ends the issuer's session. id_token_hint goes with it when the session
 // is live (without it Keycloak asks the person to confirm, a finding of the reference stand). A request that asks for JSON
 // (the browser helper's fetch, which cannot follow a cross-origin redirect) gets {"logout_url"} with 200; any other gets a
-// 303 to the same address.
+// 303 to the same address. Once the session was read, the logout does not end with the request (decision 0074, ownlogout.go).
 func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if !h.core.CSRFOK(r.Method, r.Header) {
@@ -649,30 +649,21 @@ func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, _ := h.core.SplitCookies(r.Header)
-	var hint, refresh string
+	var hint string
 	// The end-session is the session's own issuer's (decision 0034). Without a live session it is the site's only issuer, or
 	// the remembered choice; a site of several issuers that remembers nothing sends the browser back to the site.
 	is, _ := h.chosen(&http.Request{URL: &url.URL{}, Header: r.Header})
 	if id != "" {
-		s, err := h.core.Load(ctx, id)
-		switch {
-		case err == nil:
-			if err := h.core.Delete(ctx, id); err != nil {
-				writeProblem(w, http.StatusServiceUnavailable, map[string]string{"error": "unavailable"})
-				return
-			}
-			h.core.Emit(ctx, core.Event{Kind: core.EventLogout, Subject: s.Subject, Issuer: s.Issuer})
-			if is = h.byURL[s.Issuer]; is != nil {
-				hint, refresh = s.IDToken, s.RefreshToken
-			}
-		case errors.Is(err, core.ErrNotFound):
-		default:
+		s, status := h.endSession(ctx, id)
+		if status != http.StatusOK {
 			writeProblem(w, http.StatusServiceUnavailable, map[string]string{"error": "unavailable"})
 			return
 		}
-	}
-	if refresh != "" {
-		h.revoke(ctx, is, refresh)
+		if s != nil {
+			if is = h.byURL[s.Issuer]; is != nil {
+				hint = s.IDToken
+			}
+		}
 	}
 	param, target := core.PostLogoutTarget(h.origin, h.o.PostLogoutRedirect)
 	if is != nil && is.endpoints.EndSession != "" {

@@ -58,8 +58,13 @@ type logoutRun struct {
 type logoutRuns struct {
 	mu   sync.Mutex
 	runs map[logoutKey]*logoutRun
-	// received counts the requests that are worked on, those whose token is not verified yet among them.
+	// received counts the requests that are worked on, those whose token is not verified yet among them, and the runs of the
+	// people's own logouts.
 	received int
+	// own are the sessions that are being signed out by their people (ownlogout.go), and owning the runs among them, at most
+	// maxLogouts.
+	own    map[string]*ownLogout
+	owning int
 	// unverified counts the tokens whose signature is checked apart from their requests, at most maxUnverified.
 	unverified int
 	// stop ends the work of the site; stopped is its context.
@@ -69,7 +74,7 @@ type logoutRuns struct {
 
 func newLogoutRuns() logoutRuns {
 	ctx, cancel := context.WithCancel(context.Background())
-	return logoutRuns{runs: map[logoutKey]*logoutRun{}, stopped: ctx, stop: cancel}
+	return logoutRuns{runs: map[logoutKey]*logoutRun{}, own: map[string]*ownLogout{}, stopped: ctx, stop: cancel}
 }
 
 // receiveLogout works on a logout token of the issuer apart from its request, and returns the status for it: 503 when the work is not

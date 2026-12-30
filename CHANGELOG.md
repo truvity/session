@@ -13,6 +13,10 @@ What changed in session, newest first. What is built and what is not is in the
   - The authorizer waits, at most 1.5 s, for the audit record of a signing key's change before it answers.
   - [docs/lambda.md](docs/lambda.md#the-roles) states the rights of the functions' roles and of the root's key policy, and a test holds them to the chart `session-infra`.
   - `just test-lambda` also runs `session serve` in a container beside the authorizer, on one table and one set of keys, in both data key modes.
+- A person's own logout (`POST /_session/logout`) is no longer half done when the store applies the delete and its answer is lost, or when the browser goes away ([decision 0074](docs/decisions/0074-session-finishes-the-persons-logout-too.md), proposed). Before, session answered 503, the retry found no session, and the logout was never recorded and the refresh token never revoked. Now, once the session was read, session goes on for up to 2 minutes, records the logout and revokes the token, each once. Not breaking: nothing changes when the store and the issuer answer. What a deployment may notice:
+  - A 503 no longer means that nothing happens: the work may go on. A slow store is given up to 4 seconds, not `storeTimeout`, to delete the session; a revocation that takes longer no longer delays the answer beyond that.
+  - New WARN and ERROR lines `person's logout: ...`, also for the two 503 answers that had none. `session_logout_unfinished_total{site}` counts these logouts too.
+  - Go API: `core.Core.DeleteWithin`.
 
 ## v0.14.0 - 2026-12-30
 
