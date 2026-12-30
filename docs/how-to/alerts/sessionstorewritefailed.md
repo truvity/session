@@ -16,6 +16,8 @@ When every write is refused:
 - With `refresh_every_route`, every route with a session answers 503 (reason `refresh`) once the sign-in token is due.
 - People are signed out at the `idle` limit. Until then their other requests pass, unless the line above applies, and public routes pass.
 
+[SessionDataKeyMissing](sessiondatakeymissing.md) can fire together with this alert: then follow that page first, because the store itself may be healthy.
+
 ## 2. Preconditions
 
 - The chart `session` made the installation.

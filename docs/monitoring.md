@@ -39,6 +39,7 @@ networkPolicy:
 | SessionSiteBusy | warning | More than `unavailablePercent` of requests are over the site's cap, for 10 minutes | [Runbook](how-to/alerts/sessionsitebusy.md) |
 | SessionAuditDropped | critical | An audit record was not sent in 15 minutes | [Runbook](how-to/alerts/sessionauditdropped.md) |
 | SessionStoreWriteFailed | critical | More than 2% of checks fail to write to the store, for 15 minutes | [Runbook](how-to/alerts/sessionstorewritefailed.md) |
+| SessionDataKeyMissing | critical | A sign-in is refused because a data key is gone from the store | [Runbook](how-to/alerts/sessiondatakeymissing.md) |
 | SessionLogoutRevocationFailed | warning | More than 2 logouts in 6 hours cannot revoke the refresh token | [Runbook](how-to/alerts/sessionlogoutrevocationfailed.md) |
 | SessionLogoutUnfinished | warning | A sign-out was given up before the sessions ended | [Runbook](how-to/alerts/sessionlogoutunfinished.md) |
 | SessionItemsSkipped | warning | A server left out items of the store | [Runbook](how-to/alerts/sessionitemsskipped.md) |
@@ -61,6 +62,7 @@ kubectl -n NAMESPACE logs -l app.kubernetes.io/instance=RELEASE,app.kubernetes.i
 | `audit` | The audit transport does not take records. Nobody can sign in | [SessionAuditDropped](how-to/alerts/sessionauditdropped.md) |
 | `store` | The session store | [SessionStoreWriteFailed](how-to/alerts/sessionstorewritefailed.md) |
 | `key_store` | The key service or KMS | [SessionCheckUnavailable](how-to/alerts/sessioncheckunavailable.md#key_store) |
+| `rotate` | A data key is gone from the store. First find out why | [SessionDataKeyMissing](how-to/alerts/sessiondatakeymissing.md) |
 | `status N` or `token` (answered 502, not 503) | The issuer, or session cannot sign | [SessionSignInFailing](how-to/alerts/sessionsigninfailing.md) |
 | `token`, with no issuer fault, right after `session ring revoke` | No signing key until `mint` runs | [SessionSigningPairsEnding](how-to/alerts/sessionsigningpairsending.md) |
 
@@ -93,7 +95,7 @@ Forward the port first, as above. `session_login_required_total` has a `cause`: 
 
 | You see | Likely cause |
 | --- | --- |
-| `session_idle_refresh_failed_total` rises | Writes fail, and active people reach the idle limit: [SessionStoreWriteFailed](how-to/alerts/sessionstorewritefailed.md) |
+| `session_idle_refresh_failed_total` rises | Writes fail, and active people reach the idle limit: [SessionStoreWriteFailed](how-to/alerts/sessionstorewritefailed.md), or [SessionDataKeyMissing](how-to/alerts/sessiondatakeymissing.md) when it fires too |
 | `session_refreshes_total` with `outcome="ended"` rises | The issuer ended the sessions, as it should |
 | `no_session` rises for everybody, with no failed write | The store was emptied or replaced, or the key format changed. See [signing keys](key-rotation.md) |
 | Only `no_cookie` | The browser or the proxy drops the cookie |
@@ -116,5 +118,5 @@ Follow [SessionDown](how-to/alerts/sessiondown.md), step 2. A rollout whose new 
 
 ## What no alert sees
 
-- Failed sign-ins that are not the issuer's. `session_signins_total` counts all of them by outcome and reason ([telemetry](telemetry.md#metrics)). A sign-in from outside, on a schedule, sees them all: `session-signin check` does one with a test identity.
+- Most failed sign-ins. The alerts see two kinds only: those that fail at the issuer, when none succeeds ([SessionSignInFailing](how-to/alerts/sessionsigninfailing.md)), and those refused because a data key is gone from the store ([SessionDataKeyMissing](how-to/alerts/sessiondatakeymissing.md)). `session_signins_total` counts all of them by outcome and reason ([telemetry](telemetry.md#metrics)). A sign-in from outside, on a schedule, sees them all: `session-signin check` does one with a test identity.
 - The 503 of a site over its cap and of a site that is not served are not in `session_checks_total`. They have alerts of their own, [SessionSiteBusy](how-to/alerts/sessionsitebusy.md) and [SessionSiteNotServed](how-to/alerts/sessionsitenotserved.md).

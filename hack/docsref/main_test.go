@@ -204,7 +204,9 @@ func TestTheRefusalsOfTheStoreInMemoryAreThoseOfTheSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	call := regexp.MustCompile(`refuseMemoryStore\("session ([a-z ]+)"\)`)
+	call := regexp.MustCompile(`refuseMemoryStore\("session ([a-z -]+)"\)`)
+	// A command may name itself once, in a constant.
+	named := regexp.MustCompile(`const command = "([a-z -]+)"`)
 	var source []string
 	for _, path := range files {
 		if strings.HasSuffix(path, "_test.go") {
@@ -214,7 +216,11 @@ func TestTheRefusalsOfTheStoreInMemoryAreThoseOfTheSource(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, m := range call.FindAllStringSubmatch(string(b), -1) {
+		text := string(b)
+		if m := named.FindStringSubmatch(text); m != nil {
+			text = strings.ReplaceAll(text, `"session " + command`, `"session `+m[1]+`"`)
+		}
+		for _, m := range call.FindAllStringSubmatch(text, -1) {
 			if m[1] == "ring" {
 				source = append(source, "ring show", "ring revoke")
 				continue

@@ -101,6 +101,6 @@ Roll back: remove the block.
 
 - The alert ends after a sign-in succeeds.
 - Related: [SessionIssuerRefusesClient](sessionissuerrefusesclient.md) for token exchanges, [SessionCheckUnavailable](sessioncheckunavailable.md) for refreshes.
-- Sign-ins that fail for other reasons (`store`, `key_store`, `audit`) do not fire this alert. See [the symptoms](../../monitoring.md#by-symptom).
+- Sign-ins that fail for other reasons (`store`, `key_store`, `rotate`, `audit`) do not fire this alert. `rotate` has its own, [SessionDataKeyMissing](sessiondatakeymissing.md). See [the symptoms](../../monitoring.md#by-symptom).
 
 Sources: [the rule](../../../charts/session/templates/prometheusrule.yaml), [the sign-in](../../../internal/signin/signin.go), [metrics](../../telemetry.md#metrics).

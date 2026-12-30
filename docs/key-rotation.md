@@ -254,7 +254,7 @@ Readers' copies of the JWKS may hold the revoked key for up to `max-age` (300 se
   1. Update every process of the installation in one go: every replica of `serve`, the authorizer, `mint`, the drivers, and every place that runs a command by hand. **An ordinary rolling update counts as one go.** Nothing is stopped first, and old and new servers open what the other has sealed. Do not stop half way.
   2. Wait until the last old server is gone. Rotate nothing before that.
   3. Run the command once, with the new version, and look at `finished`.
-- **When a server says that the newest data key is gone from the store**: the ERROR line of that name, and the reason `rotate` for its 503s ([SessionDataKeyMissing](install.md#sessiondatakeymissing)). The order matters:
+- **When a server says that the newest data key is gone from the store**: the ERROR line of that name, and the reason `rotate` for its 503s ([SessionDataKeyMissing](how-to/alerts/sessiondatakeymissing.md) has every step). The order matters:
   1. **Look why the key is missing.** If an older copy of the store was put back, **do not rotate**: that copy also brings back sessions that were signed out and signing pairs that were revoked. Empty the store, [in this order](choose-installation.md#when-the-store-is-lost). If only the item is missing and it comes back now, the refusal ends by itself.
   2. **Otherwise restart all servers**: a rolling restart of `serve` and the authorizer. Wait until the last old one is gone. The refusal ends here.
   3. **Then run the command once.** It is a process of its own and does not know which key a running server has used, so before the restart it is too early.
@@ -262,10 +262,7 @@ Readers' copies of the JWKS may hold the revoked key for up to `max-age` (300 se
 
 An installation that starts on a new, empty store has nothing to rotate. That is also the other way through an update: with an empty store everybody signs in again. Stop every server first, [in this order](choose-installation.md#when-the-store-is-lost).
 
-**When a new, empty store is the only way.** After an update, do not rotate but start on a new, empty store in these two cases:
-
-- The WARN line `a data key is not used for new values`, with the reason `passed_over`, names `session-key` or `lookup-key`.
-- You have reason to think that a server of the installation was taken over earlier.
+**When a new, empty store is the only way.** When the WARN line `a data key is not used for new values`, with the reason `passed_over`, names `session-key` or `lookup-key` after an update, do not rotate: start on a new, empty store.
 
 **On Kubernetes**, for a release `session` in the namespace `session`:
 
