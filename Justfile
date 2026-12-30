@@ -89,9 +89,9 @@ check-atoom-images:
     chart=$(refs charts/session/values.yaml)
     other=$(comm -23 <(printf '%s\n' "$chart") <(refs Justfile))
     [ -n "$chart" ] && [ -z "$other" ] || { echo "check-atoom-images: charts/session/values.yaml must name the Justfile's pins, tag and digest; not among them: [$(echo $other)]" >&2; exit 1; }
-    for file in values.yaml root.yaml; do
-        images=$(grep -c 'image: KEY_DRIVER_IMAGE$' "examples/kubernetes/trial/$file") || true
-        [ "$images" -gt 0 ] && ! refs "examples/kubernetes/trial/$file" | grep . || { echo "check-atoom-images: examples/kubernetes/trial/$file must say KEY_DRIVER_IMAGE and name no atoom image" >&2; exit 1; }
+    for file in trial/values.yaml trial/root.yaml key-service/values.yaml; do
+        images=$(grep -c 'image: KEY_DRIVER_IMAGE$' "examples/kubernetes/$file") || true
+        [ "$images" -gt 0 ] && ! refs "examples/kubernetes/$file" | grep . || { echo "check-atoom-images: examples/kubernetes/$file must say KEY_DRIVER_IMAGE and name no atoom image" >&2; exit 1; }
     done
 
 # The rule that holds the automatic release back (hack/release-hold.sh).
