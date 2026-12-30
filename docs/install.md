@@ -256,9 +256,10 @@ networkPolicy:
 ```
 
 - With the chart's NetworkPolicy on, the scrape gets through only from `networkPolicy.metricsFrom`; the chart refuses the PodMonitor without it.
-- With a scrape of your own, leave the PodMonitor off and give the label `job` of its series in `monitoring.rules.job`. The series need the label `namespace` too. Scrape at least once a minute.
+- With a scrape of your own, leave the PodMonitor off and give the label `job` of its series in `monitoring.rules.job`. The series need the label `namespace` too. Scrape at least once a minute; with the alerts on, the chart refuses a `monitoring.podMonitor.interval` of more.
 - **The alert on `mint` needs kube-state-metrics**, with the label `namespace` of its series being the CronJob's. `mint` runs and ends, so nothing scrapes it, and the servers have no metric of it. Without kube-state-metrics set `monitoring.rules.mint.enabled: false`, or the alert fires all the time, and watch the CronJob in another way. What the servers show by themselves comes too late: [SessionCheckUnavailable](#sessioncheckunavailable), when the last pairs have ended.
 - **No metric counts failed sign-ins.** The log of `serve` has a line `sign-in path refused` with the step and the reason. A sign-in from outside, on a schedule, is the check that sees them all (`session-signin check`).
+- **Two kinds of 503 are not in `session_checks_total` and have no alert.** The requests over a site's `siteMaxInflight` are answered `site_busy` and counted in `session_site_inflight_refused_total`. The requests of a site that is not served are counted in `session_site_unavailable_total`; [SessionSiteNotServed](#sessionsitenotserved) fires for the site.
 - A rollout whose new servers do not start leaves the old ones serving, and no alert of session fires. The alerts on Deployments that come with most Prometheus installations show it.
 
 What to do when an alert fires. The logs are `kubectl -n NAMESPACE logs -l app.kubernetes.io/instance=RELEASE,app.kubernetes.io/component=server` (`component=mint` for `mint`).
@@ -269,18 +270,18 @@ Critical. No series of a server for 5 minutes. Look at the pods first. A server 
 
 ### SessionSiteNotServed
 
-Critical, for an installation of several sites. For 10 minutes a server has run without serving one of them (`session_site_up` is 0). The line `site not served` in the log of that server's start says what is wrong with the site. A site is loaded at the start, so restart the servers after the repair. A server that can serve no site at all does not start: that is [SessionDown](#sessiondown) when no other server runs.
+Critical, for an installation of several sites. For 10 minutes a server has run without serving one of them (`session_site_up` is 0). It answers that site's requests with 503, or with 404 `no_site` when it could not read the site file and so does not know the host. The line `site not served` in the log of that server's start says what is wrong with the site. A site is loaded at the start, so restart the servers after the repair. A server that can serve no site at all does not start: that is [SessionDown](#sessiondown) when no other server runs.
 
 ### SessionCheckUnavailable
 
-Critical. For 5 minutes more than `monitoring.rules.unavailablePercent` of a site's checks were answered 503. The label `reason` says where to look:
+Critical. More than `monitoring.rules.unavailablePercent` of a site's checks are answered 503: counted over 5 minutes, or over 20 minutes when each half of them has a failure. The second is for a site with few requests. On such a site the alert is sure only from about one failing check in 10 minutes; fewer can go unseen, and a sign-in from outside sees those. The label `reason` says where to look:
 
 | `reason` | What failed |
 | --- | --- |
-| `store` | The session store: a read failed or took longer than `storeTimeout` |
+| `store` | The session store: a read failed or took longer than `storeTimeout`. Or the session's record cannot be opened: the sealing key (`keys.wrapping`) does not answer or refuses the server |
 | `identity` | The signing of the identity header. The log line `a signing pair of the ring cannot be opened` means that the root key refused the server: the key policy, the role, or `keys.rootInstallation`. Without that line, look whether today's pair is there: `session ring show` ([key-rotation.md](key-rotation.md#session-ring)), and [SessionMintNotSucceeding](#sessionmintnotsucceeding) |
-| `exchange` | The exchange of the token: the issuer does not answer, or the client assertion cannot be signed (then as for `identity`). An issuer that answers and refuses is a 403, `session_checks_total{outcome="deny",reason="exchange_refused"}`, and has no alert: it is also how a person without the right to an API is refused |
-| `refresh` | The refresh of the sign-in at the issuer, on a site with `refresh_every_route` |
+| `exchange` | The exchange of the token: the issuer does not answer, the client assertion cannot be signed (then as for `identity`), or the store fails when the cached token is read or the lock of the exchange is written ([SessionStoreWriteFailed](#sessionstorewritefailed)). On a site without `refresh_every_route` also what `refresh` says, for the refresh before an exchange. An issuer that answers and refuses is a 403, `session_checks_total{outcome="deny",reason="exchange_refused"}`, and has no alert: it is also how a person without the right to an API is refused |
+| `refresh` | The refresh of the sign-in, on a site with `refresh_every_route`: the issuer does not answer or refuses the client, the client assertion cannot be signed (then as for `identity`), or the store does not take the lock of the refresh |
 | `bearer` | The issuer's keys cannot be read, to verify a bearer token |
 | `policy` | The site's policy document cannot be evaluated |
 
@@ -288,15 +289,30 @@ Critical. For 5 minutes more than `monitoring.rules.unavailablePercent` of a sit
 
 Critical. The CronJob of `mint` has had no successful run for `monitoring.rules.mint.maxAgeHours`, or kube-state-metrics has no series of it. Pairs are made a day ahead, so the last ones end between 23 and 47 hours after the last successful run: with the default of 6 hours, there are at least 16 hours left. After that sign-in and every request that needs a signature fail, and a server that restarts does not start.
 
-Read the log of the last Job: a line `failed site=... purpose=...` names the ring and the error. See also whether the CronJob is suspended. After the repair run `mint` by hand, as in [When the first mint has failed](#when-the-first-mint-has-failed). The alert ends with the next successful run **of the CronJob**, not with that Job.
+Read the log of the last Job: a line `failed site=... purpose=...` names the ring and the error. After the repair run `mint` by hand, as in [When the first mint has failed](#when-the-first-mint-has-failed). **The success of that Job ends the alert, also when the CronJob itself is still suspended or broken**: a Job made from a CronJob counts as its run. So look at the CronJob too: that it is not suspended (`kubectl -n session get cronjob session-mint`), and that its next run by the schedule succeeds. Otherwise the alert comes back only after `maxAgeHours`.
 
 ### SessionAuditDropped
 
-Critical. The audit transport did not accept a record. It is lost: session does not send it again. A sign-in completes only after its record is accepted, so while the transport takes nothing, nobody can sign in. Look at the transport (the NATS stream and its credentials, the queue, or the socket's driver). The next record that gets through carries the number lost since the process started.
+Critical. session could not send at least one audit record in the last 15 minutes, and does not send it again. What that means depends on the record:
+
+- The record of a sign-in: the sign-in was refused with 503, so nothing happened without a record. While no record can be sent, nobody can sign in.
+- Any other record, such as of a logout or a refused request: what it is about has happened, and the record is lost. The next record of this kind that gets through carries the number of those lost since the process started.
+
+Look at the transport (the NATS stream and its credentials, the queue, or the socket's driver), and at the sealing key (`keys.wrapping`): without it the pseudonym in the record cannot be made. A single one can also be a caller that went away while its record was sent.
 
 ### SessionStoreWriteFailed
 
-Warning. The store answers the check's reads, and refuses or loses its writes, for 15 minutes. Look at the store's capacity and at the right of the server's identity to write. Until it is repaired, people are signed out at the site's `idle` limit although they are active, and tokens are exchanged again for every request.
+Critical. For 15 minutes the store has answered the check's reads, and more than 2% of the checks, refused requests not counted, have failed to write to it. Look at the store's capacity and at the right of the server's identity to write.
+
+When the store refuses every write:
+
+- Nobody can sign in, and a logout is answered 503 and does not end the session.
+- A route with `mode: exchange` answers 503 with the reason `exchange` as soon as the cached token ends, because the lock of an exchange is a write. The refresh of `refresh_every_route` needs that lock too (`refresh`).
+- People who are signed in are signed out at the site's `idle` limit although they are active. Until then their requests to the other routes pass, and so do public routes.
+
+When only the write of an exchanged token fails, requests pass, and the token is exchanged again for every request.
+
+**The alert can end without a repair**: when the last session has ended, no check writes any more. Check that a sign-in works. The alert needs 3 failures in 10 minutes, so on a site with fewer it does not fire. A caller that goes away during the write counts as a failure too; the 2% are there for that.
 
 ### SessionLogoutRevocationFailed
 
@@ -304,7 +320,7 @@ Warning. More than 2 logouts in 6 hours could not revoke the refresh token at th
 
 ### SessionItemsSkipped
 
-Warning. A server left out items of the store. The WARN line `item skipped` names each: the site, the purpose, and the kid or the generation. [After the move](key-rotation.md#moving-to-proven-wraps-and-entries) says which kids are expected and what to do with the others. An installation that has moved sets `monitoring.rules.skippedRingEntries` to their number, for the site that has the most, and lowers it as they go; an installation that started on the defaults leaves it at 0. Skipped wraps (`kind="wrap"`) are never expected. A server that has just started is watched from about an hour after its start.
+Warning. A server left out items of the store. The WARN line `item skipped` names each: the site, the purpose, and the kid or the generation. [After the move](key-rotation.md#moving-to-proven-wraps-and-entries) says which kids are expected and what to do with the others. An installation that has moved sets `monitoring.rules.skippedRingEntries` to their number, for the site that has the most, and lowers it as they go; an installation that started on the defaults leaves it at 0. Skipped wraps (`kind="wrap"`) are never expected. A server counts a skipped ring entry once an hour and a skipped wrap up to 4 times an hour, so for wraps the number in the alert is higher than the number of wraps. A server that has just started is watched from about an hour after its start.
 
 ### SessionMoveUnfinished
 

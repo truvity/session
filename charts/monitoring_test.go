@@ -1,16 +1,22 @@
 package charts_test
 
 import (
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
 	"github.com/truvity/session/charts"
+	"github.com/truvity/session/core"
+	"github.com/truvity/session/internal/sealer/sealertest"
+	"github.com/truvity/session/internal/sites"
+	"github.com/truvity/session/internal/storetest"
 )
 
 // objects are the documents of a render of one kind.
@@ -36,6 +42,7 @@ func TestTheAlerts(t *testing.T) {
 	for file, args := range map[string][]string{
 		"tests.yaml":          nil,
 		"after-the-move.yaml": {"--set", "monitoring.rules.skippedRingEntries=3"},
+		"ten-percent.yaml":    {"--set", "monitoring.rules.unavailablePercent=10,monitoring.rules.job=scrape: session"},
 	} {
 		t.Run(file, func(t *testing.T) {
 			dir := rules(t, args...)
@@ -131,29 +138,77 @@ func TestEveryAlertHasItsRunbook(t *testing.T) {
 	}
 }
 
-// Every series of session that an alert reads is one that the service writes: the names are in the source of /metrics.
+// Every series of session that an alert reads is one that the service writes, with the label values that the alert names: a real
+// core answers one check of each outcome, and its /metrics has them.
 func TestTheAlertsReadWhatTheServiceWrites(t *testing.T) {
-	var source strings.Builder
-	for _, name := range []string{"core/metrics.go", "internal/sites/sites.go"} {
-		b, err := os.ReadFile(filepath.Join("..", filepath.FromSlash(name)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		source.Write(b)
-	}
+	written := metrics(t)
 	b, err := os.ReadFile(filepath.Join(rules(t), "rules.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	names := regexp.MustCompile(`\bsession_[a-z_]+`).FindAllString(string(b), -1)
-	if len(names) == 0 {
+	read := regexp.MustCompile(`\b(session_[a-z_]+)\{([^}]*)\}`).FindAllStringSubmatch(string(b), -1)
+	if len(read) == 0 {
 		t.Fatal("no series")
 	}
-	for _, name := range names {
-		if !regexp.MustCompile(`\b` + name + `\b`).MatchString(source.String()) {
-			t.Errorf("an alert reads %s, which /metrics does not have", name)
+	for _, r := range read {
+		if !strings.Contains(written, "\n"+r[1]+"{") && !strings.Contains(written, "\n"+r[1]+" ") {
+			t.Errorf("an alert reads %s, which /metrics does not have", r[1])
+		}
+		// A value that an alert leaves out (!=) must exist too, or it leaves out nothing.
+		for _, m := range regexp.MustCompile(`(\w+)!?=("[^"]*")`).FindAllStringSubmatch(r[2], -1) {
+			if m[1] == "namespace" || m[1] == "job" {
+				continue // the scrape sets them
+			}
+			if !regexp.MustCompile(`(?m)^` + r[1] + `\{[^}]*\b` + m[1] + `=` + m[2]).MatchString(written) {
+				t.Errorf("an alert reads %s with %s=%s, which /metrics does not have", r[1], m[1], m[2])
+			}
 		}
 	}
+	for _, label := range []string{"site", "reason", "kind"} {
+		if !strings.Contains(written, label+`="`) {
+			t.Errorf("the alerts group by %s, which /metrics does not have", label)
+		}
+	}
+}
+
+// metrics is the /metrics of one site after a check that passes, one that is refused, and one while the store is down.
+func metrics(t *testing.T) string {
+	t.Helper()
+	store := storetest.New(time.Now)
+	items, stop := store.Client()
+	t.Cleanup(stop)
+	c, err := core.New(core.Options{
+		Rules: core.Rules{Site: "docs", Host: "docs.example.test", Routes: []core.Route{
+			{Prefix: "/assets/", Mode: core.ModePublic},
+			{Prefix: "/", Mode: core.ModeSession},
+		}},
+		Items: items,
+		Seal:  sealertest.New(t),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	table, err := sites.New([]*sites.Site{{Name: "docs", Host: "docs.example.test", Core: c}}, sites.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(path string, want core.Outcome) {
+		t.Helper()
+		r := core.Request{Method: http.MethodGet, Host: "docs.example.test", Path: path, Header: http.Header{"Cookie": {c.CookieName() + "=" + core.NewID()}}}
+		if d := table.Check(t.Context(), r); d.Outcome != want {
+			t.Fatalf("%s: outcome %v, want %v (%s)", path, d.Outcome, want, d.Reason)
+		}
+	}
+	check("/assets/logo.svg", core.Allow)
+	check("/api/x", core.Deny)
+	store.Down.Store(true)
+	check("/api/x", core.Unavailable)
+	var b strings.Builder
+	if err := table.WriteMetrics(&b); err != nil {
+		t.Fatal(err)
+	}
+
+	return b.String()
 }
 
 // The scrape reaches the pods and gets through the NetworkPolicy: the PodMonitor names a port of the server's container and
@@ -232,16 +287,24 @@ func TestTheMonitoringSwitches(t *testing.T) {
 	if err != nil || strings.Contains(out, "kube_cronjob") {
 		t.Errorf("the alert on mint is not off: %v", err)
 	}
-	for want, args := range map[string][]string{
-		"networkPolicy.metricsFrom is required": {"--set", "monitoring.podMonitor.enabled=true"},
-		"monitoring.rules.enabled needs":        {"--set", "monitoring.rules.enabled=true"},
-		"/monitoring/rules/mint/maxAgeHours":    {"--set", "monitoring.rules.mint.maxAgeHours=23"},
-		"/monitoring/podMonitor/interval":       {"--set", "monitoring.podMonitor.interval=often"},
-		"/monitoring/rules/unavailablePercent":  {"--set", "monitoring.rules.unavailablePercent=100"},
+	for _, c := range []struct{ values, set, want string }{
+		{"dynamodb", "monitoring.podMonitor.enabled=true", "networkPolicy.metricsFrom is required"},
+		{"dynamodb", "monitoring.rules.enabled=true", "monitoring.rules.enabled needs"},
+		{"dynamodb", "monitoring.rules.mint.maxAgeHours=23", "/monitoring/rules/mint/maxAgeHours"},
+		{"dynamodb", "monitoring.podMonitor.interval=often", "/monitoring/podMonitor/interval"},
+		{"dynamodb", "monitoring.podMonitor.interval=0s", "/monitoring/podMonitor/interval"},
+		{"dynamodb", "monitoring.rules.unavailablePercent=100", "/monitoring/rules/unavailablePercent"},
+		{"monitoring", "monitoring.podMonitor.interval=5m", "monitoring.podMonitor.interval must be 1m or less"},
+		{"monitoring", "monitoring.podMonitor.interval=61s", "monitoring.podMonitor.interval must be 1m or less"},
 	} {
-		out, err := render(t, "dynamodb", append([]string{"--set", "images.session.digest=" + digest}, args...)...)
-		if err == nil || !strings.Contains(out, want) {
-			t.Errorf("%v: want a refusal with %q: %v\n%s", args, want, err, out)
+		out, err := render(t, c.values, "--set", "images.session.digest="+digest, "--set", c.set)
+		if err == nil || !strings.Contains(out, c.want) {
+			t.Errorf("%s: want a refusal with %q: %v\n%s", c.set, c.want, err, out)
+		}
+	}
+	for _, set := range []string{"monitoring.podMonitor.interval=1m", "monitoring.podMonitor.interval=", "monitoring.podMonitor.interval=5m,monitoring.rules.enabled=false"} {
+		if out, err := render(t, "monitoring", "--set", "images.session.digest="+digest, "--set", set); err != nil {
+			t.Errorf("%s is refused: %v\n%s", set, err, out)
 		}
 	}
 }
