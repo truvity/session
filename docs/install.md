@@ -82,6 +82,8 @@ The process is hardened as in a real installation (above).
 
 `--admin` listens on loopback only unless you set it. A probe or a scraper that comes from outside the pod needs `--admin :9090`. `/healthz` answers 200 while at least one site is served; with several sites, watch `session_site_up` for each.
 
+`/healthz` does not answer before the start is complete, and a start can wait up to 2 minutes for its key store ([key-rotation.md](key-rotation.md#when-the-key-store-is-not-available)). In manifests of your own, give the container a startup probe that allows at least 145 seconds, as the chart's does (every 5 seconds, 30 failures). That is enough in the ordinary case and no bound: slow reads of the policy or of the issuers come on top, and then the kubelet restarts the service, which begins its wait again. Allow more with many sites or slow issuers. A liveness probe alone would restart the service each time it waits.
+
 Only the proxy should reach the check listeners. Only the proxy should reach the app: a caller that reaches the app directly is not checked.
 
 ### Register the client at the issuer

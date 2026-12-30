@@ -80,6 +80,8 @@ type app struct {
 	erase string
 	// auditOut is where the lines driver (--audit-stdout) writes; os.Stdout when nil.
 	auditOut io.Writer
+	// start is the wait for a key store that is not available while `session serve` starts (startwait.go); nil in every other command.
+	start *startWait
 }
 
 // siteRead is a site file as openInstallation read it: the document, or the reason it could not be read.
@@ -123,9 +125,14 @@ func (a *app) close() {
 
 // build starts the installation: the drivers it shares, then each site on its own (decision 0039, D4). A site that fails any step
 // is not served: its host answers 503, the reason is logged and session_site_up{site} is 0. The start fails only when no site can
-// be served. With serve false (the authorizer) the sites have no sign-in handler.
+// be served, or when the key store stays away for as long as a start waits for it: then no site starts without its keys (decision
+// 0070). With serve false (the authorizer) the sites have no sign-in handler, and nothing waits.
 func build(ctx context.Context, f serveFlags, serve bool) (*app, error) {
 	a := &app{f: f}
+	if serve {
+		a.start = newStartWait(f.harden.Place.Lambda())
+	}
+	defer a.start.done()
 	ok := false
 	defer func() {
 		if !ok {
@@ -144,7 +151,10 @@ func build(ctx context.Context, f serveFlags, serve bool) (*app, error) {
 	}
 	var list []*sites.Site
 	for _, name := range a.names {
-		sa, st := a.loadSite(ctx, name, serve)
+		sa, st, err := a.startSite(ctx, name, serve)
+		if err != nil {
+			return nil, err
+		}
 		if sa != nil {
 			a.sites = append(a.sites, sa)
 		}
@@ -331,7 +341,7 @@ func (a *app) openInstallation(ctx context.Context) error {
 		return err
 	}
 	if !a.minter {
-		a.routed = logRefusedOpens(a.routed)
+		a.routed = a.start.over(logRefusedOpens(a.routed))
 	}
 	return a.readOverlap(ctx, overlap)
 }
@@ -386,7 +396,13 @@ func (a *app) readOverlap(ctx context.Context, keys []overlapKey) error {
 		if a.minter {
 			continue
 		}
-		res, err := a.routed.PublicKey(ctx, connect.NewRequest(&keyv1alpha1.PublicKeyRequest{Purpose: o.name}))
+		var res *connect.Response[keyv1alpha1.PublicKeyResponse]
+		var err error
+		if ended := a.start.do(ctx, o.site, func() {
+			res, err = a.routed.PublicKey(ctx, connect.NewRequest(&keyv1alpha1.PublicKeyRequest{Purpose: o.name}))
+		}); ended != nil {
+			return ended
+		}
 		if err != nil {
 			return fmt.Errorf("--overlap-key %s/%s: %w", o.site, o.purpose, err)
 		}
@@ -540,7 +556,9 @@ func (a *app) openSigning(ctx context.Context, s *siteApp, bundle string) (*sign
 	}
 	// The seal block keeps its wraps in session's store under <site>/seal/ and signs for the anchor purpose's token block, if any. The
 	// wrapped pairs have a seal block of their own, which holds the installation of the root's encryption context. The changes of the
-	// rings are audited once the emitter exists (audit.KeyRing).
+	// rings are audited once the emitter exists (audit.KeyRing), which needs the data seal block and nothing after it: it is made before
+	// the wrapped rings are opened, so that a change of one ring is on record also when the next key, or the next ring, fails the load.
+	// The next load finds that ring changed and reports nothing.
 	kr := audit.NewKeyRing(s.name)
 	if err := a.refuseEarlierData(ctx, s.name); err != nil {
 		return nil, err
@@ -553,16 +571,6 @@ func (a *app) openSigning(ctx context.Context, s *siteApp, bundle string) (*sign
 		return nil, a.ringHint(err)
 	}
 	s.closers = append(s.closers, sb.Stop)
-	if err := a.firstProvenKey(ctx, sb); err != nil {
-		return nil, err
-	}
-	wb, err := sealer.OpenWrapped(ctx, sealer.WrappedOptions{Keys: a.routed, Items: a.store.Items, Site: s.name, LocalInstallation: a.installation,
-		Installation: a.f.rootInstallation, Purposes: wrappedPurposes, Observe: observe, Entries: a.f.ringEntries(), Revoked: a.f.revokedKids,
-		SealObserve: sealFacts(s.name, s.site), Clock: a.f.clock})
-	if err != nil {
-		return nil, a.ringHint(err)
-	}
-	s.closers = append(s.closers, wb.Stop)
 	if err := a.openTransport(); err != nil {
 		return nil, err
 	}
@@ -574,6 +582,16 @@ func (a *app) openSigning(ctx context.Context, s *siteApp, bundle string) (*sign
 	kr.Attach(auditor)
 	// The records of the changes go out in the background: the closers wait for them before the transport stops.
 	s.closers = append(s.closers, kr.Wait)
+	if err := a.firstProvenKey(ctx, sb); err != nil {
+		return nil, err
+	}
+	wb, err := sealer.OpenWrapped(ctx, sealer.WrappedOptions{Keys: a.routed, Items: a.store.Items, Site: s.name, LocalInstallation: a.installation,
+		Installation: a.f.rootInstallation, Purposes: wrappedPurposes, Observe: observe, Entries: a.f.ringEntries(), Revoked: a.f.revokedKids,
+		SealObserve: sealFacts(s.name, s.site), Clock: a.f.clock})
+	if err != nil {
+		return nil, a.ringHint(err)
+	}
+	s.closers = append(s.closers, wb.Stop)
 	g := &signing{blocks: sb, wrapped: wb, auditor: auditor, keyRing: kr, identityHeader: wb.Tokens}
 	if login {
 		g.clientAssertion = wb.Tokens

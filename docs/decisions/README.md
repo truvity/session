@@ -70,6 +70,7 @@ Each record stands alone: status and date, context, decision, consequences and r
 | [0066](0066-on-lambda-the-one-refused-hardening-step-may-be-accepted.md) | On AWS Lambda, the one hardening step that Lambda refuses is accepted only with `--allow-memory-read-by-same-user`, off by default; every extension of the function can then read the process; amends 0052 (proposed) |
 | [0067](0067-goreleaser-ko-and-a-chart.md) | Images by GoReleaser and ko, and a Helm chart `charts/session`, released through the shared workflow; supersedes the build of 0028 and, of 0025, the approval of each tag; releases by the release bot (proposed) |
 | [0068](0068-atoom-0.38.0-and-the-stages-of-the-move.md) | atoom 0.38.0, a security fix: the flags `--wraps`, `--entries` and `--revoked-kid`, strict by default, and the three stages in which an installation with data moves (proposed) |
+| [0070](0070-a-start-waits-for-a-key-store-that-is-temporarily-not-available.md) | A start of `session serve` waits up to 2 minutes for a key store that is temporarily not available, and no site starts without its keys; a refusal is final at once; `mint` and AWS Lambda do not wait; amends D4 of 0039 (proposed) |
 
 ## How the records are kept
 
