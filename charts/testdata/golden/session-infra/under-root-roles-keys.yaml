@@ -115,6 +115,11 @@ spec:
               "ForAnyValue:StringEquals": {
                 "kms:ResourceAliases": "alias/session/docs/root"
               },
+              "Null": {
+                "kms:EncryptionContext:generation": "false",
+                "kms:EncryptionContext:purpose": "false",
+                "kms:EncryptionContext:scope": "false"
+              },
               "StringEquals": {
                 "kms:EncryptionContext:domain": "seal",
                 "kms:EncryptionContext:installation": "devel/example-session-internal"
