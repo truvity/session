@@ -6,16 +6,20 @@ package main
 // data key names: a process with another string makes a data key that no other process can open. So a site of a store under the
 // root has a marker, <site>/data-keys, whose value names the mode and that string:
 //
-//   - under-root: every process reads the marker and refuses a value that is not its own. `serve`, the authorizer and `ring` also
-//     look for wraps in the site and, with none there, write the marker with a create-if-absent write, before anything of theirs
-//     can make a data key. `mint` writes nothing: it may not query, and it must not claim a store that holds wraps.
-//   - wrapped: every process reads the marker once for each site, refuses any that is there, and writes nothing.
+//   - under-root, `serve` and the authorizer: before any block is opened they look at every site (the marker, and wraps), and
+//     with all looked at and nothing against them write the marker of each with a create-if-absent write. Anything else ends the
+//     whole start. They are the only processes that write it.
+//   - under-root, `ring` and `mint`: they read the marker and refuse another installation, which ends the run. `ring` also
+//     refuses a site without one: a command that looks must not take a store. `mint` goes on there, since it runs before the
+//     first start.
+//   - wrapped, every process: a site that has a marker is not opened, and the other sites go on. Nothing is written.
 
 import (
 	"context"
 	"errors"
 	"fmt"
 	"strings"
+	"unicode"
 
 	"connectrpc.com/connect"
 
@@ -74,60 +78,83 @@ const switchHint = `or empty the store to switch (docs/key-rotation.md, "Where t
 // markerValue is what the marker of an installation under the root holds: the mode and --root-installation, which has no space.
 func (f serveFlags) markerValue() string { return dataKeysUnderRoot + " " + f.rootInstallation }
 
-// guardDataKeys checks every site of the installation before anything is made or written: a start with the wrong flags must not
-// leave a marker in one site before it finds the data of another, which would stop the processes that run with the right ones.
-// The error is a mismatch, which ends the whole start. A look that fails for another reason is the site's own (checkDataKeys runs
-// again when the site loads), and then no marker is written here.
-func (a *app) guardDataKeys(ctx context.Context) error {
-	looked := true
-	for _, name := range a.names {
-		switch err := a.lookDataKeys(ctx, name); {
-		case errors.Is(err, errOtherDataKeys):
-			return err
-		case err != nil:
-			looked = false
+// maxShownValue is how much of a stored value a message repeats, in bytes.
+const maxShownValue = 200
+
+// shownValue is a stored value as a message may repeat it: without control characters and no longer than maxShownValue.
+func shownValue(v string) string {
+	v = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
 		}
+		return r
+	}, strings.ToValidUTF8(v, ""))
+	if len(v) > maxShownValue {
+		v = strings.ToValidUTF8(v[:maxShownValue], "")
 	}
-	if !looked {
+	return v
+}
+
+// guardDataKeys is the guard of `serve` and the authorizer under the root; wrapped data keys are checked site by site
+// (checkDataKeys). Every site is looked at before any marker is written: a start with the wrong flags must not leave a marker in
+// one site before it finds the data of another, which would stop the processes that run with the right ones. Any failure, also of
+// a look or of a write, ends the whole start.
+func (a *app) guardDataKeys(ctx context.Context) error {
+	if !a.f.underRoot() {
 		return nil
 	}
 	for _, name := range a.names {
-		// Another process may have claimed the site since the look, with other flags. A failed write is the site's own.
-		if err := a.claimDataKeys(ctx, name); errors.Is(err, errOtherDataKeys) {
+		if err := a.checkDataKeys(ctx, name); err != nil {
+			return err
+		}
+		if err := a.refuseWraps(ctx, name); err != nil {
+			return err
+		}
+	}
+	for _, name := range a.names {
+		if err := a.claimDataKeys(ctx, name); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// checkDataKeys looks at one site and claims it, once each in a process.
-func (a *app) checkDataKeys(ctx context.Context, site string) error {
-	if err := a.lookDataKeys(ctx, site); err != nil {
-		return err
+// readRootMarkers is the guard of `ring` and `mint` under the root: it reads the markers of the sites and writes nothing. Both may
+// run where the store cannot be listed.
+func (a *app) readRootMarkers(ctx context.Context, names []string) error {
+	if !a.f.underRoot() {
+		return nil
 	}
-	return a.claimDataKeys(ctx, site)
+	for _, name := range names {
+		if err := a.checkDataKeys(ctx, name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-// lookDataKeys reads what says how the site's store was written, and refuses one that does not fit the flags. It writes nothing.
-func (a *app) lookDataKeys(ctx context.Context, site string) error {
+// requireMarkers refuses, under the root, a site that no server has taken yet.
+func (a *app) requireMarkers(names []string) error {
+	if !a.f.underRoot() {
+		return nil
+	}
+	for _, name := range names {
+		if !a.dataKeysMarked[name] {
+			return fmt.Errorf("site %q: the store has no item %s: start serve first, with the same --data-keys under-root and "+
+				"--root-installation", name, offboard.DataKeysMarker(name))
+		}
+	}
+	return nil
+}
+
+// checkDataKeys reads the site's marker, once in a process, and refuses one that does not fit the flags. It writes nothing. No
+// marker is no refusal; one that fits is remembered, so that it is not written.
+func (a *app) checkDataKeys(ctx context.Context, site string) error {
 	if a.dataKeysLooked[site] {
 		return nil
 	}
 	if err := a.readDataKeysMarker(ctx, site); err != nil {
 		return err
-	}
-	// The minter has no right to query.
-	if a.f.underRoot() && !a.minter {
-		for _, prefix := range []string{sealer.SealPrefix(site) + "wrap/", sealer.SealPrefix(site) + "wrap2/", sealer.WrappedSealPrefix(site) + "wrap2/"} {
-			res, err := a.store.Items.Query(ctx, connect.NewRequest(&storev1.QueryRequest{Prefix: []byte(prefix), PageSize: 1, Linearizable: true}))
-			if err != nil {
-				return fmt.Errorf("data keys: list %s: %w", prefix, err)
-			}
-			if len(res.Msg.GetItems()) > 0 {
-				return fmt.Errorf("site %q: %w: the store holds wrapped data keys (items under %s) and this process runs with "+
-					"--data-keys under-root: give --data-keys wrapped, %s", site, errOtherDataKeys, prefix, switchHint)
-			}
-		}
 	}
 	if a.dataKeysLooked == nil {
 		a.dataKeysLooked = map[string]bool{}
@@ -136,11 +163,39 @@ func (a *app) lookDataKeys(ctx context.Context, site string) error {
 	return nil
 }
 
-// readDataKeysMarker reads the site's marker. None is no refusal. One that is there and fits is remembered, so that it is not
-// written.
+// dataKeysDeadline bounds one store call of the guard, so that a store that never answers ends the look.
+func dataKeysDeadline(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, startClock.callTimeout)
+}
+
+// refuseWraps refuses, under the root, a site that holds wrapped data keys.
+func (a *app) refuseWraps(ctx context.Context, site string) error {
+	for _, prefix := range []string{sealer.SealPrefix(site) + "wrap/", sealer.SealPrefix(site) + "wrap2/", sealer.WrappedSealPrefix(site) + "wrap2/"} {
+		bounded, cancel := dataKeysDeadline(ctx)
+		res, err := a.store.Items.Query(bounded, connect.NewRequest(&storev1.QueryRequest{Prefix: []byte(prefix), PageSize: 1, Linearizable: true}))
+		cancel()
+		switch {
+		case err != nil:
+			return fmt.Errorf("data keys: list %s: %w", prefix, err)
+		case len(res.Msg.GetItems()) == 0:
+		case a.dataKeysMarked[site]:
+			return fmt.Errorf("site %q: %w: the store has the item %s and also holds wrapped data keys (items under %s): an older version "+
+				"of session, or a process with --data-keys wrapped, has written to it: stop every process of the installation and empty "+
+				`the store (docs/key-rotation.md, "Where the data keys lie")`, site, errOtherDataKeys, offboard.DataKeysMarker(site), prefix)
+		default:
+			return fmt.Errorf("site %q: %w: the store holds wrapped data keys (items under %s) and this process runs with "+
+				"--data-keys under-root: give --data-keys wrapped, %s", site, errOtherDataKeys, prefix, switchHint)
+		}
+	}
+	return nil
+}
+
+// readDataKeysMarker reads the site's marker. None is no refusal.
 func (a *app) readDataKeysMarker(ctx context.Context, site string) error {
 	key := offboard.DataKeysMarker(site)
-	res, err := a.store.Items.Get(ctx, connect.NewRequest(&storev1.ItemGetRequest{Key: []byte(key), Linearizable: true}))
+	bounded, cancel := dataKeysDeadline(ctx)
+	defer cancel()
+	res, err := a.store.Items.Get(bounded, connect.NewRequest(&storev1.ItemGetRequest{Key: []byte(key), Linearizable: true}))
 	switch {
 	case connect.CodeOf(err) == connect.CodeNotFound:
 		return nil
@@ -154,13 +209,14 @@ func (a *app) readDataKeysMarker(ctx context.Context, site string) error {
 	}
 	installation, ok := strings.CutPrefix(value, dataKeysUnderRoot+" ")
 	if !ok || installation == "" || strings.ContainsFunc(installation, func(r rune) bool { return r < 0x21 || r > 0x7e }) {
-		return fmt.Errorf("site %q: %w: the item %s holds %.200q, which this version of session cannot read: run the version that "+
-			"wrote it, %s", site, errOtherDataKeys, key, value, switchHint)
+		return fmt.Errorf("site %q: %w: the item %s holds %q, which this version of session cannot read: run the version that "+
+			"wrote it, %s", site, errOtherDataKeys, key, shownValue(value), switchHint)
 	}
 	if installation != a.f.rootInstallation {
 		return fmt.Errorf("site %q: %w: the data keys of the store are under the root installation %q (the item %s) and this process "+
-			"runs with --root-installation %q: give the same on every process of the installation, %s", site, errOtherDataKeys,
-			installation, key, a.f.rootInstallation, switchHint)
+			"runs with --root-installation %q: give the same on every process of the installation; if it is the item that is wrong, "+
+			`stop every process of the installation and empty the store (docs/key-rotation.md, "Where the data keys lie")`,
+			site, errOtherDataKeys, shownValue(installation), key, a.f.rootInstallation)
 	}
 	if a.dataKeysMarked == nil {
 		a.dataKeysMarked = map[string]bool{}
@@ -169,14 +225,16 @@ func (a *app) readDataKeysMarker(ctx context.Context, site string) error {
 	return nil
 }
 
-// claimDataKeys writes the marker of a site under the root, unless it is there. Only a process that looked for wraps writes it, so
-// never the minter.
+// claimDataKeys writes the marker of a site under the root, unless it is there. Only guardDataKeys calls it, after it has looked
+// at every site.
 func (a *app) claimDataKeys(ctx context.Context, site string) error {
-	if !a.f.underRoot() || a.minter || a.dataKeysMarked[site] {
+	if a.dataKeysMarked[site] {
 		return nil
 	}
 	key := []byte(offboard.DataKeysMarker(site))
-	_, err := a.store.Items.Transact(ctx, connect.NewRequest(&storev1.TransactRequest{
+	bounded, cancel := dataKeysDeadline(ctx)
+	defer cancel()
+	_, err := a.store.Items.Transact(bounded, connect.NewRequest(&storev1.TransactRequest{
 		Conditions: []*storev1.Condition{{Key: key, Expect: &storev1.Condition_Absent{Absent: true}}},
 		Puts:       []*storev1.Put{{Key: key, Value: []byte(a.f.markerValue())}}}))
 	switch {

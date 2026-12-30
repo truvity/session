@@ -91,13 +91,17 @@ func runMint(ctx context.Context, f serveFlags, w io.Writer) error {
 	if err := a.openInstallation(ctx); err != nil {
 		return err
 	}
-	// A store of the other mode of --data-keys ends the run before any pair is made (decision 0073).
-	if err := a.guardDataKeys(ctx); err != nil {
+	// Under the root, a marker of another installation ends the run before any pair is made (decision 0073). Wrapped, a site
+	// with a marker fails on its own (mintSite).
+	if err := a.readRootMarkers(ctx, a.names); err != nil {
 		return err
 	}
 	var failed []error
 	for _, name := range a.names {
 		if err := a.mintSite(ctx, name, w); err != nil {
+			if errors.Is(err, errOtherDataKeys) {
+				slog.Error("site not minted for", "site", name, "error", err.Error())
+			}
 			failed = append(failed, fmt.Errorf("site %s: %w", name, err))
 		}
 	}
