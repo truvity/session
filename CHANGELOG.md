@@ -3,7 +3,7 @@
 What changed in session, newest first. What is built and what is not is in the
 [design](docs/design.md#16-status-and-next-steps).
 
-## Unreleased
+## v0.14.1
 
 - An example of the chart with the root key at a self-hosted key service, [examples/kubernetes/key-service](examples/kubernetes/README.md#a-key-service), **not production ready**, and a test of session with atoom's driver against a stand-in of such a service (`just test-key-service`). No chart or code changes. Not breaking.
 - The Lambda authorizer before a first run on AWS ([decision 0075](docs/decisions/0075-the-authorizer-on-lambda-before-a-first-run.md), proposed; [docs/lambda.md](docs/lambda.md)). Not proven on AWS Lambda. Not breaking; no new flag, key or right. What a deployment may notice:
