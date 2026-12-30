@@ -144,7 +144,7 @@ func TestEveryAlertHasItsRunbook(t *testing.T) {
 			if !regexp.MustCompile(entry).Match(doc) {
 				t.Errorf("docs/install.md has no section %s that links its runbook", r.Alert)
 			}
-			page, err := os.ReadFile(filepath.Join(alertPages, name+".md"))
+			page, err := os.ReadFile(filepath.Join(alertPages, name+".md")) //nolint:gosec // a committed file of this repository
 			if err != nil {
 				t.Errorf("%s: %v", r.Alert, err)
 				continue
@@ -190,15 +190,15 @@ func TestRunbooksAreOfTheRelease(t *testing.T) {
 				t.Fatal(err)
 			}
 			path := filepath.Join(dir, "session", "Chart.yaml")
-			b, err := os.ReadFile(path)
+			b, err := os.ReadFile(path) //nolint:gosec // a temporary directory of this test
 			if err != nil {
 				t.Fatal(err)
 			}
 			b = regexp.MustCompile(`(?m)^version: .*$`).ReplaceAll(b, []byte("version: "+version))
-			if err := os.WriteFile(path, b, 0o600); err != nil {
+			if err := os.WriteFile(path, b, 0o600); err != nil { //nolint:gosec // G703: a temporary directory of this test
 				t.Fatal(err)
 			}
-			out, err := exec.Command("helm", "template", "session", filepath.Join(dir, "session"), "--namespace", "session",
+			out, err := exec.Command("helm", "template", "session", filepath.Join(dir, "session"), "--namespace", "session", //nolint:gosec // the arguments are this test's own
 				"--set", "images.session.digest="+digest, "--values", filepath.Join("testdata", "monitoring.yaml")).CombinedOutput()
 			if err != nil {
 				t.Fatalf("helm template: %v\n%s", err, out)
