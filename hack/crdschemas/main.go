@@ -23,14 +23,14 @@ import (
 )
 
 const (
-	dir = "charts/testdata/crds"
-	ack = "https://raw.githubusercontent.com/aws-controllers-k8s/"
+	dir                = "charts/testdata/crds"
+	prometheusOperator = "https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/v0.96.0/"
 )
 
 var pins = []struct{ url, sha256, version string }{
-	{"https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/v0.96.0/example/prometheus-operator-crd/monitoring.coreos.com_podmonitors.yaml", "c5c36f8972d1a4e61a1c24394c401fbb2b872698e7630268aff3dae9a303a86c", "v1"},
-	{"https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/v0.96.0/example/prometheus-operator-crd/monitoring.coreos.com_prometheusrules.yaml", "775f47be1659f21f355b356c118a077ea10802eecb766991d02affdf6d5cc8ef", "v1"},
-	{ack + "kms-controller/v1.9.0/LICENSE", "09e8a9bcec8067104652c168685ab0931e7868f9c8284b66f5ae6edae5f1130b", ""},
+	{prometheusOperator + "example/prometheus-operator-crd/monitoring.coreos.com_podmonitors.yaml", "c5c36f8972d1a4e61a1c24394c401fbb2b872698e7630268aff3dae9a303a86c", "v1"},
+	{prometheusOperator + "example/prometheus-operator-crd/monitoring.coreos.com_prometheusrules.yaml", "775f47be1659f21f355b356c118a077ea10802eecb766991d02affdf6d5cc8ef", "v1"},
+	{prometheusOperator + "LICENSE", "d944a57b4a9807adbf98cf93ebe7b30e70b43d4742dda15640b86d099a7f65f3", ""},
 }
 
 type definition struct {
