@@ -1,6 +1,9 @@
 package audit
 
 import (
+	"bytes"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 )
@@ -32,6 +35,41 @@ func TestTheFirstAttemptsFitInABestEffortRecord(t *testing.T) {
 	}
 	if len(seen) < 100 {
 		t.Errorf("the waits are not spread: %d of 300 differ", len(seen))
+	}
+}
+
+// A connection that lasted has its two lines each time, two in one minute too. One that ends at once again and again has them once in a
+// minute, and the warning of a server that does not come back is followed by the line that it did.
+func TestShortLivedConnectionsDoNotFillTheLog(t *testing.T) {
+	var out bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	count := func(what string) int { return strings.Count(out.String(), what) }
+	l := newNATSLink(nil)
+	l.up(nil)
+	for range 2 {
+		l.began = time.Now().Add(-time.Hour)
+		l.down(nil, nil)
+		l.up(nil)
+	}
+	if e, b := count("NATS ended"), count("NATS is back"); e != 2 || b != 2 {
+		t.Errorf("two connections that lasted: %d lines of the end and %d of the return", e, b)
+	}
+	out.Reset()
+	for range 20 {
+		l.down(nil, nil)
+		l.up(nil)
+	}
+	if e, b := count("NATS ended"), count("NATS is back"); e != 1 || b != 1 {
+		t.Errorf("20 short-lived connections: %d lines of the end and %d of the return", e, b)
+	}
+	out.Reset()
+	l.down(nil, nil)
+	l.delay(2)
+	l.up(nil)
+	if w, b := count("NATS is not up"), count("NATS is back"); w != 1 || b != 1 {
+		t.Errorf("%d warnings and %d lines of the return after it", w, b)
 	}
 }
 

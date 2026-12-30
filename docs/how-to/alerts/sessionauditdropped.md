@@ -11,7 +11,9 @@ An **audit record** is what session sends for each security event: a sign-in, a 
 | The record of | What happened |
 | --- | --- |
 | A sign-in | The sign-in was refused with 503. Nothing happened without a record |
-| Anything else | It happened, and the record is lost. The next record that arrives carries the number lost since the process started. With `nats`, a record that is counted as lost while the connection was away can still arrive when it is back |
+| Anything else | It happened, and the record is lost. The next record that arrives carries the number lost since the process started |
+
+With `nats`, both kinds of record can still arrive when the connection is back: one that is counted as lost, and one that says that a sign-in succeeded although it was refused with 503. session keeps at most 8 MB of them while the connection is away. Beyond that, records fail at once and are gone.
 
 ## 2. Preconditions
 
@@ -69,8 +71,8 @@ Sample output:
 | --- | --- |
 | `an audit record is lost` | At most one a minute for each site and `event`. `records` is how many were lost since the last such line. `step` is `transport`, or `pseudonym` when the key store or the session store did not give the key for the person's pseudonym in time: then look there and not at the transport |
 | `the audit connection to NATS is not up, session goes on trying` | At most one a minute. `refused`: the server does not accept the credentials. `unreachable`: no connection, or no complete one |
-| `the audit connection to NATS ended, session connects again`, then `... is back` | Normal when `away_ms` is small. With `reason` `expired` the token of the connection had reached its end, which happens again and again where tokens are renewed |
-| `the NATS server reports a fault on the audit connection` | `permission`: the credentials may not publish to `audit.nats.subject`, or not receive the answer |
+| `the audit connection to NATS ended, session connects again`, then `... is back` | Normal when `away_ms` is small. With `reason` `expired` the token of the connection had reached its end, which happens again and again where tokens are renewed. Connections that last under 10 seconds have these lines at most once a minute |
+| `a fault on the audit connection to NATS` | At most one a minute for each `reason`. `permission`: the credentials may not publish to `audit.nats.subject`, or not receive the answer. `other`: any other fault, of the server or of session's own side, such as a write that failed. Look at the lines after it: when the connection comes back, there is nothing to do |
 | `the audit connection to NATS is closed for good` | session does not connect again. Restart this pod |
 
 These steps only read.
