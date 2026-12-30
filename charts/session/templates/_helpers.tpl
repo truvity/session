@@ -85,6 +85,61 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- if and $v.monitoring.podMonitor.enabled $v.networkPolicy.enabled (not $v.networkPolicy.metricsFrom) }}{{ fail "networkPolicy.metricsFrom is required with monitoring.podMonitor.enabled: the peers of your Prometheus, which the NetworkPolicy would keep from /metrics (or networkPolicy.enabled=false)" }}{{ end }}
 {{- if and $v.monitoring.rules.enabled (not (or $v.monitoring.podMonitor.enabled $v.monitoring.rules.job)) }}{{ fail "monitoring.rules.enabled needs monitoring.podMonitor.enabled, or monitoring.rules.job: the label job of the series that your own scrape makes" }}{{ end }}
 {{- if and $v.monitoring.rules.enabled $v.monitoring.podMonitor.enabled (not (regexMatch "^(|1m|60s|[1-5]?[0-9]s)$" ($v.monitoring.podMonitor.interval | default ""))) }}{{ fail "monitoring.podMonitor.interval must be 1m or less, in whole seconds, with monitoring.rules.enabled: the alerts read windows of 5 minutes" }}{{ end }}
+{{- $t := $v.telemetry }}
+{{- if $t.endpoint }}
+{{- $local := eq (include "session.telemetryLocal" .) "true" }}
+{{- if and (hasPrefix "http://" $t.endpoint) (not $t.allowPlainHttp) (not $local) }}{{ fail "telemetry.endpoint is http://: what is sent could be read on the network. Use https://, or telemetry.allowPlainHttp=true for a collector in the cluster" }}{{ end }}
+{{- if and $t.caSecret $t.caConfigMap }}{{ fail "one of telemetry.caSecret and telemetry.caConfigMap" }}{{ end }}
+{{- if and (hasPrefix "http://" $t.endpoint) (or $t.caSecret $t.caConfigMap) }}{{ fail "a CA in telemetry goes with an https:// endpoint" }}{{ end }}
+{{- if and $v.networkPolicy.enabled $v.networkPolicy.egress.enabled (not $local) (not $t.egress.to) }}{{ fail "telemetry.egress.to is required with networkPolicy.egress.enabled: the peers of the collector" }}{{ end }}
+{{- end }}
+{{- end }}
+
+{{/* Whether the collector is in the pod itself. */}}
+{{- define "session.telemetryLocal" -}}
+{{- regexMatch "^https?://(localhost|127\\.0\\.0\\.1|\\[::1\\])(:|/|$)" .Values.telemetry.endpoint }}
+{{- end }}
+
+{{/* The environment of the telemetry, a list. It comes after what the installer sets in extraEnv, without the names that are there: a
+     name is rendered once, and $(POD_NAME) reads only what stands before it. */}}
+{{- define "session.telemetryEnv" -}}
+{{- $v := .root.Values }}
+{{- $t := $v.telemetry }}
+{{- $name := include "session.fullname" .root }}
+{{- $attributes := dict "k8s.namespace.name" .root.Release.Namespace }}
+{{- if .mint }}{{ $_ := set $attributes "k8s.cronjob.name" (printf "%s-mint" $name) }}
+{{- else }}{{ $_ := set $attributes "k8s.deployment.name" $name }}{{ $_ := set $attributes "service.instance.id" "$(POD_NAME)" }}{{ end }}
+{{- range $k, $val := $t.resourceAttributes }}{{ $_ := set $attributes $k $val }}{{ end }}
+{{- $pairs := list }}
+{{- range $k, $val := $attributes }}{{ $pairs = append $pairs (printf "%s=%s" $k $val) }}{{ end }}
+{{- if not .mint }}
+- name: POD_NAME
+  valueFrom: {fieldRef: {fieldPath: metadata.name}}
+{{- end }}
+- name: OTEL_EXPORTER_OTLP_ENDPOINT
+  value: {{ $t.endpoint | quote }}
+- name: OTEL_LOGS_EXPORTER
+  value: {{ ternary "otlp" "none" $t.logs }}
+- name: OTEL_METRICS_EXPORTER
+  value: {{ ternary "otlp" "none" $t.metrics }}
+- name: OTEL_TRACES_EXPORTER
+  value: {{ ternary "otlp" "none" $t.traces }}
+{{- if and $t.traces (ne (float64 $t.sampleRatio) 1.0) }}
+- name: OTEL_TRACES_SAMPLER
+  value: parentbased_traceidratio
+- name: OTEL_TRACES_SAMPLER_ARG
+  value: {{ $t.sampleRatio | toString | quote }}
+{{- end }}
+{{- with $t.headersSecret }}
+- name: OTEL_EXPORTER_OTLP_HEADERS
+  valueFrom: {secretKeyRef: {name: {{ .name }}, key: {{ .key }}}}
+{{- end }}
+{{- if or $t.caSecret $t.caConfigMap }}
+- name: OTEL_EXPORTER_OTLP_CERTIFICATE
+  value: /etc/session-telemetry/ca.crt
+{{- end }}
+- name: OTEL_RESOURCE_ATTRIBUTES
+  value: {{ join "," $pairs | quote }}
 {{- end }}
 
 {{- define "session.usesKeySocket" -}}
@@ -212,6 +267,7 @@ capabilities:
 {{- $keySocket := eq (include "session.usesKeySocket" $root) "true" }}
 {{- /* A minter opens no key but the root, so it needs a key sidecar only when the root is on the socket. */}}
 {{- $keySidecar := and $keySocket (or (not $mint) (eq $v.keys.root.driver "socket")) }}
+{{- $telemetryCA := and $v.telemetry.endpoint (or $v.telemetry.caSecret $v.telemetry.caConfigMap) }}
 {{- $sa := ternary $v.mint.serviceAccount $v.serviceAccount $mint }}
 serviceAccountName: {{ ternary (include "session.mintSaName" $root) (include "session.saName" $root) $mint }}
 automountServiceAccountToken: {{ $sa.automountToken }}
@@ -250,6 +306,9 @@ containers:
     args:
       - {{ ternary "mint" "serve" $mint }}
       {{- include "session.commonArgs" $root | nindent 6 }}
+      {{- if and $v.telemetry.endpoint $v.telemetry.allowPlainHttp }}
+      - --otel-allow-plain-http
+      {{- end }}
       {{- if not $mint }}
       {{- include "session.auditArgs" $root | nindent 6 }}
       - --listen=:8080
@@ -277,7 +336,14 @@ containers:
       - {{ . | quote }}
       {{- end }}
       {{- end }}
-    {{- with concat $v.extraEnv (ternary $v.mint.extraEnv list $mint) }}
+    {{- $env := concat $v.extraEnv (ternary $v.mint.extraEnv list $mint) }}
+    {{- if $v.telemetry.endpoint }}
+    {{- $set := list }}{{ range $env }}{{ $set = append $set .name }}{{ end }}
+    {{- range include "session.telemetryEnv" (dict "root" $root "mint" $mint) | fromYamlArray }}
+    {{- if not (has .name $set) }}{{ $env = append $env . }}{{ end }}
+    {{- end }}
+    {{- end }}
+    {{- with $env }}
     env: {{- toYaml . | nindent 6 }}
     {{- end }}
     securityContext: {{- include "session.containerSecurity" $root | nindent 6 }}
@@ -344,6 +410,9 @@ containers:
       - {name: actor-token, mountPath: /var/run/session-actor, readOnly: true}
       {{- end }}
       {{- end }}
+      {{- if $telemetryCA }}
+      - {name: telemetry-ca, mountPath: /etc/session-telemetry, readOnly: true}
+      {{- end }}
       {{- with concat $v.extraVolumeMounts (ternary $v.mint.extraVolumeMounts list $mint) }}
       {{- toYaml . | nindent 6 }}
       {{- end }}
@@ -396,6 +465,21 @@ volumes:
             expirationSeconds: {{ int $v.actorToken.expirationSeconds }}
             path: token
   {{- end }}
+  {{- end }}
+  {{- if $telemetryCA }}
+  - name: telemetry-ca
+    {{- with $v.telemetry.caSecret }}
+    secret:
+      secretName: {{ .name }}
+      defaultMode: 0444
+      items: [{key: {{ .key }}, path: ca.crt}]
+    {{- end }}
+    {{- with $v.telemetry.caConfigMap }}
+    configMap:
+      name: {{ .name }}
+      defaultMode: 0444
+      items: [{key: {{ .key }}, path: ca.crt}]
+    {{- end }}
   {{- end }}
   {{- with concat $v.extraVolumes (ternary $v.mint.extraVolumes list $mint) }}
   {{- toYaml . | nindent 2 }}

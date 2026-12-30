@@ -78,6 +78,7 @@ Behind the API (the HTTP API is the default, [0030](decisions/0030-lambda-handle
 - **The table, the keys, the queue, the roles and the API.** There is no CloudFormation or other template here.
 - **The sign-in function between invocations.** Lambda freezes an execution environment, so the timers of `session serve` (the policy refresh and the rings' reconcile, every 60 seconds) run only while a request is served. The authorizer runs no reconcile. How a ring behaves in a function with no timer has not been tested.
 - **A key store that is not available at a cold start.** The functions do not wait for it: the start fails, and Lambda starts the function again ([0070](decisions/0070-a-start-waits-for-a-key-store-that-is-temporarily-not-available.md)). Elsewhere `session serve` waits up to 2 minutes.
+- **Monitoring.** On Lambda session sends no telemetry, also when the address of a collector is set, and says so once at its start; nothing scrapes `/metrics` there ([telemetry.md](telemetry.md#on-aws-lambda)). What is left is the log in CloudWatch and AWS's own metrics of the functions, the table, the keys and the queue.
 
 ## The test
 

@@ -26,7 +26,7 @@ import (
 // software key driver, the store double and a fake issuer for each site that answers its discovery document.
 
 // discovery is an issuer that answers its discovery document with a PAR endpoint, as the sign-in handler needs it.
-func discovery(t *testing.T) string {
+func discovery(t testing.TB) string {
 	t.Helper()
 	mux := http.NewServeMux()
 	var srv *httptest.Server
@@ -71,7 +71,7 @@ var activeKMS *kmstest.KMS
 var rootsAdded = map[*kmstest.KMS]map[string]bool{}
 
 // useKMS makes fake the process's KMS client until the test ends.
-func useKMS(t *testing.T, fake *kmstest.KMS) {
+func useKMS(t testing.TB, fake *kmstest.KMS) {
 	t.Helper()
 	prev, prevActive := openKMS, activeKMS
 	openKMS = func(aws.Config, serveFlags) awskms.API { return fake }
@@ -92,7 +92,7 @@ func flagValue(args []string, name string) string {
 // withRoot adds what an installation needs for the wrapped rings (decision 0052) unless the test names its own --root-installation: the
 // root on AWS KMS, in the double the process's KMS client is (made if no test put one there), with its key under the alias the start
 // looks for, and the platform's string for the installation.
-func withRoot(t *testing.T, args []string) []string {
+func withRoot(t testing.TB, args []string) []string {
 	t.Helper()
 	if slices.Contains(args, "--root-installation") {
 		return args
@@ -118,7 +118,13 @@ func withRoot(t *testing.T, args []string) []string {
 }
 
 // installation starts the installation over the files given, name to its text, and returns it. The store is the in-process double.
-func installation(t *testing.T, files map[string]string, args ...string) (*app, error) {
+func installation(t testing.TB, files map[string]string, args ...string) (*app, error) {
+	t.Helper()
+	return installationWith(t, files, func(*serveFlags) {}, args...)
+}
+
+// installationWith is installation with a last word on the flags, right before the app is built.
+func installationWith(t testing.TB, files map[string]string, last func(*serveFlags), args ...string) (*app, error) {
 	t.Helper()
 	args = withRoot(t, args)
 	dir, keyDir := t.TempDir(), t.TempDir()
@@ -156,6 +162,7 @@ func installation(t *testing.T, files map[string]string, args ...string) (*app, 
 			t.Logf("mint: %v", err)
 		}
 	}
+	last(&f)
 	a, err := build(context.Background(), f, true)
 	if err == nil {
 		t.Cleanup(a.close)

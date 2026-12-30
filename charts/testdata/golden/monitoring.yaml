@@ -498,18 +498,18 @@ spec:
         # that is over fires by it. 2.5 and not 2: increase() extrapolates.
         - alert: SessionCheckUnavailable
           expr: |-
-            sum by (namespace, site, reason) (rate(session_checks_total{namespace="session",job="session/session",outcome="unavailable"}[5m]))
+            sum by (namespace, site, reason) (rate(session_checks_total{namespace="session",job="session/session",outcome="unavailable",reason!="gone"}[5m]))
               / on (namespace, site) group_left ()
             sum by (namespace, site) (rate(session_checks_total{namespace="session",job="session/session"}[5m]))
               > 0.01
             or (
-              sum by (namespace, site, reason) (rate(session_checks_total{namespace="session",job="session/session",outcome="unavailable"}[20m]))
+              sum by (namespace, site, reason) (rate(session_checks_total{namespace="session",job="session/session",outcome="unavailable",reason!="gone"}[20m]))
                 / on (namespace, site) group_left ()
               sum by (namespace, site) (rate(session_checks_total{namespace="session",job="session/session"}[20m]))
                 > 0.01
-              and sum by (namespace, site, reason) (increase(session_checks_total{namespace="session",job="session/session",outcome="unavailable"}[20m])) > 2.5
-              and sum by (namespace, site, reason) (increase(session_checks_total{namespace="session",job="session/session",outcome="unavailable"}[10m])) > 0
-              and sum by (namespace, site, reason) (increase(session_checks_total{namespace="session",job="session/session",outcome="unavailable"}[10m] offset 10m)) > 0
+              and sum by (namespace, site, reason) (increase(session_checks_total{namespace="session",job="session/session",outcome="unavailable",reason!="gone"}[20m])) > 2.5
+              and sum by (namespace, site, reason) (increase(session_checks_total{namespace="session",job="session/session",outcome="unavailable",reason!="gone"}[10m])) > 0
+              and sum by (namespace, site, reason) (increase(session_checks_total{namespace="session",job="session/session",outcome="unavailable",reason!="gone"}[10m] offset 10m)) > 0
             )
           for: 5m
           labels: {severity: critical}
@@ -547,7 +547,7 @@ spec:
               whose record cannot be sent is refused with 503, so while this goes on nobody can sign in. Any other record, such as of
               a logout or a refused request, is lost: what it is about has happened.
             runbook_url: https://github.com/truvity/session/blob/master/docs/install.md#sessionauditdropped
-        # A caller that goes away while its check writes is counted as a failed write too, so one failure says nothing. When the
+        # A single write that took longer than the store's time limit is counted too, so one failure says nothing. When the
         # store refuses writes, every check of a session that was last written a minute ago or longer fails to write. A refused check
         # and a bearer's never write, so they are not in the share.
         - alert: SessionStoreWriteFailed

@@ -114,6 +114,8 @@ session does not store its security-audit records. `serve` sends each one to a t
 
 Watch `session_audit_dropped_total` on `http://127.0.0.1:9090/metrics`, and after the first start sign in once and see the record arrive at the writer. A later record that gets through carries the number lost since the process started; a restart forgets it.
 
+To send the metrics and the log to an OpenTelemetry collector, put its `OTEL_*` variables into `/etc/session/common.env` ([telemetry.md](telemetry.md)). A collector on the same machine may be `http://127.0.0.1:4318`.
+
 ## Start: mint first
 
 ```

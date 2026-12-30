@@ -55,13 +55,14 @@ func (a *Auditor) KeyEvent(k KeyChange) (emitter.Event, error) {
 	}, nil
 }
 
-// EmitKey sends one ring change, best effort: bounded by the timeout, and counted as lost when it fails.
+// EmitKey sends one ring change, best effort, and it is counted as lost when it fails. It is bounded by the timeout alone: nobody waits
+// for it (KeyRing), so the time of the request on whose path the ring changed does not hold here.
 func (a *Auditor) EmitKey(ctx context.Context, k KeyChange) error {
 	ev, err := a.KeyEvent(k)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, a.timeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.timeout)
 	defer cancel()
 	return a.e.Emit(ctx, ev)
 }
@@ -81,6 +82,9 @@ func (a *Auditor) KeyRecord(ctx context.Context, k KeyChange) ([]byte, error) {
 // The block starts, and may change its rings, before the auditor exists (the auditor's pseudonyms are the seal block's), so the
 // changes before Attach are kept and sent at Attach.
 type KeyRing struct {
+	// Lost, when set before the first change, is told of each change whose record the transport did not take.
+	Lost func(KeyChange, error)
+
 	site string
 
 	mu      sync.Mutex
@@ -112,7 +116,10 @@ func (k *KeyRing) send(a *Auditor, c KeyChange) {
 	k.wg.Add(1)
 	go func() {
 		defer k.wg.Done()
-		_ = a.EmitKey(context.Background(), c) // best effort: a failure is counted as lost, and the next record says so
+		// Best effort: the emitter counts a failure as lost, and its next record carries the total.
+		if err := a.EmitKey(context.Background(), c); err != nil && k.Lost != nil {
+			k.Lost(c, err)
+		}
 	}()
 }
 

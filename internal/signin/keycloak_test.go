@@ -160,9 +160,13 @@ type events struct {
 	mu   sync.Mutex
 	list []core.Event
 	fail bool
+	at   func() // when set, runs while a record is sent
 }
 
 func (e *events) Emit(_ context.Context, ev core.Event) error {
+	if e.at != nil {
+		e.at()
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.fail {

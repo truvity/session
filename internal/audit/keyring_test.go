@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -123,6 +124,32 @@ func TestTheKeyRingSendsEachChangeOnce(t *testing.T) {
 	}
 	if !changes["joined"] || !changes["revoked"] {
 		t.Fatalf("changes: %v", changes)
+	}
+}
+
+// A record that the transport does not take is told to Lost, once for each change, those kept until Attach included.
+func TestTheKeyRingTellsOfEachLostRecord(t *testing.T) {
+	a := newAuditor(t, failingWriter{}, nil)
+	kr := audit.NewKeyRing("docs")
+	var mu sync.Mutex
+	lost := map[string]bool{}
+	kr.Lost = func(c audit.KeyChange, err error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if err == nil || c.Site != "docs" || c.Purpose != "client-assertion" || lost[c.Change] {
+			t.Errorf("lost: %+v: %v", c, err)
+		}
+		lost[c.Change] = true
+	}
+	ctx := context.Background()
+	kr.Observe(ctx, token.Event{Action: token.EventRing, Op: token.OpReconcile, Purpose: "client-assertion", Kid: "kid-a", Change: token.ChangeJoined, State: "active"})
+	kr.Attach(a)
+	kr.Observe(ctx, token.Event{Action: token.EventRing, Op: token.OpRevoke, Purpose: "client-assertion", Kid: "kid-a", Change: token.ChangeRevoked, State: "revoked"})
+	kr.Wait()
+	mu.Lock()
+	defer mu.Unlock()
+	if len(lost) != 2 || !lost[token.ChangeJoined] || !lost[token.ChangeRevoked] {
+		t.Fatalf("lost: %v", lost)
 	}
 }
 

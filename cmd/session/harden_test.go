@@ -210,10 +210,10 @@ func TestSwapFoundWhileRunningStopsTheServingContext(t *testing.T) {
 
 // harden.Process refuses a program whose default mux serves /debug/pprof/ (a dependency that links net/http/pprof). The test
 // binary links what the command links, so a dependency that starts to do it fails here and not at a start. /debug/vars (expvar) is
-// not linked either. The pages of golang.org/x/net/trace are, because gRPC imports it: harden.Process takes them off the default
-// mux, and no listener of session serves that mux.
-func TestTheCommandServesNoDebugEndpointOnTheDefaultMux(t *testing.T) {
-	for _, path := range []string{"/debug/pprof/", "/debug/pprof/profile", "/debug/vars"} {
+// linked by the libraries of the telemetry, and the pages of golang.org/x/net/trace by gRPC: harden.Process takes them off the default
+// mux (TestTheHardeningTakesTheDebugPagesAway), and no listener of session serves that mux.
+func TestTheCommandLinksNoProfilerOnTheDefaultMux(t *testing.T) {
+	for _, path := range []string{"/debug/pprof/", "/debug/pprof/profile"} {
 		if _, pattern := http.DefaultServeMux.Handler(httptest.NewRequest(http.MethodGet, path, nil)); pattern != "" {
 			t.Fatalf("the default mux serves %s (pattern %q)", path, pattern)
 		}

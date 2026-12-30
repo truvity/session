@@ -312,9 +312,7 @@ func TestTheDefaultsDoNotStartOverFirstFormData(t *testing.T) {
 func logs(t *testing.T) *lockedBuffer {
 	t.Helper()
 	b := &lockedBuffer{}
-	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(b, nil)))
-	t.Cleanup(func() { slog.SetDefault(prev) })
+	logTo(t, slog.NewJSONHandler(b, nil))
 	return b
 }
 

@@ -7,6 +7,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"connectrpc.com/connect"
+
 	"atoom.id/store/gen/atoom/store/v1alpha1/storev1alpha1connect"
 )
 
@@ -33,6 +35,8 @@ type Options struct {
 	Audit Auditor
 	// Metrics counts checks; nil makes new counters.
 	Metrics *Metrics
+	// Trace makes the spans; nil makes none (decision 0071).
+	Trace Trace
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 }
@@ -53,6 +57,7 @@ type Core struct {
 	bearer     atomic.Pointer[map[string]BearerVerifier]
 	audit      Auditor
 	metrics    *Metrics
+	trace      Trace
 	now        func() time.Time
 }
 
@@ -89,7 +94,7 @@ func New(o Options) (*Core, error) {
 	if needIdentity && o.Identity == nil {
 		return nil, errors.New("session core: a route of mode identity-header needs the identity signer")
 	}
-	c := &Core{rules: o.Rules, prefix: o.Rules.Site + "/", items: o.Items, seal: o.Seal, policy: o.Policy, issuers: o.Issuers, audit: o.Audit, metrics: o.Metrics, now: o.Now}
+	c := &Core{rules: o.Rules, prefix: o.Rules.Site + "/", items: o.Items, seal: o.Seal, policy: o.Policy, issuers: o.Issuers, audit: o.Audit, metrics: o.Metrics, trace: o.Trace, now: o.Now}
 	c.emailStrip = emailHeaders(append([]string{o.Rules.EmailHeader}, o.Rules.OtherEmailHeaders...)...)
 	if o.Identity != nil {
 		c.identity = newIdentityCache(o.Identity)
@@ -140,6 +145,22 @@ func (c *Core) Emit(ctx context.Context, e Event) {
 // bound gives a store call its own timeout: a slow store is a down store (decision 0011).
 func (c *Core) bound(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, c.rules.StoreTimeout)
+}
+
+// Detached is a context for work that a caller who goes away must not cut short. It does not end with ctx, but it keeps the deadline
+// of ctx, so that the time that is given to a check or an exchange stays whole.
+func Detached(ctx context.Context) (context.Context, context.CancelFunc) {
+	out := context.WithoutCancel(ctx)
+	if end, ok := ctx.Deadline(); ok {
+		return context.WithDeadline(out, end)
+	}
+	return out, func() {}
+}
+
+// CallerGone says whether a call failed because the caller of ctx went away, and not because of what it called: the call itself says
+// that it was canceled, and ctx was. A time limit that was over, of session or of the proxy, is not that: the call was too slow.
+func CallerGone(ctx context.Context, err error) bool {
+	return errors.Is(ctx.Err(), context.Canceled) && (errors.Is(err, context.Canceled) || connect.CodeOf(err) == connect.CodeCanceled)
 }
 
 // EmitAccepted hands a security-audit event to the Auditor and returns its answer. A sign-in completes only after its event is

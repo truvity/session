@@ -210,12 +210,12 @@ func New(ctx context.Context, o Options) (*Handler, error) {
 
 // Register adds the paths to a mux.
 func (h *Handler) Register(mux *http.ServeMux) {
-	mux.HandleFunc("GET "+core.PathLogin, h.Login)
+	mux.HandleFunc("GET "+core.PathLogin, h.traced(core.SpanLogin, h.Login))
 	mux.HandleFunc("GET "+core.PathSignIn, h.SignInPage)
-	mux.HandleFunc("GET "+core.PathCallback, h.Callback)
+	mux.HandleFunc("GET "+core.PathCallback, h.traced(core.SpanCallback, h.Callback))
 	mux.HandleFunc("GET "+core.PathSignOut, h.SignOutPage)
-	mux.HandleFunc("POST "+core.PathLogout, h.Logout)
-	mux.HandleFunc("POST "+core.PathBackChannel, h.BackChannel)
+	mux.HandleFunc("POST "+core.PathLogout, h.traced(core.SpanLogout, h.Logout))
+	mux.HandleFunc("POST "+core.PathBackChannel, h.traced(core.SpanBackChannelLogout, h.BackChannel))
 	mux.HandleFunc("GET "+core.PathWhoami, h.Whoami)
 	mux.HandleFunc("GET "+core.PathJWKS, h.JWKS)
 	// The protected resource metadata (RFC 9728, decision 0040) is not under the sign-in prefix: an MCP client looks for it at the
@@ -271,6 +271,22 @@ func writeProblem(w http.ResponseWriter, status int, members map[string]string) 
 
 // fail answers the browser with a short page that names no internal detail, and logs the step and the reason word.
 func (h *Handler) fail(w http.ResponseWriter, status int, step, reason string) {
+	h.countRefused(step, reason)
+	h.refuse(w, status, step, reason)
+}
+
+// failWaiting is fail after a call that ends with the request. left is the step that the browser did not wait for (leftAt): that is
+// what is counted then, and not a fault of the store or the issuer.
+func (h *Handler) failWaiting(w http.ResponseWriter, status int, step, reason, left string) {
+	if left != "" {
+		h.core.Metrics().CountSignInGone(left)
+	} else {
+		h.countRefused(step, reason)
+	}
+	h.refuse(w, status, step, reason)
+}
+
+func (h *Handler) refuse(w http.ResponseWriter, status int, step, reason string) {
 	h.log.Info("sign-in path refused", "step", step, "reason", reason, "status", status)
 	noStore(w)
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -357,7 +373,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	state, nonce, binding, verifier := core.NewID(), core.NewID(), core.NewID(), oauth2.GenerateVerifier()
 	tx := &core.SignIn{Issuer: is.ID, Verifier: verifier, Nonce: nonce, ReturnTo: returnTo, BindingHash: hashOf(binding), Started: h.core.Now()}
 	if err := h.core.PutSignIn(ctx, state, tx); err != nil {
-		h.fail(w, http.StatusServiceUnavailable, "login", "store")
+		h.failWaiting(w, http.StatusServiceUnavailable, "login", "store", leftAt(ctx, "store", 0, err))
 		return
 	}
 	params := url.Values{
@@ -385,13 +401,14 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		}
 		status, err := h.postForm(ctx, is, is.endpoints.PAR, params, &par)
 		if err != nil || (status != http.StatusCreated && status != http.StatusOK) || par.RequestURI == "" {
-			h.fail(w, http.StatusBadGateway, "par", fmt.Sprintf("status %d", status))
+			h.failWaiting(w, http.StatusBadGateway, "par", fmt.Sprintf("status %d", status), leftAt(ctx, "par", status, err))
 			return
 		}
 		q.Set("request_uri", par.RequestURI)
 	}
 	noStore(w)
 	w.Header().Add("Set-Cookie", h.core.BindingCookie(binding))
+	h.core.Metrics().CountSignInStarted()
 	http.Redirect(w, r, is.authURL+"?"+q.Encode(), http.StatusFound)
 }
 
@@ -504,7 +521,7 @@ func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		h.fail(w, http.StatusServiceUnavailable, "callback", "store")
+		h.failWaiting(w, http.StatusServiceUnavailable, "callback", "store", leftAt(ctx, "store", 0, err))
 		return
 	}
 	w.Header().Add("Set-Cookie", h.core.ClearBindingCookie())
@@ -550,7 +567,9 @@ func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 	}
 	status, err := h.postForm(ctx, is, is.tokenURL, redeem, &tok)
 	if err != nil || status != http.StatusOK || tok.IDToken == "" || tok.AccessToken == "" {
-		failed(http.StatusBadGateway, "token")
+		left := leftAt(ctx, "token", status, err)
+		h.core.Emit(ctx, core.Event{Kind: core.EventSignInFailed, Issuer: is.URL, Reason: "token"})
+		h.failWaiting(w, http.StatusBadGateway, "callback", "token", left)
 		return
 	}
 	idt, err := is.idTokens.Verify(ctx, tok.IDToken) // signature, iss, aud, exp: of the chosen issuer
@@ -591,15 +610,16 @@ func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		h.fail(w, http.StatusServiceUnavailable, "callback", "store")
+		h.failWaiting(w, http.StatusServiceUnavailable, "callback", "store", leftAt(ctx, "store", 0, err))
 		return
 	}
 	// A sign-in completes only after its event is accepted (decision 0008).
 	if err := h.core.EmitAccepted(ctx, core.Event{Kind: core.EventSignIn, Subject: rec.Subject, Issuer: rec.Issuer}); err != nil {
-		_ = h.core.Delete(ctx, id)
+		_ = h.core.Delete(context.WithoutCancel(ctx), id) // also when the browser gave up waiting
 		h.fail(w, http.StatusServiceUnavailable, "callback", "audit")
 		return
 	}
+	h.core.Metrics().CountSignIn("")
 	noStore(w)
 	w.Header().Add("Set-Cookie", h.core.SessionCookie(id))
 	if h.o.Remember > 0 && len(h.issuers) > 1 {

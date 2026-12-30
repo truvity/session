@@ -11,6 +11,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect"
@@ -40,6 +41,7 @@ import (
 	"github.com/truvity/session/internal/signin"
 	"github.com/truvity/session/internal/site"
 	"github.com/truvity/session/internal/sites"
+	"github.com/truvity/session/internal/telemetry"
 )
 
 // app is an installation (decision 0039): the drivers it shares, and its sites, each loaded on its own.
@@ -74,7 +76,9 @@ type app struct {
 	emailHeaders []string
 	sites        []*siteApp
 	table        *sites.Table
-	closers      []func()
+	// byName finds a site (*sites.Site) by the scope of a key call, from before its rings are opened, to count a pair that does not open.
+	byName  sync.Map
+	closers []func()
 	// erase is the site `session site erase` is offboarding: it joins the sites the flags name, so that the flags of the installation
 	// as it was serving it are accepted, and the installation is not read for its site file.
 	erase string
@@ -165,6 +169,9 @@ func build(ctx context.Context, f serveFlags, serve bool) (*app, error) {
 		return nil, err
 	}
 	a.table = table
+	if err := f.telemetry.Observe(telemetry.Families(), table.Samples); err != nil {
+		return nil, err
+	}
 	var failed []string
 	for _, st := range list {
 		if st.Served() {
@@ -341,7 +348,11 @@ func (a *app) openInstallation(ctx context.Context) error {
 		return err
 	}
 	if !a.minter {
-		a.routed = a.start.over(logRefusedOpens(a.routed))
+		a.routed = a.start.over(logRefusedOpens(a.routed, func(site, purpose, kind string) {
+			if s, ok := a.byName.Load(site); ok {
+				s.(*sites.Site).OpenRefused(purpose, kind)
+			}
+		}))
 	}
 	return a.readOverlap(ctx, overlap)
 }
@@ -514,6 +525,8 @@ type signing struct {
 	wrapped *sealer.Wrapped
 	auditor *audit.Auditor
 	keyRing *audit.KeyRing
+	// metrics are the site's counters: the rings change before the site has a core.
+	metrics *core.Metrics
 	// clientAssertion and identityHeader are the token blocks that sign each purpose: the wrapped server's, and for a site on an
 	// anchor key the anchor block's for the client assertion. clientAssertion is nil for a site without a login issuer.
 	clientAssertion, identityHeader tokenv1alpha1connect.TokenServiceClient
@@ -547,6 +560,11 @@ func (a *app) openSigning(ctx context.Context, s *siteApp, bundle string) (*sign
 	root := sealer.RootPurpose(a.installation)
 	wrappedPurposes := signin.WrappedPurposes(s.name, root, login, anchor)
 	anchorPurposes := signin.AnchorPurposes(s.name, login, anchor)
+	var ringNames []string
+	for _, p := range wrappedPurposes {
+		ringNames = append(ringNames, p.Name)
+	}
+	s.site.Rings(ringNames...)
 	for _, p := range wrappedPurposes {
 		slog.Info("ring", "site", s.name, "purpose", p.Name, "source", "wrapped", "scope", s.name)
 	}
@@ -559,7 +577,8 @@ func (a *app) openSigning(ctx context.Context, s *siteApp, bundle string) (*sign
 	// rings are audited once the emitter exists (audit.KeyRing), which needs the data seal block and nothing after it: it is made before
 	// the wrapped rings are opened, so that a change of one ring is on record also when the next key, or the next ring, fails the load.
 	// The next load finds that ring changed and reports nothing.
-	kr := audit.NewKeyRing(s.name)
+	kr, metrics := audit.NewKeyRing(s.name), core.NewMetrics()
+	kr.Lost = lostKeyRecord(metrics)
 	if err := a.refuseEarlierData(ctx, s.name); err != nil {
 		return nil, err
 	}
@@ -592,7 +611,7 @@ func (a *app) openSigning(ctx context.Context, s *siteApp, bundle string) (*sign
 		return nil, a.ringHint(err)
 	}
 	s.closers = append(s.closers, wb.Stop)
-	g := &signing{blocks: sb, wrapped: wb, auditor: auditor, keyRing: kr, identityHeader: wb.Tokens}
+	g := &signing{blocks: sb, wrapped: wb, auditor: auditor, keyRing: kr, metrics: metrics, identityHeader: wb.Tokens}
 	if login {
 		g.clientAssertion = wb.Tokens
 		if anchor {
@@ -602,10 +621,21 @@ func (a *app) openSigning(ctx context.Context, s *siteApp, bundle string) (*sign
 	return g, nil
 }
 
+// lostKeyRecord counts and logs a change of a signing key whose audit record the transport did not take. The code says what the
+// transport answered; its text is not logged.
+func lostKeyRecord(m *core.Metrics) func(audit.KeyChange, error) {
+	return func(c audit.KeyChange, err error) {
+		m.CountAuditDropped()
+		slog.Error("the audit record of a signing key's change is lost", "site", c.Site, "purpose", c.Purpose, "kid", c.Kid, "change", c.Change,
+			"state", c.State, "code", connect.CodeOf(err).String())
+	}
+}
+
 // loadSite loads one site on its own (decision 0039, D4): its file, its bundle, its keys and rings, its issuers. The result is the
 // site as the table serves it; when a step fails the site carries the reason and is not served, and what the steps made is stopped.
 func (a *app) loadSite(ctx context.Context, name string, serve bool) (*siteApp, *sites.Site) {
 	st := &sites.Site{Name: name, MaxInflight: a.f.siteMaxInflight}
+	a.byName.Store(name, st)
 	doc := a.legacyDoc
 	if doc == nil {
 		r, ok := a.files[name]
@@ -738,7 +768,7 @@ func (a *app) assemble(ctx context.Context, sa *siteApp, doc []byte, serve bool)
 		issuers[is.Issuer] = ex
 	}
 	c, err := core.New(core.Options{Rules: rules, Items: a.store.Items, Seal: sg.blocks.Sealer, Policy: pol, Issuers: issuers, Identity: identity,
-		Audit: sg.auditor})
+		Audit: sg.auditor, Metrics: sg.metrics, Trace: f.telemetry.Trace(sa.name)})
 	if err != nil {
 		return err
 	}
@@ -749,7 +779,7 @@ func (a *app) assemble(ctx context.Context, sa *siteApp, doc []byte, serve bool)
 	// The rings' Reconcile loop (decision 0038, R6 A): an idle site activates a pre-published key and drops a retired one on time. A
 	// server only moves the states: it makes no pair (decision 0052). The authorizer runs none: a frozen function has no clock.
 	for _, t := range sa.tokens {
-		sa.runners = append(sa.runners, reconcileLoop(t, ReconcileEvery, ReconcileJitter))
+		sa.runners = append(sa.runners, reconcileLoop(t, sa.site, ReconcileEvery, ReconcileJitter))
 	}
 	var is []signin.Issuer
 	for _, i := range sf.Issuers {
@@ -802,6 +832,7 @@ func (a *app) requireGenerations(ctx context.Context) error {
 			missing = append(missing, fmt.Errorf("site %q: the signing rings cannot be read: %w", s.name, err))
 			continue
 		}
+		lastGenerations(s.site, res.Msg.GetRings())
 		for _, r := range res.Msg.GetRings() {
 			if r.GetSigningKid() == "" {
 				missing = append(missing, fmt.Errorf("site %q, purpose %q: the ring has no active generation: run `session mint` first, "+
@@ -823,10 +854,7 @@ func (a *app) run(ctx context.Context, f serveFlags) error {
 		}
 		_, _ = w.Write([]byte("ok\n"))
 	})
-	admin.HandleFunc("GET /metrics", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-		_ = a.table.WriteMetrics(w)
-	})
+	admin.HandleFunc("GET /metrics", a.metricsPage)
 	servers := []*http.Server{
 		{Addr: f.listen, Handler: mux, ReadHeaderTimeout: 10 * time.Second},
 		{Addr: f.admin, Handler: admin, ReadHeaderTimeout: 10 * time.Second},

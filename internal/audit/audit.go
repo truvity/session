@@ -10,6 +10,7 @@
 package audit
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -28,6 +29,9 @@ const Label = "session-pseudonym-v1"
 
 // DefaultTimeout bounds a best-effort emit, so that a slow transport never holds a check's answer for long (decision 0008).
 const DefaultTimeout = time.Second
+
+// SignInTimeout bounds the emit that a sign-in waits for. It is long: a sign-in that is a little late is better than one that fails.
+const SignInTimeout = 10 * time.Second
 
 // Pseudonymiser makes the keyed hash of a pseudonym: internal/sealer.Sealer, over the seal block's purpose pseudonym.
 type Pseudonymiser interface {
@@ -49,6 +53,8 @@ type Options struct {
 	Policy string
 	// Timeout bounds a best-effort emit; zero is DefaultTimeout.
 	Timeout time.Duration
+	// SignInTimeout bounds the emit of a sign-in; zero is SignInTimeout.
+	SignInTimeout time.Duration
 	// Now is the emitter's clock; nil is time.Now.
 	Now func() time.Time
 }
@@ -58,6 +64,7 @@ type Auditor struct {
 	e       *emitter.Emitter
 	policy  string
 	timeout time.Duration
+	signIn  time.Duration
 }
 
 // New returns an Auditor. Nothing is sent until the first event.
@@ -77,22 +84,25 @@ func New(o Options) (*Auditor, error) {
 	if err != nil {
 		return nil, err
 	}
-	timeout := o.Timeout
-	if timeout == 0 {
-		timeout = DefaultTimeout
-	}
-	return &Auditor{e: e, policy: o.Policy, timeout: timeout}, nil
+	return &Auditor{e: e, policy: o.Policy, timeout: cmp.Or(o.Timeout, DefaultTimeout), signIn: cmp.Or(o.SignInTimeout, SignInTimeout)}, nil
 }
 
 // Emit sends one event. A sign-in waits until the transport says the record is durable, and its failure is the sign-in's (decision
 // 0008: a sign-in completes only after its event is accepted). Every other event is best effort: bounded by the timeout, and when it
 // fails the emitter counts it as lost, and the next record carries the total.
+//
+// What happened has happened, whoever still waits for the answer: a caller that goes away does not end an emit, only a time limit does,
+// its own or the one of ctx. Otherwise a client could keep the record of its refusal out of the log by hanging up.
 func (a *Auditor) Emit(ctx context.Context, e core.Event) error {
 	ev, err := a.Event(e)
 	if err != nil {
 		return err
 	}
+	ctx, release := core.Detached(ctx)
+	defer release()
 	if e.Kind == core.EventSignIn {
+		ctx, cancel := context.WithTimeout(ctx, a.signIn)
+		defer cancel()
 		return a.e.EmitBlocking(ctx, ev)
 	}
 	ctx, cancel := context.WithTimeout(ctx, a.timeout)

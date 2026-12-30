@@ -10,6 +10,8 @@ import (
 	"atoom.id/common/refusal"
 	keyv1alpha1 "atoom.id/key/gen/atoom/key/v1alpha1"
 	"atoom.id/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
+
+	"github.com/truvity/session/internal/sites"
 )
 
 // What `session serve` says when a generation does not open. The seal block opens a wrapped pair through the key port's Decrypt and
@@ -31,26 +33,27 @@ import (
 // The code is for this log only. The blocks over the port answer an access denial as unavailable, so a request that needed the key
 // is answered 503, never as a permission that its sender lacks.
 
-// openLogger is the key client with the refusals of Decrypt logged.
+// openLogger is the key client with the refusals of Decrypt logged and counted.
 type openLogger struct {
 	keyv1alpha1connect.KeyStoreServiceClient
+	count func(site, purpose, kind string)
 }
 
-// logRefusedOpens is c with the refusals of Decrypt logged.
-func logRefusedOpens(c keyv1alpha1connect.KeyStoreServiceClient) keyv1alpha1connect.KeyStoreServiceClient {
-	return openLogger{c}
+// logRefusedOpens is c with the refusals of Decrypt logged, and given to count.
+func logRefusedOpens(c keyv1alpha1connect.KeyStoreServiceClient, count func(site, purpose, kind string)) keyv1alpha1connect.KeyStoreServiceClient {
+	return openLogger{c, count}
 }
 
-// Decrypt is the call of the client under it; a refusal is logged.
+// Decrypt is the call of the client under it; a refusal is logged and counted.
 func (o openLogger) Decrypt(ctx context.Context, req *connect.Request[keyv1alpha1.DecryptRequest]) (*connect.Response[keyv1alpha1.DecryptResponse], error) {
 	res, err := o.KeyStoreServiceClient.Decrypt(ctx, req)
 	if err != nil {
-		logRefusedOpen(ctx, req.Msg, err)
+		o.refused(ctx, req.Msg, err)
 	}
 	return res, err
 }
 
-func logRefusedOpen(ctx context.Context, m *keyv1alpha1.DecryptRequest, err error) {
+func (o openLogger) refused(ctx context.Context, m *keyv1alpha1.DecryptRequest, err error) {
 	code := connect.CodeOf(err)
 	reason, _ := refusal.Reason(err)
 	kind := ""
@@ -58,15 +61,16 @@ func logRefusedOpen(ctx context.Context, m *keyv1alpha1.DecryptRequest, err erro
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return
 	case code == connect.CodeInvalidArgument && reason == "blob":
-		kind = "invalid_ciphertext"
+		kind = sites.OpenInvalidCiphertext
 	case code == connect.CodePermissionDenied:
-		kind = "access_denied"
+		kind = sites.OpenAccessDenied
 	case code == connect.CodeInternal, code == connect.CodeFailedPrecondition, code == connect.CodeInvalidArgument:
-		kind = "refused"
+		kind = sites.OpenRefused
 	default:
 		return
 	}
 	c := m.GetContext()
+	o.count(c.GetScope(), c.GetPurpose(), kind)
 	slog.ErrorContext(ctx, "a signing pair of the ring cannot be opened: the root refused the Decrypt", "site", c.GetScope(), "purpose", c.GetPurpose(),
 		"generation", c.GetGeneration(), "kind", kind, "code", code.String(), "reason", reason)
 }

@@ -407,6 +407,69 @@
         }
       }
     },
+    "telemetry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "endpoint": {
+          "type": "string",
+          "pattern": "^(https?://[^/?#@\\s]+(/[^?#@\\s]*)?)?$"
+        },
+        "allowPlainHttp": {
+          "type": "boolean"
+        },
+        "logs": {
+          "type": "boolean"
+        },
+        "metrics": {
+          "type": "boolean"
+        },
+        "traces": {
+          "type": "boolean"
+        },
+        "sampleRatio": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "headersSecret": {
+          "$ref": "#/definitions/keyRef"
+        },
+        "caSecret": {
+          "$ref": "#/definitions/keyRef"
+        },
+        "caConfigMap": {
+          "$ref": "#/definitions/keyRef"
+        },
+        "resourceAttributes": {
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[A-Za-z][A-Za-z0-9_.-]*$": {
+              "type": "string",
+              "pattern": "^[^,;=%$\"\\\\\\s]+$"
+            }
+          }
+        },
+        "egress": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "to": {
+              "type": "array"
+            },
+            "port": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1,
+              "maximum": 65535
+            }
+          }
+        }
+      }
+    },
     "networkPolicy": {
       "type": "object",
       "additionalProperties": false,
@@ -556,6 +619,30 @@
         "null"
       ],
       "minimum": 1
+    }
+  },
+  "definitions": {
+    "keyRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "dependencies": {
+        "name": [
+          "key"
+        ],
+        "key": [
+          "name"
+        ]
+      }
     }
   }
 }

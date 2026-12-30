@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -73,10 +74,25 @@ func (l *logCapture) WithGroup(string) slog.Handler      { return l }
 func captureLog(t *testing.T) *logCapture {
 	t.Helper()
 	l := &logCapture{}
-	prev := slog.Default()
-	slog.SetDefault(slog.New(l))
-	t.Cleanup(func() { slog.SetDefault(prev) })
+	logTo(t, l)
 	return l
+}
+
+// logTo makes h the log of the process until the test ends, also of a command that starts the telemetry.
+func logTo(t testing.TB, h slog.Handler) {
+	t.Helper()
+	prev, prevHandler := slog.Default(), logHandler
+	logHandler = h
+	slog.SetDefault(slog.New(h))
+	t.Cleanup(func() {
+		logHandler = prevHandler
+		slog.SetDefault(prev)
+	})
+}
+
+// unread is a log that nobody reads. It is not slog.DiscardHandler: that takes no record, and then none is sent to a collector either.
+func unread() slog.Handler {
+	return slog.NewJSONHandler(io.Discard, nil) //nolint:sloglint // see above
 }
 
 // records are the captured records with the message.
@@ -193,6 +209,9 @@ type signingIssuer struct {
 	failures []string
 	pushed   url.Values // the parameters of the last pushed authorization request
 	key      *ecdsa.PrivateKey
+	// more are fields that the answer to the code has besides, and grants answers the other grants; nil refuses them.
+	more   map[string]any
+	grants func(form url.Values) (status int, answer map[string]any)
 }
 
 // authorize is the person's sign-in at the issuer, for the pushed request: the code and the state it sends the browser back with.
@@ -233,7 +252,7 @@ func (i *signingIssuer) token(r *http.Request) (map[string]any, error) {
 		return nil, err
 	}
 	payload, err := json.Marshal(map[string]any{"iss": i.srv.URL, "aud": "session-docs", "sub": "person-1", "sid": "sid-1", "name": "Person",
-		"nonce": i.pushed.Get("nonce"), "iat": time.Now().Unix(), "exp": time.Now().Add(time.Hour).Unix()})
+		"email": "person-1@example.test", "nonce": i.pushed.Get("nonce"), "iat": time.Now().Unix(), "exp": time.Now().Add(time.Hour).Unix()})
 	if err != nil {
 		return nil, err
 	}
@@ -245,7 +264,9 @@ func (i *signingIssuer) token(r *http.Request) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"token_type": "Bearer", "access_token": "access-token", "id_token": idToken, "expires_in": 3600}, nil
+	answer := map[string]any{"token_type": "Bearer", "access_token": "access-token", "id_token": idToken, "expires_in": 3600}
+	maps.Copy(answer, i.more)
+	return answer, nil
 }
 
 func newSigningIssuer(t *testing.T, jwksAddr, host string) *signingIssuer {
@@ -260,6 +281,13 @@ func newSigningIssuer(t *testing.T, jwksAddr, host string) *signingIssuer {
 		_ = json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, KeyID: "issuer-1", Algorithm: "ES256", Use: "sig"}}})
 	})
 	mux.HandleFunc("POST /token", func(w http.ResponseWriter, r *http.Request) {
+		if i.grants != nil && r.ParseForm() == nil && r.PostForm.Get("grant_type") != "authorization_code" {
+			status, answer := i.grants(r.PostForm)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_ = json.NewEncoder(w).Encode(answer)
+			return
+		}
 		answer, err := i.token(r)
 		if err != nil {
 			i.mu.Lock()
@@ -575,7 +603,9 @@ func TestServeLogsARefusedDecryptOfAGeneration(t *testing.T) {
 				t.Fatal("the root saw no Decrypt of the identity header's generation")
 			}
 			var found []logRecord
+			lines := map[string]int64{}
 			for _, r := range logs.records("a signing pair of the ring cannot be opened: the root refused the Decrypt") {
+				lines[r.attrs["purpose"]]++
 				if r.attrs["purpose"] == signin.PurposeIdentityHeader {
 					found = append(found, r)
 				}
@@ -590,6 +620,19 @@ func TestServeLogsARefusedDecryptOfAGeneration(t *testing.T) {
 			if _, err := strconv.ParseUint(r.attrs["generation"], 10, 64); err != nil {
 				t.Errorf("the generation %q is not a number", r.attrs["generation"])
 			}
+			// Each line is counted, under its purpose and its kind and no other. The start opens the pair of each purpose.
+			a.table.Samples(func(m core.Sample) {
+				if m.Name != "session_pair_open_refused_total" {
+					return
+				}
+				want := int64(0)
+				if m.Labels[2].Value == tc.kind {
+					want = lines[m.Labels[1].Value]
+				}
+				if m.Value != want {
+					t.Errorf("%v is %d, want %d", m.Labels, m.Value, want)
+				}
+			})
 		})
 	}
 }

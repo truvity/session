@@ -450,7 +450,7 @@ func (c *Core) bearerCheck(ctx context.Context, r Request, route Route, path, ra
 		t, reason, err = c.verifyBearer(ctx, route, raw)
 	}
 	if err != nil {
-		return unavailable("bearer")
+		return failed(ctx, err, "bearer")
 	}
 	if reason != "" {
 		c.Emit(ctx, Event{Kind: EventBearer, Subject: t.subject, Issuer: t.issuer, Route: route.Name, Client: t.client, JTI: t.jti, Reason: reason})
@@ -483,7 +483,7 @@ func (c *Core) bearerCheck(ctx context.Context, r Request, route Route, path, ra
 	case ModeIdentityHeader:
 		h, err := c.identityForBearer(ctx, t, s, route)
 		if err != nil {
-			return unavailable("identity")
+			return failed(ctx, err, "identity")
 		}
 		set[IdentityHeader] = h
 	case ModeExchange:
@@ -493,7 +493,7 @@ func (c *Core) bearerCheck(ctx context.Context, r Request, route Route, path, ra
 		case errors.Is(err, errExchangeRefused):
 			return c.deny(http.StatusForbidden, "exchange_refused", map[string]string{"error": "exchange_refused"})
 		case err != nil:
-			return unavailable("exchange")
+			return failed(ctx, err, "exchange")
 		}
 		set["authorization"] = "Bearer " + tok
 	}

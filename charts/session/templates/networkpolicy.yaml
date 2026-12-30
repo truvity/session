@@ -44,6 +44,13 @@ spec:
     - ports:
         - {protocol: UDP, port: 53}
         - {protocol: TCP, port: 53}
+    {{- $t := $.Values.telemetry }}
+    {{- if and $t.endpoint $t.egress.to }}
+    {{- $port := regexFind ":[0-9]+$" (urlParse $t.endpoint).host | trimPrefix ":" | default (ternary "443" "80" (hasPrefix "https://" $t.endpoint)) }}
+    - to: {{- toYaml $t.egress.to | nindent 8 }}
+      ports:
+        - {protocol: TCP, port: {{ $t.egress.port | default $port | int }}}
+    {{- end }}
     {{- with $np.egress.rules }}
     {{- toYaml . | nindent 4 }}
     {{- end }}

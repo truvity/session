@@ -44,6 +44,8 @@ type Site struct {
 	answered atomic.Int64
 	// wraps and ringEntries count the items that a block of the site skipped (decision 0068).
 	wraps, ringEntries atomic.Int64
+	// rings are the numbers of the site's signing rings (rings.go).
+	rings []*ringNumbers
 }
 
 // ItemSkipped counts an item that a block of the site skipped: kind is "wrap" or "ring-entry". Nil counts nothing.
@@ -219,6 +221,30 @@ func (t *Table) ErrorPage(host string) (page []byte, ok bool) {
 		return nil, false
 	}
 	return s.Core.Rules().ErrorPage, true
+}
+
+// Samples gives every series of WriteMetrics, and those of decision 0071, to yield: what the telemetry of the process collects.
+func (t *Table) Samples(yield func(core.Sample)) {
+	number := func(yes bool) int64 {
+		if yes {
+			return 1
+		}
+		return 0
+	}
+	for _, s := range t.sites {
+		site := core.Label{Name: "site", Value: s.Name}
+		if s.Served() {
+			s.Core.Metrics().Samples(s.Name, yield)
+		}
+		s.ringSamples(yield)
+		yield(core.Sample{Name: "session_site_up", Labels: []core.Label{site}, Value: number(s.Served())})
+		yield(core.Sample{Name: "session_items_skipped_total", Labels: []core.Label{site, {Name: "kind", Value: "wrap"}}, Value: s.wraps.Load()})
+		yield(core.Sample{Name: "session_items_skipped_total", Labels: []core.Label{site, {Name: "kind", Value: "ring-entry"}}, Value: s.ringEntries.Load()})
+		yield(core.Sample{Name: "session_site_inflight_refused_total", Labels: []core.Label{site}, Value: s.refused.Load()})
+		yield(core.Sample{Name: "session_site_unavailable_total", Labels: []core.Label{site}, Value: s.answered.Load()})
+	}
+	yield(core.Sample{Name: "session_move_unfinished", Value: number(t.moveUnfinished)})
+	yield(core.Sample{Name: "session_no_site_total", Value: t.noSite.Load()})
 }
 
 // WriteMetrics writes the counters of every served site, and, for every site, whether it is served (session_site_up) and what its

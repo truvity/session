@@ -95,6 +95,17 @@ tests:
           - {labels: '{alertname="SessionCheckUnavailable",alertstate="firing",severity="critical",namespace="session",site="docs",reason="store"}', value: 30}
           - {labels: '{alertname="SessionCheckUnavailable",alertstate="firing",severity="critical",namespace="session",site="api",reason="store"}', value: 30}
 
+  # A client that hangs up during its checks sets off nothing.
+  - name: callers go away before the answer
+    interval: 1m
+    input_series:
+      - {series: 'session_site_up{namespace="session",job="session/session",pod="a",site="docs"}', values: 1x60}
+      - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="docs",outcome="allow",reason=""}', values: 0+10x60}
+      - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="docs",outcome="unavailable",reason="gone"}', values: 0+60x60}
+      - {series: 'kube_cronjob_created{namespace="session",cronjob="session-mint"}', values: 0x60}
+    promql_expr_test:
+      - {expr: 'ALERTS{alertstate="firing"}', eval_time: 40m, exp_samples: []}
+
   - name: mint stops succeeding
     interval: 1m
     input_series:
@@ -192,7 +203,7 @@ tests:
           - {labels: 'ALERTS{alertname="SessionStoreWriteFailed",alertstate="firing",severity="critical",namespace="session",site="api"}', value: 1}
           - {labels: 'ALERTS{alertname="SessionStoreWriteFailed",alertstate="firing",severity="critical",namespace="session",site="mcp"}', value: 1}
 
-  - name: the store takes writes, and callers that go away are counted as failures
+  - name: the store takes writes, and now and then one of them takes too long and is counted as a failure
     interval: 1m
     input_series:
       - {series: 'session_site_up{namespace="session",job="session/session",pod="a",site="docs"}', values: 1x180}

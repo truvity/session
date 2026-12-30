@@ -34,6 +34,9 @@ type fakeIssuer struct {
 	noPAR      bool              // the discovery document names no PAR endpoint, as sluis v1's (decision 0033)
 	key        *ecdsa.PrivateKey // signs the logout tokens of the back-channel tests; its public key is at /jwks
 	token      []byte            // the token endpoint's answer, for the tests of the callback
+
+	// before, when set, runs before the PAR and the token endpoint answer, with the context of the request.
+	before func(context.Context)
 }
 
 func newFakeIssuer(t *testing.T, revocation bool, status int) *fakeIssuer {
@@ -68,7 +71,11 @@ func newFakeIssuer(t *testing.T, revocation bool, status int) *fakeIssuer {
 		f.mu.Unlock()
 		w.WriteHeader(f.status)
 	})
-	mux.HandleFunc("POST /token", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("POST /token", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm() // the server sees that a client went away only when the body was read
+		if f.before != nil {
+			f.before(r.Context())
+		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
@@ -76,6 +83,9 @@ func newFakeIssuer(t *testing.T, revocation bool, status int) *fakeIssuer {
 	})
 	mux.HandleFunc("POST /par", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
+		if f.before != nil {
+			f.before(r.Context())
+		}
 		f.mu.Lock()
 		f.pars = append(f.pars, r.PostForm)
 		f.mu.Unlock()

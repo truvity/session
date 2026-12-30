@@ -181,8 +181,8 @@ func (anySignature) Verify(_ context.Context, raw string) ([]byte, error) {
 	return base64.RawURLEncoding.DecodeString(strings.Split(raw, ".")[1])
 }
 
-// metrics is the /metrics of one site after a check that passes, a bearer that is accepted, a check that is refused, and one while
-// the store is down.
+// metrics is the /metrics of one site after a check that passes, a bearer that is accepted, a check that is refused, one whose caller
+// went away, and one while the store is down.
 func metrics(t *testing.T) string {
 	t.Helper()
 	const issuer = "https://issuer.example.test"
@@ -213,20 +213,23 @@ func metrics(t *testing.T) string {
 	now := time.Now().Unix()
 	token := base64.RawURLEncoding.EncodeToString([]byte(`{"typ":"`+core.BearerTypATJWT+`"}`)) + "." +
 		base64.RawURLEncoding.EncodeToString(fmt.Appendf(nil, `{"iss":%q,"sub":"robot","aud":"robots","iat":%d,"exp":%d}`, issuer, now, now+60)) + ".c2ln"
-	check := func(path string, want core.Outcome) {
+	check := func(ctx context.Context, path string, want core.Outcome) {
 		t.Helper()
 		r := core.Request{Method: http.MethodGet, Host: "docs.example.test", Path: path, Header: http.Header{
 			"Cookie": {c.CookieName() + "=" + core.NewID()}, "Authorization": {"Bearer " + token},
 		}}
-		if d := table.Check(t.Context(), r); d.Outcome != want {
+		if d := table.Check(ctx, r); d.Outcome != want {
 			t.Fatalf("%s: outcome %v, want %v (%s)", path, d.Outcome, want, d.Reason)
 		}
 	}
-	check("/assets/logo.svg", core.Allow)
-	check("/robots/x", core.Allow)
-	check("/api/x", core.Deny)
+	check(t.Context(), "/assets/logo.svg", core.Allow)
+	check(t.Context(), "/robots/x", core.Allow)
+	check(t.Context(), "/api/x", core.Deny)
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	check(gone, "/api/x", core.Unavailable)
 	store.Down.Store(true)
-	check("/api/x", core.Unavailable)
+	check(t.Context(), "/api/x", core.Unavailable)
 	var b strings.Builder
 	if err := table.WriteMetrics(&b); err != nil {
 		t.Fatal(err)
