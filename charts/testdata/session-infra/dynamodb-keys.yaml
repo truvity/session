@@ -1,0 +1,7 @@
+# The table and the keys; the roles come from another program.
+session: {installation: docs, rootInstallation: devel/example-session-internal}
+store: {type: dynamodb, dynamodb: {create: true, table: session, deletionProtection: false, adopt: true}}
+aws:
+  region: eu-example-1
+  tags: {environment: devel}
+  keys: {create: true}

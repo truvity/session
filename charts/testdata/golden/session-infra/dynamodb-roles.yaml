@@ -1,0 +1,298 @@
+---
+# Source: session-infra/templates/roles.yaml
+apiVersion: iam.services.k8s.aws/v1alpha1
+kind: Role
+metadata:
+  name: session-infra-serve
+  labels:
+    app.kubernetes.io/name: session-infra
+    app.kubernetes.io/instance: session-infra
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: session-infra-0.0.0
+spec:
+  name: example-session-session
+  description: "session, ServiceAccount session/session: opens pairs under the root"
+  permissionsBoundary: "arn:aws:iam::000000000000:policy/boundary"
+  assumeRolePolicyDocument: |-
+    {
+      "Statement": [
+        {
+          "Action": [
+            "sts:AssumeRole",
+            "sts:TagSession"
+          ],
+          "Condition": {
+            "StringEquals": {
+              "aws:RequestTag/eks-cluster-arn": "arn:aws:eks:eu-example-1:000000000000:cluster/example",
+              "aws:RequestTag/kubernetes-namespace": "session",
+              "aws:RequestTag/kubernetes-service-account": "session"
+            }
+          },
+          "Effect": "Allow",
+          "Principal": {
+            "Service": "pods.eks.amazonaws.com"
+          },
+          "Sid": "PodIdentity"
+        }
+      ],
+      "Version": "2012-10-17"
+    }
+  inlinePolicies:
+    session: |-
+      {
+        "Statement": [
+          {
+            "Action": [
+              "dynamodb:GetItem",
+              "dynamodb:BatchGetItem",
+              "dynamodb:Query",
+              "dynamodb:PutItem",
+              "dynamodb:DeleteItem",
+              "dynamodb:ConditionCheckItem"
+            ],
+            "Effect": "Allow",
+            "Resource": "arn:aws:dynamodb:eu-example-1:000000000000:table/session",
+            "Sid": "Table"
+          },
+          {
+            "Action": [
+              "kms:Decrypt"
+            ],
+            "Condition": {
+              "ForAllValues:StringEquals": {
+                "kms:EncryptionContextKeys": [
+                  "domain",
+                  "installation",
+                  "scope",
+                  "purpose",
+                  "generation"
+                ]
+              },
+              "StringEquals": {
+                "kms:EncryptionContext:domain": "token",
+                "kms:EncryptionContext:installation": "devel/example-session-internal",
+                "kms:EncryptionContext:purpose": [
+                  "client-assertion",
+                  "identity-header"
+                ]
+              }
+            },
+            "Effect": "Allow",
+            "Resource": "arn:aws:kms:eu-example-1:000000000000:key/00000000-0000-4000-8000-000000000001",
+            "Sid": "OpenPairs"
+          },
+          {
+            "Action": [
+              "kms:DescribeKey"
+            ],
+            "Effect": "Allow",
+            "Resource": "arn:aws:kms:eu-example-1:000000000000:key/00000000-0000-4000-8000-000000000001",
+            "Sid": "FindTheRoot"
+          },
+          {
+            "Action": [
+              "kms:DescribeKey",
+              "kms:GetPublicKey",
+              "kms:DeriveSharedSecret"
+            ],
+            "Effect": "Allow",
+            "Resource": "arn:aws:kms:eu-example-1:000000000000:key/00000000-0000-4000-8000-000000000002",
+            "Sid": "WrapDataKeys"
+          },
+          {
+            "Action": [
+              "sqs:SendMessage"
+            ],
+            "Effect": "Allow",
+            "Resource": "arn:aws:sqs:eu-example-1:000000000000:audit.fifo",
+            "Sid": "Audit"
+          }
+        ],
+        "Version": "2012-10-17"
+      }
+  tags:
+    - key: environment
+      value: devel
+    - key: owner
+      value: docs
+
+---
+# Source: session-infra/templates/roles.yaml
+apiVersion: iam.services.k8s.aws/v1alpha1
+kind: Role
+metadata:
+  name: session-infra-mint
+  labels:
+    app.kubernetes.io/name: session-infra
+    app.kubernetes.io/instance: session-infra
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: session-infra-0.0.0
+spec:
+  name: example-session-session-mint
+  description: "session, ServiceAccount session/session-mint: makes pairs under the root"
+  permissionsBoundary: "arn:aws:iam::000000000000:policy/boundary"
+  assumeRolePolicyDocument: |-
+    {
+      "Statement": [
+        {
+          "Action": [
+            "sts:AssumeRole",
+            "sts:TagSession"
+          ],
+          "Condition": {
+            "StringEquals": {
+              "aws:RequestTag/eks-cluster-arn": "arn:aws:eks:eu-example-1:000000000000:cluster/example",
+              "aws:RequestTag/kubernetes-namespace": "session",
+              "aws:RequestTag/kubernetes-service-account": "session-mint"
+            }
+          },
+          "Effect": "Allow",
+          "Principal": {
+            "Service": "pods.eks.amazonaws.com"
+          },
+          "Sid": "PodIdentity"
+        }
+      ],
+      "Version": "2012-10-17"
+    }
+  inlinePolicies:
+    session: |-
+      {
+        "Statement": [
+          {
+            "Action": [
+              "dynamodb:GetItem",
+              "dynamodb:BatchGetItem",
+              "dynamodb:PutItem"
+            ],
+            "Effect": "Allow",
+            "Resource": "arn:aws:dynamodb:eu-example-1:000000000000:table/session",
+            "Sid": "Table"
+          },
+          {
+            "Action": [
+              "kms:GenerateDataKeyPairWithoutPlaintext"
+            ],
+            "Condition": {
+              "ForAllValues:StringEquals": {
+                "kms:EncryptionContextKeys": [
+                  "domain",
+                  "installation",
+                  "scope",
+                  "purpose",
+                  "generation"
+                ]
+              },
+              "StringEquals": {
+                "kms:EncryptionContext:domain": "token",
+                "kms:EncryptionContext:installation": "devel/example-session-internal",
+                "kms:EncryptionContext:purpose": [
+                  "client-assertion",
+                  "identity-header"
+                ]
+              }
+            },
+            "Effect": "Allow",
+            "Resource": "arn:aws:kms:eu-example-1:000000000000:key/00000000-0000-4000-8000-000000000001",
+            "Sid": "MakePairs"
+          },
+          {
+            "Action": [
+              "kms:DescribeKey"
+            ],
+            "Effect": "Allow",
+            "Resource": "arn:aws:kms:eu-example-1:000000000000:key/00000000-0000-4000-8000-000000000001",
+            "Sid": "FindTheRoot"
+          }
+        ],
+        "Version": "2012-10-17"
+      }
+  tags:
+    - key: environment
+      value: devel
+    - key: owner
+      value: docs
+
+---
+# Source: session-infra/templates/roles.yaml
+apiVersion: eks.services.k8s.aws/v1alpha1
+kind: PodIdentityAssociation
+metadata:
+  name: session-infra-serve
+  labels:
+    app.kubernetes.io/name: session-infra
+    app.kubernetes.io/instance: session-infra
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: session-infra-0.0.0
+  annotations:
+    services.k8s.aws/region: eu-example-1
+spec:
+  clusterName: example
+  namespace: session
+  serviceAccount: session
+  roleRef: {from: {name: session-infra-serve}}
+  tags:
+    environment: devel
+    owner: docs
+
+---
+# Source: session-infra/templates/roles.yaml
+apiVersion: eks.services.k8s.aws/v1alpha1
+kind: PodIdentityAssociation
+metadata:
+  name: session-infra-mint
+  labels:
+    app.kubernetes.io/name: session-infra
+    app.kubernetes.io/instance: session-infra
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: session-infra-0.0.0
+  annotations:
+    services.k8s.aws/region: eu-example-1
+spec:
+  clusterName: example
+  namespace: session
+  serviceAccount: session-mint
+  roleRef: {from: {name: session-infra-mint}}
+  tags:
+    environment: devel
+    owner: docs
+
+---
+# Source: session-infra/templates/dynamodb.yaml
+# The layout is atoom's (store/dynamodb, docs/layout.md): two binary keys, no index, the expiry in `ttl`.
+# No point-in-time recovery: a table that is lost means that everybody signs in again and `session mint` makes new pairs.
+apiVersion: dynamodb.services.k8s.aws/v1alpha1
+kind: Table
+metadata:
+  name: session-infra
+  labels:
+    app.kubernetes.io/name: session-infra
+    app.kubernetes.io/instance: session-infra
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: session-infra-0.0.0
+  annotations:
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    services.k8s.aws/deletion-policy: retain
+    services.k8s.aws/region: eu-example-1
+spec:
+  tableName: session
+  attributeDefinitions:
+    - {attributeName: pk, attributeType: B}
+    - {attributeName: sk, attributeType: B}
+  keySchema:
+    - {attributeName: pk, keyType: HASH}
+    - {attributeName: sk, keyType: RANGE}
+  billingMode: PAY_PER_REQUEST
+  timeToLive: {attributeName: ttl, enabled: true}
+  deletionProtectionEnabled: true
+  tags:
+    - key: environment
+      value: devel
+    - key: owner
+      value: docs

@@ -1,0 +1,8 @@
+# The keys alone, with key policies of the operator's own.
+session: {installation: docs, rootInstallation: devel/example-session-internal}
+aws:
+  region: eu-example-1
+  keys:
+    create: true
+    root: {policy: '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::000000000000:root"},"Action":"kms:*","Resource":"*"}]}'}
+    wrapping: {policy: '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::000000000000:root"},"Action":"kms:*","Resource":"*"}]}'}

@@ -140,6 +140,18 @@ func TestMintOnlyMakesPairsUnderTheRoot(t *testing.T) {
 			t.Errorf("context %v", c.Context)
 		}
 	}
+	// It finds the root with DescribeKey, and touches no other key: the role that the chart session-infra makes for it has these two
+	// calls on the root and nothing on the wrapping key.
+	if m.kms.Calls(kmstest.OpDescribeKey)["alias/session/vendor/root"] == 0 {
+		t.Errorf("the minter did not look the root up: %v", m.kms.Calls(kmstest.OpDescribeKey))
+	}
+	for _, op := range []string{kmstest.OpDescribeKey, kmstest.OpGetPublicKey, kmstest.OpDeriveSharedSecret, kmstest.OpSign} {
+		for id := range m.kms.Calls(op) {
+			if id != "alias/session/vendor/root" {
+				t.Errorf("the minter called %s on %s", op, id)
+			}
+		}
+	}
 }
 
 // A site named by --anchor-client-assertion has its client assertion on the anchor key, so the minter makes no pair of it; a site of

@@ -11,4 +11,4 @@ version="${KUBERNETES_VERSION:-1.36.0}"
 kubeconform -kubernetes-version "$version" -strict -summary \
     -schema-location default \
     -schema-location 'charts/testdata/crds/{{ .Group }}_{{ .ResourceKind }}_{{ .ResourceAPIVersion }}.json' \
-    charts/testdata/golden/*.yaml
+    charts/testdata/golden/*.yaml charts/testdata/golden/session-infra/*.yaml

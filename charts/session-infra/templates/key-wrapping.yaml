@@ -1,0 +1,33 @@
+{{- /* The second key, in a file of its own: it goes away when session needs the root alone. With it go aws.keys.wrapping in
+values.yaml and in the schema, its statement in roles.yaml ("The wrapping key"), its checks in _helpers.tpl and its lines in NOTES.txt. */}}
+{{- include "session-infra.validate" . }}
+{{- if and .Values.aws.keys.create .Values.aws.keys.wrapping.enabled }}
+{{- $name := printf "%s-wrapping" (include "session-infra.fullname" .) }}
+# The wrapping key: session's data keys are wrapped by agreement with it (ECDH). KMS does not rotate a key of this kind.
+apiVersion: kms.services.k8s.aws/v1alpha1
+kind: Key
+metadata:
+  name: {{ $name }}
+  labels: {{- include "session-infra.labels" . | nindent 4 }}
+  annotations: {{- include "session-infra.keep" . | nindent 4 }}
+spec:
+  description: {{ printf "wrapping key of session, installation %s" .Values.session.installation | quote }}
+  keySpec: ECC_NIST_P384
+  keyUsage: KEY_AGREEMENT
+  {{- with .Values.aws.keys.wrapping.policy }}
+  policy: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.aws.tags }}
+  tags: {{- include "session-infra.tags" (dict "tags" . "keyField" "tagKey" "valueField" "tagValue") | nindent 4 }}
+  {{- end }}
+---
+apiVersion: kms.services.k8s.aws/v1alpha1
+kind: Alias
+metadata:
+  name: {{ $name }}
+  labels: {{- include "session-infra.labels" . | nindent 4 }}
+  annotations: {{- include "session-infra.keep" . | nindent 4 }}
+spec:
+  name: {{ include "session-infra.alias" (dict "root" . "slot" "wrapping") }}
+  targetKeyRef: {from: {name: {{ $name }}}}
+{{- end }}

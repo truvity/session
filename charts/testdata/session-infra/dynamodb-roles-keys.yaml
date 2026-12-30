@@ -1,0 +1,10 @@
+# Everything on AWS made here.
+session: {installation: docs, rootInstallation: devel/example-session-internal}
+store: {type: dynamodb, dynamodb: {create: true, table: session}}
+aws:
+  region: eu-example-1
+  accountId: "000000000000"
+  clusterName: example
+  tags: {environment: devel, owner: docs}
+  roles: {create: true}
+  keys: {create: true}

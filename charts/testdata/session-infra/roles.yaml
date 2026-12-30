@@ -1,0 +1,14 @@
+# The roles alone: the table, by ARN, and the keys, by alias, are made elsewhere.
+session: {installation: docs, rootInstallation: devel/example-session-internal, namespace: sites}
+store: {type: dynamodb, dynamodb: {table: "arn:aws:dynamodb:eu-example-1:000000000000:table/session"}}
+aws:
+  region: eu-example-1
+  accountId: "000000000000"
+  clusterName: example
+  roles:
+    create: true
+    server: {name: session-serve, policyArns: ["arn:aws:iam::000000000000:policy/read-the-site-file"]}
+    minter: {name: session-mint, policyArns: ["arn:aws:iam::000000000000:policy/read-the-site-file"]}
+  keys:
+    root: {key: alias/shared/root}
+    wrapping: {key: "arn:aws:kms:eu-example-1:000000000000:alias/shared/wrapping"}

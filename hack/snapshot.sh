@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
-# Build the images and package the chart the way a release does: GoReleaser builds and pushes every image and records what it
-# pushed, then helmctl puts the digest into charts/session (into dist/charts; nothing pushes the chart).
+# Build the images and package the charts the way a release does: GoReleaser builds and pushes every image and records what it
+# pushed, then helmctl puts the digest into charts/session and packages it and charts/session-infra (into dist/charts; nothing
+# pushes a chart).
 #
 # Without IMAGE_REPO the images go to a registry in a container on the loopback, removed at the end, so nothing leaves this
 # machine. The chart then names that registry: it is for looking at, not for installing elsewhere. image.yaml sets
@@ -56,16 +57,22 @@ done
 
 [ "${SNAPSHOT_IMAGES_ONLY:-}" != true ] || exit 0
 
-step "the chart, packaged from what was just pushed"
+step "the charts, packaged from what was just pushed"
 rm -rf dist/charts
 bin/helmctl goreleaser-manifest --goreleaser-dist dist -o dist/goreleaser-manifest.json
-bin/helmctl package \
-    --chart charts/session \
-    --manifest dist/goreleaser-manifest.json \
-    --require-image-digests \
-    --output dist/charts
+for chart in session session-infra; do
+    bin/helmctl package \
+        --chart "charts/$chart" \
+        --manifest dist/goreleaser-manifest.json \
+        --require-image-digests \
+        --output dist/charts
+done
 
-# The chart renders with the digest it carries: nothing but a site's own settings is given.
-step "the packaged chart, rendered"
-helm template session dist/charts/session-*.tgz --values charts/testdata/dynamodb.yaml | grep -m1 'image: .*@sha256:'
+# The chart renders with the digest it carries: nothing but a site's own settings is given. session-infra holds no image. Both
+# have the version of this build.
+step "the packaged charts, rendered"
+version=${GORELEASER_CURRENT_TAG#v}
+helm template session "dist/charts/session-$version.tgz" --values charts/testdata/dynamodb.yaml | grep -m1 'image: .*@sha256:'
+helm template session-infra "dist/charts/session-infra-$version.tgz" --values charts/testdata/session-infra/dynamodb-roles-keys.yaml |
+    grep -m1 "helm.sh/chart: session-infra-$version\$"
 ls dist/charts

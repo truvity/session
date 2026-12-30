@@ -1,0 +1,90 @@
+---
+# Source: session-infra/templates/key-root.yaml
+apiVersion: kms.services.k8s.aws/v1alpha1
+kind: Alias
+metadata:
+  name: session-infra-root
+  labels:
+    app.kubernetes.io/name: session-infra
+    app.kubernetes.io/instance: session-infra
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: session-infra-0.0.0
+  annotations:
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    services.k8s.aws/deletion-policy: retain
+    services.k8s.aws/region: eu-example-1
+spec:
+  name: alias/session/docs/root
+  targetKeyRef: {from: {name: session-infra-root}}
+
+---
+# Source: session-infra/templates/key-wrapping.yaml
+apiVersion: kms.services.k8s.aws/v1alpha1
+kind: Alias
+metadata:
+  name: session-infra-wrapping
+  labels:
+    app.kubernetes.io/name: session-infra
+    app.kubernetes.io/instance: session-infra
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: session-infra-0.0.0
+  annotations:
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    services.k8s.aws/deletion-policy: retain
+    services.k8s.aws/region: eu-example-1
+spec:
+  name: alias/session/docs/wrapping
+  targetKeyRef: {from: {name: session-infra-wrapping}}
+
+---
+# Source: session-infra/templates/key-root.yaml
+# The root: the signing pairs of every day are wrapped under it.
+apiVersion: kms.services.k8s.aws/v1alpha1
+kind: Key
+metadata:
+  name: session-infra-root
+  labels:
+    app.kubernetes.io/name: session-infra
+    app.kubernetes.io/instance: session-infra
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: session-infra-0.0.0
+  annotations:
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    services.k8s.aws/deletion-policy: retain
+    services.k8s.aws/region: eu-example-1
+spec:
+  description: "root key of session, installation docs"
+  keySpec: SYMMETRIC_DEFAULT
+  keyUsage: ENCRYPT_DECRYPT
+  enableKeyRotation: true
+  policy: "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::000000000000:root\"},\"Action\":\"kms:*\",\"Resource\":\"*\"}]}"
+
+---
+# Source: session-infra/templates/key-wrapping.yaml
+# The wrapping key: session's data keys are wrapped by agreement with it (ECDH). KMS does not rotate a key of this kind.
+apiVersion: kms.services.k8s.aws/v1alpha1
+kind: Key
+metadata:
+  name: session-infra-wrapping
+  labels:
+    app.kubernetes.io/name: session-infra
+    app.kubernetes.io/instance: session-infra
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: session-infra-0.0.0
+  annotations:
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    services.k8s.aws/deletion-policy: retain
+    services.k8s.aws/region: eu-example-1
+spec:
+  description: "wrapping key of session, installation docs"
+  keySpec: ECC_NIST_P384
+  keyUsage: KEY_AGREEMENT
+  policy: "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::000000000000:root\"},\"Action\":\"kms:*\",\"Resource\":\"*\"}]}"

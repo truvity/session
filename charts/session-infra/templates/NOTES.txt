@@ -1,0 +1,60 @@
+{{- $v := .Values }}
+{{- $k := $v.aws.keys }}
+{{- $kms := or $k.create $k.root.key }}
+{{- $defaultRoot := include "session-infra.alias" (dict "root" . "slot" "root") }}
+{{- $defaultWrapping := include "session-infra.alias" (dict "root" . "slot" "wrapping") -}}
+{{ include "session-infra.fullname" . }} made what the values asked for. The operators do the rest: see that each object is ready.
+{{- if include "session-infra.makesAws" . }}
+
+  kubectl -n {{ .Release.Namespace }} get {{ list (ternary "tables.dynamodb.services.k8s.aws" "" (eq (include "session-infra.makesTable" .) "true")) (ternary "roles.iam.services.k8s.aws,podidentityassociations.eks.services.k8s.aws" "" $v.aws.roles.create) (ternary "keys.kms.services.k8s.aws,aliases.kms.services.k8s.aws" "" $k.create) | compact | join "," }}
+{{- end }}
+{{- if eq $v.store.type "postgres" }}
+
+  kubectl -n {{ .Release.Namespace }} wait --for=condition=Ready --timeout=10m cluster.postgresql.cnpg.io/{{ include "session-infra.pgCluster" . }}
+{{- end }}
+
+Values for the chart `session`, to add to yours:
+
+# session values: begin
+{{- with $v.session.installation }}
+# The installation is {{ . }}: `installation`, or the name of the one site when that is empty.
+{{- end }}
+{{- if eq $v.store.type "dynamodb" }}
+store: {type: dynamodb, dynamodb: {table: {{ regexReplaceAll "^arn:.*:table/" $v.store.dynamodb.table "" }}}}
+{{- else if eq $v.store.type "postgres" }}
+store: {type: postgres, postgres: {existingSecret: {{ include "session-infra.pgCluster" . }}-app, key: uri}}
+{{- end }}
+{{- if or $kms $v.session.rootInstallation }}
+keys:
+  {{- with $v.session.rootInstallation }}
+  rootInstallation: {{ . | quote }}
+  {{- end }}
+  {{- if $kms }}
+  {{- if ne $v.session.kmsAliasPrefix "session" }}
+  kmsAliasPrefix: {{ $v.session.kmsAliasPrefix }}
+  {{- end }}
+  {{- if $k.wrapping.enabled }}
+  wrapping: awskms
+  {{- end }}
+  root: {driver: awskms{{ if and $k.root.key (ne $k.root.key $defaultRoot) }}, key: {{ $k.root.key | quote }}{{ end }}}
+  {{- end }}
+{{- end }}
+{{- if include "session-infra.makesAws" . }}
+# A list replaces yours: when you have an extraEnv (PGSSLMODE, SSL_CERT_FILE), add this entry to it instead.
+extraEnv: [{name: AWS_REGION, value: {{ $v.aws.region }}}]
+{{- end }}
+{{- if $v.aws.roles.create }}
+serviceAccount: {name: {{ $v.session.serviceAccount }}}
+mint: {serviceAccount: {name: {{ $v.session.mintServiceAccount }}}}
+{{- end }}
+# session values: end
+{{- if and $k.wrapping.enabled $k.wrapping.key (ne $k.wrapping.key $defaultWrapping) }}
+
+The chart `session` finds the wrapping key by its alias alone. {{ $k.wrapping.key }} must carry the alias {{ if $v.session.installation }}{{ $defaultWrapping }}{{ else }}alias/{{ $v.session.kmsAliasPrefix }}/<installation>/wrapping{{ end }}.
+{{- end }}
+{{- if eq $v.store.type "postgres" }}
+
+PostgreSQL holds the store, not the keys: session still needs a root key, on KMS or in a key driver over a socket.
+{{- end }}
+
+`helm uninstall` leaves the table, the keys, their aliases and the PostgreSQL cluster where they are. How to remove them by hand: docs/install.md.

@@ -1,0 +1,264 @@
+---
+# Source: session-infra/templates/roles.yaml
+apiVersion: iam.services.k8s.aws/v1alpha1
+kind: Role
+metadata:
+  name: session-infra-serve
+  labels:
+    app.kubernetes.io/name: session-infra
+    app.kubernetes.io/instance: session-infra
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: session-infra-0.0.0
+spec:
+  name: example-session-session
+  description: "session, ServiceAccount session/session: opens pairs under the root"
+  assumeRolePolicyDocument: |-
+    {
+      "Statement": [
+        {
+          "Action": [
+            "sts:AssumeRole",
+            "sts:TagSession"
+          ],
+          "Condition": {
+            "StringEquals": {
+              "aws:RequestTag/eks-cluster-arn": "arn:aws:eks:eu-example-1:000000000000:cluster/example",
+              "aws:RequestTag/kubernetes-namespace": "session",
+              "aws:RequestTag/kubernetes-service-account": "session"
+            }
+          },
+          "Effect": "Allow",
+          "Principal": {
+            "Service": "pods.eks.amazonaws.com"
+          },
+          "Sid": "PodIdentity"
+        }
+      ],
+      "Version": "2012-10-17"
+    }
+  inlinePolicies:
+    session: |-
+      {
+        "Statement": [
+          {
+            "Action": [
+              "kms:Decrypt"
+            ],
+            "Condition": {
+              "ForAllValues:StringEquals": {
+                "kms:EncryptionContextKeys": [
+                  "domain",
+                  "installation",
+                  "scope",
+                  "purpose",
+                  "generation"
+                ]
+              },
+              "ForAnyValue:StringEquals": {
+                "kms:ResourceAliases": "alias/session/docs/root"
+              },
+              "StringEquals": {
+                "kms:EncryptionContext:domain": "token",
+                "kms:EncryptionContext:installation": "devel/example-session-internal",
+                "kms:EncryptionContext:purpose": [
+                  "client-assertion",
+                  "identity-header"
+                ]
+              }
+            },
+            "Effect": "Allow",
+            "Resource": "arn:aws:kms:eu-example-1:000000000000:key/*",
+            "Sid": "OpenPairs"
+          },
+          {
+            "Action": [
+              "kms:DescribeKey"
+            ],
+            "Condition": {
+              "ForAnyValue:StringEquals": {
+                "kms:ResourceAliases": "alias/session/docs/root"
+              }
+            },
+            "Effect": "Allow",
+            "Resource": "arn:aws:kms:eu-example-1:000000000000:key/*",
+            "Sid": "FindTheRoot"
+          }
+        ],
+        "Version": "2012-10-17"
+      }
+
+---
+# Source: session-infra/templates/roles.yaml
+apiVersion: iam.services.k8s.aws/v1alpha1
+kind: Role
+metadata:
+  name: session-infra-mint
+  labels:
+    app.kubernetes.io/name: session-infra
+    app.kubernetes.io/instance: session-infra
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: session-infra-0.0.0
+spec:
+  name: example-session-session-mint
+  description: "session, ServiceAccount session/session-mint: makes pairs under the root"
+  assumeRolePolicyDocument: |-
+    {
+      "Statement": [
+        {
+          "Action": [
+            "sts:AssumeRole",
+            "sts:TagSession"
+          ],
+          "Condition": {
+            "StringEquals": {
+              "aws:RequestTag/eks-cluster-arn": "arn:aws:eks:eu-example-1:000000000000:cluster/example",
+              "aws:RequestTag/kubernetes-namespace": "session",
+              "aws:RequestTag/kubernetes-service-account": "session-mint"
+            }
+          },
+          "Effect": "Allow",
+          "Principal": {
+            "Service": "pods.eks.amazonaws.com"
+          },
+          "Sid": "PodIdentity"
+        }
+      ],
+      "Version": "2012-10-17"
+    }
+  inlinePolicies:
+    session: |-
+      {
+        "Statement": [
+          {
+            "Action": [
+              "kms:GenerateDataKeyPairWithoutPlaintext"
+            ],
+            "Condition": {
+              "ForAllValues:StringEquals": {
+                "kms:EncryptionContextKeys": [
+                  "domain",
+                  "installation",
+                  "scope",
+                  "purpose",
+                  "generation"
+                ]
+              },
+              "ForAnyValue:StringEquals": {
+                "kms:ResourceAliases": "alias/session/docs/root"
+              },
+              "StringEquals": {
+                "kms:EncryptionContext:domain": "token",
+                "kms:EncryptionContext:installation": "devel/example-session-internal",
+                "kms:EncryptionContext:purpose": [
+                  "client-assertion",
+                  "identity-header"
+                ]
+              }
+            },
+            "Effect": "Allow",
+            "Resource": "arn:aws:kms:eu-example-1:000000000000:key/*",
+            "Sid": "MakePairs"
+          },
+          {
+            "Action": [
+              "kms:DescribeKey"
+            ],
+            "Condition": {
+              "ForAnyValue:StringEquals": {
+                "kms:ResourceAliases": "alias/session/docs/root"
+              }
+            },
+            "Effect": "Allow",
+            "Resource": "arn:aws:kms:eu-example-1:000000000000:key/*",
+            "Sid": "FindTheRoot"
+          }
+        ],
+        "Version": "2012-10-17"
+      }
+
+---
+# Source: session-infra/templates/key-root.yaml
+apiVersion: kms.services.k8s.aws/v1alpha1
+kind: Alias
+metadata:
+  name: session-infra-root
+  labels:
+    app.kubernetes.io/name: session-infra
+    app.kubernetes.io/instance: session-infra
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: session-infra-0.0.0
+  annotations:
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    services.k8s.aws/deletion-policy: retain
+    services.k8s.aws/region: eu-example-1
+spec:
+  name: alias/session/docs/root
+  targetKeyRef: {from: {name: session-infra-root}}
+
+---
+# Source: session-infra/templates/key-root.yaml
+# The root: the signing pairs of every day are wrapped under it.
+apiVersion: kms.services.k8s.aws/v1alpha1
+kind: Key
+metadata:
+  name: session-infra-root
+  labels:
+    app.kubernetes.io/name: session-infra
+    app.kubernetes.io/instance: session-infra
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: session-infra-0.0.0
+  annotations:
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    services.k8s.aws/deletion-policy: retain
+    services.k8s.aws/region: eu-example-1
+spec:
+  description: "root key of session, installation docs"
+  keySpec: SYMMETRIC_DEFAULT
+  keyUsage: ENCRYPT_DECRYPT
+  enableKeyRotation: true
+
+---
+# Source: session-infra/templates/roles.yaml
+apiVersion: eks.services.k8s.aws/v1alpha1
+kind: PodIdentityAssociation
+metadata:
+  name: session-infra-serve
+  labels:
+    app.kubernetes.io/name: session-infra
+    app.kubernetes.io/instance: session-infra
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: session-infra-0.0.0
+  annotations:
+    services.k8s.aws/region: eu-example-1
+spec:
+  clusterName: example
+  namespace: session
+  serviceAccount: session
+  roleRef: {from: {name: session-infra-serve}}
+
+---
+# Source: session-infra/templates/roles.yaml
+apiVersion: eks.services.k8s.aws/v1alpha1
+kind: PodIdentityAssociation
+metadata:
+  name: session-infra-mint
+  labels:
+    app.kubernetes.io/name: session-infra
+    app.kubernetes.io/instance: session-infra
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: session-infra-0.0.0
+  annotations:
+    services.k8s.aws/region: eu-example-1
+spec:
+  clusterName: example
+  namespace: session
+  serviceAccount: session-mint
+  roleRef: {from: {name: session-infra-mint}}

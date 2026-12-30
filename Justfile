@@ -26,6 +26,17 @@ atoom_store_rqlite_image := "ghcr.io/opwerm/atoom-store-rqlite:0.38.0@sha256:e70
 atoom_key_software_image := "ghcr.io/opwerm/atoom-key-software:0.38.0@sha256:bc0cf5a4479a2b88c66328c981415f67e0cbb70f8c7cea4a1b59ecf179112b27"
 postgres_image := "postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325"
 atoom_store_postgres_image := "ghcr.io/opwerm/atoom-store-postgres:0.38.0@sha256:86c5af3bc7a4b22ccc98a40d66a63b9d4fdc33d6c4eef8a2953e4881fad254dc"
+# The charts in a cluster (test-chart-postgres, test-chart-dynamodb): the node image that kind 0.32.0 was released with, a registry for the
+# image of the tree, the CloudNativePG operator with its manifest and the PostgreSQL it runs by default (the smaller variant), and ACK's
+# controller. The operators' versions are those of the schemas in charts/testdata/crds.
+kind_node_image := "kindest/node:v1.36.1@sha256:3489c7674813ba5d8b1a9977baea8a6e553784dab7b84759d1014dbd78f7ebd5"
+registry_image := "registry:3.0.0@sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e"
+cnpg_version := "1.31.0"
+cnpg_manifest_sha256 := "8c21ba315125dc9b32f7c7e91dd25afd417b13865d5d4b1fd924b3387a404520"
+cnpg_image := "ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0@sha256:6ed63fb1eabc68487e1abdc5ca70973ccb8caced885f887a8953f0260ca9293e"
+cnpg_postgres_image := "ghcr.io/cloudnative-pg/postgresql:19.0-minimal-trixie@sha256:6d49d27c46357c97e4e6b3226c5a7128abf20f342ee8efb5571ac501c64ba800"
+ack_dynamodb_chart := "oci://public.ecr.aws/aws-controllers-k8s/dynamodb-chart:1.17.1@sha256:05796d63862476eff002dd785635bb24aae93ae15c0251cf7c19918cb469f28c"
+ack_dynamodb_image := "public.ecr.aws/aws-controllers-k8s/dynamodb-controller:1.17.1@sha256:4c852ac58e7249904f656531d7b3caf0748cceac7d2f97c7e24bee514fdc22c3"
 
 default:
     @just --list
@@ -34,7 +45,7 @@ default:
 lambda_image := "public.ecr.aws/lambda/provided:al2023@sha256:4389209379db22f6caca72748d8cbfd86a470b5d0a9ff9efcdcf47198175edce"
 
 # Everything CI runs.
-check: lint check-catalogue check-atoom-images release-hold-test goreleaser-check chart build test test-dynamodb test-postgres test-nats test-keycloak test-sluis-v1 test-envoy test-nginx test-conformance test-oidf test-socket-drivers test-stack test-lambda test-one-machine snapshot vuln
+check: lint check-catalogue check-atoom-images release-hold-test goreleaser-check chart build test test-dynamodb test-postgres test-nats test-keycloak test-sluis-v1 test-envoy test-nginx test-conformance test-oidf test-socket-drivers test-stack test-lambda test-one-machine test-chart-postgres test-chart-dynamodb snapshot vuln
 
 # Build every package. CGO is off: the binary is static.
 build:
@@ -86,13 +97,17 @@ goreleaser-check:
     local=$(grep -oE 'gcr\.io/distroless/[^ ]+@sha256:[0-9a-f]{64}' .ko.yaml | sort -u)
     [ -n "$release" ] && [ "$release" = "$local" ] || { echo "goreleaser-check: .goreleaser.yaml and .ko.yaml name different bases" >&2; exit 1; }
 
-# The chart: lint, the render tests (goldens, schema), and every committed render against the Kubernetes API's schemas, which
-# kubeconform fetches. After a change to a template run `just golden` and read the diff.
+# The two charts: lint, the render tests (goldens, schema, the rights of the AWS roles), and every committed render against the
+# Kubernetes API's schemas, which kubeconform fetches, and those of the operators (charts/testdata/crds). After a change to a
+# template run `just golden` and read the diff.
 chart:
     #!/usr/bin/env bash
     set -euo pipefail
     for values in charts/testdata/*.yaml; do
         helm lint --strict charts/session --values "$values" --set images.session.digest=sha256:0000000000000000000000000000000000000000000000000000000000000000
+    done
+    for values in charts/testdata/session-infra/*.yaml; do
+        helm lint --strict charts/session-infra --values "$values"
     done
     go test -count=1 ./charts/...
     hack/kubeconform.sh
@@ -101,9 +116,9 @@ chart:
 crd-schemas:
     go run ./hack/crdschemas
 
-# Write the chart's golden renders. Read the diff before committing it.
+# Write the charts' golden renders. Read the diff before committing it.
 golden:
-    UPDATE_GOLDEN=1 go test -count=1 -run '^TestWhatTheChartRenders$' ./charts/
+    UPDATE_GOLDEN=1 go test -count=1 -run '^TestWhatThe(Infra)?ChartRenders$' ./charts/
 
 # With the images built from this tree: start the stack, run `signin check` with a headless browser, see that the check fails
 # on a page that forgets the CSRF header, run the other commands, see that nothing in the stack reaches another network, and
@@ -683,6 +698,19 @@ site-serve address="127.0.0.1:8000":
 test-one-machine:
     POSTGRES_IMAGE="{{ postgres_image }}" NGINX_IMAGE="{{ nginx_image }}" KMS_IMAGE="{{ local_kms_image }}" CURL_IMAGE="{{ curl_image }}" \
       KEY_SOFTWARE_IMAGE="{{ atoom_key_software_image }}" deploy/one-machine/check.sh
+
+# The two charts in a kind cluster of this run: session-infra makes a PostgreSQL cluster with the CloudNativePG operator, and session,
+# built from this tree, runs on it through the loss of a server pod, of the primary, and an uninstall (hack/chart-in-kind.sh).
+test-chart-postgres:
+    KIND_NODE_IMAGE="{{ kind_node_image }}" REGISTRY_IMAGE="{{ registry_image }}" NGINX_IMAGE="{{ nginx_image }}" CURL_IMAGE="{{ curl_image }}" \
+      KEY_SOFTWARE_IMAGE="{{ atoom_key_software_image }}" CNPG_VERSION="{{ cnpg_version }}" CNPG_MANIFEST_SHA256="{{ cnpg_manifest_sha256 }}" \
+      CNPG_IMAGE="{{ cnpg_image }}" CNPG_POSTGRES_IMAGE="{{ cnpg_postgres_image }}" hack/chart-in-kind.sh postgres
+
+# The same with a DynamoDB table that ACK's controller makes in DynamoDB Local.
+test-chart-dynamodb:
+    KIND_NODE_IMAGE="{{ kind_node_image }}" REGISTRY_IMAGE="{{ registry_image }}" NGINX_IMAGE="{{ nginx_image }}" CURL_IMAGE="{{ curl_image }}" \
+      KEY_SOFTWARE_IMAGE="{{ atoom_key_software_image }}" ACK_DYNAMODB_CHART="{{ ack_dynamodb_chart }}" ACK_DYNAMODB_IMAGE="{{ ack_dynamodb_image }}" \
+      DYNAMODB_IMAGE="{{ dynamodb_image }}" hack/chart-in-kind.sh dynamodb
 
 # Known vulnerabilities in the dependencies.
 vuln:

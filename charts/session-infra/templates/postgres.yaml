@@ -1,0 +1,44 @@
+{{- include "session-infra.validate" . }}
+{{- if eq .Values.store.type "postgres" }}
+{{- $pg := .Values.store.postgres }}
+# The operator writes the Secret {{ include "session-infra.pgCluster" . }}-app; its key `uri` is the connection string for session.
+# No backup: a database that is lost means that everybody signs in again and `session mint` makes new pairs.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: {{ include "session-infra.pgCluster" . }}
+  labels: {{- include "session-infra.labels" . | nindent 4 }}
+  annotations:
+    {{- include "session-infra.keepObject" . | nindent 4 }}
+spec:
+  instances: {{ int $pg.instances }}
+  {{- with $pg.imageName }}
+  imageName: {{ . | quote }}
+  {{- end }}
+  bootstrap:
+    initdb:
+      database: {{ $pg.database }}
+      owner: {{ $pg.owner }}
+  {{- if ne $pg.durability "none" }}
+  postgresql:
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: {{ $pg.durability }}
+      {{- if eq $pg.durability "required" }}
+      failoverQuorum: true
+      {{- end }}
+  {{- end }}
+  affinity:
+    enablePodAntiAffinity: true
+    podAntiAffinityType: {{ $pg.podAntiAffinity }}
+    topologyKey: kubernetes.io/hostname
+  storage:
+    size: {{ $pg.storage.size }}
+    {{- with $pg.storage.storageClass }}
+    storageClass: {{ . }}
+    {{- end }}
+  {{- with $pg.resources }}
+  resources: {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}

@@ -8,8 +8,8 @@ session signs two kinds of token: the `private_key_jwt` client assertion it send
 
 | KMS key | Key spec and usage | `session mint` needs | `session serve`, `authorizer`, `ring` need |
 | --- | --- | --- | --- |
-| root, `alias/<prefix>/<installation>/root` | symmetric, `ENCRYPT_DECRYPT` | `kms:GenerateDataKeyPairWithoutPlaintext` and nothing else | `kms:Decrypt` and nothing else |
-| wrapping, `alias/<prefix>/<installation>/wrapping` (when the wrapping key is on KMS) | `ECC_NIST_P384`, `KEY_AGREEMENT` | `kms:DescribeKey`, `kms:GetPublicKey`, `kms:DeriveSharedSecret` | the same |
+| root, `alias/<prefix>/<installation>/root` | symmetric, `ENCRYPT_DECRYPT` | `kms:GenerateDataKeyPairWithoutPlaintext`, and `kms:DescribeKey` to find it | `kms:Decrypt`, and `kms:DescribeKey` to find it |
+| wrapping, `alias/<prefix>/<installation>/wrapping` (when the wrapping key is on KMS) | `ECC_NIST_P384`, `KEY_AGREEMENT` | none | `kms:DescribeKey`, `kms:GetPublicKey`, `kms:DeriveSharedSecret` |
 | anchor client assertion, `alias/<prefix>/<site>/client-assertion-a` (only for a site named by `--anchor-client-assertion`) | `ECC_NIST_P256`, `SIGN_VERIFY` | none | `kms:DescribeKey`, `kms:GetPublicKey`, `kms:Sign` |
 
 `<prefix>` is `--kms-alias-prefix` (`session` by default) and `<installation>` is `--installation`, the local name. A key may be named instead of found by its alias: `--root-key awskms:KEY` (a key ID, key ARN or alias name), `--key wrapping=awskms:KEY`.
@@ -18,7 +18,7 @@ session signs two kinds of token: the `private_key_jwt` client assertion it send
 
 Every call on the root carries an encryption context of exactly five fields, and no other: `domain` (`token`), `installation`, `scope` (the site's name), `purpose` (`client-assertion` or `identity-header`) and `generation` (the number of the day's pair). The **`installation` is the string given by `--root-installation`, used exactly as given**: there is no default and it is never derived from `--installation` or a site. The form is `<env>/<vendor>-session-<customer>` (for example `test/example-session-acme`). It must equal the string that the root's key policy pins in its conditions on the context, or every call is refused. `serve`, `mint`, `authorizer` and `ring` refuse to start without `--root-installation` and `--root-key`.
 
-The root is a custody key of the deployment: its creation, key policy and deletion are the owner's decisions. The key policy gives `mint`'s role the one call `GenerateDataKeyPairWithoutPlaintext` and `serve`'s role the one call `Decrypt`, each under the context above; session's drivers declare the same split (`mint` holds the root encrypt-only, the others decrypt-only), so a policy that is wider is not used.
+The root is a custody key of the deployment: its creation, key policy and deletion are the owner's decisions. The key policy gives `mint`'s role the one call `GenerateDataKeyPairWithoutPlaintext` and `serve`'s role the one call `Decrypt`, each under the context above, and both `DescribeKey`, which KMS knows no context for; session's drivers declare the same split (`mint` holds the root encrypt-only, the others decrypt-only), so a policy that is wider is not used.
 
 ## The flags
 

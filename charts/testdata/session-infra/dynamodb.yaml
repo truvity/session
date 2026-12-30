@@ -1,0 +1,3 @@
+# The table alone: the roles and the keys come from another program.
+store: {type: dynamodb, dynamodb: {create: true, table: session}}
+aws: {region: eu-example-1}

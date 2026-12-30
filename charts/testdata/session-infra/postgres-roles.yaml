@@ -1,0 +1,11 @@
+# PostgreSQL for the store, and AWS roles for two keys made elsewhere.
+session: {installation: docs, rootInstallation: devel/example-session-internal}
+store: {type: postgres, postgres: {instances: 2, durability: preferred, podAntiAffinity: required}}
+aws:
+  region: eu-example-1
+  accountId: "000000000000"
+  clusterName: example
+  roles: {create: true}
+  keys:
+    root: {key: alias/session/docs/root}
+    wrapping: {key: alias/session/docs/wrapping}

@@ -1,0 +1,42 @@
+---
+# Source: session-infra/templates/postgres.yaml
+# The operator writes the Secret session-infra-db-app; its key `uri` is the connection string for session.
+# No backup: a database that is lost means that everybody signs in again and `session mint` makes new pairs.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: session-infra-db
+  labels:
+    app.kubernetes.io/name: session-infra
+    app.kubernetes.io/instance: session-infra
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: session-infra-0.0.0
+  annotations:
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  instances: 3
+  bootstrap:
+    initdb:
+      database: session
+      owner: session
+  postgresql:
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: required
+      failoverQuorum: true
+  affinity:
+    enablePodAntiAffinity: true
+    podAntiAffinityType: preferred
+    topologyKey: kubernetes.io/hostname
+  storage:
+    size: 10Gi
+    storageClass: fast
+  resources:
+    limits:
+      memory: 512Mi
+    requests:
+      cpu: 100m
+      memory: 512Mi

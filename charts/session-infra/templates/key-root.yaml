@@ -1,0 +1,32 @@
+{{- include "session-infra.validate" . }}
+{{- if .Values.aws.keys.create }}
+{{- $name := printf "%s-root" (include "session-infra.fullname" .) }}
+# The root: the signing pairs of every day are wrapped under it.
+apiVersion: kms.services.k8s.aws/v1alpha1
+kind: Key
+metadata:
+  name: {{ $name }}
+  labels: {{- include "session-infra.labels" . | nindent 4 }}
+  annotations: {{- include "session-infra.keep" . | nindent 4 }}
+spec:
+  description: {{ printf "root key of session, installation %s" .Values.session.installation | quote }}
+  keySpec: SYMMETRIC_DEFAULT
+  keyUsage: ENCRYPT_DECRYPT
+  enableKeyRotation: true
+  {{- with .Values.aws.keys.root.policy }}
+  policy: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.aws.tags }}
+  tags: {{- include "session-infra.tags" (dict "tags" . "keyField" "tagKey" "valueField" "tagValue") | nindent 4 }}
+  {{- end }}
+---
+apiVersion: kms.services.k8s.aws/v1alpha1
+kind: Alias
+metadata:
+  name: {{ $name }}
+  labels: {{- include "session-infra.labels" . | nindent 4 }}
+  annotations: {{- include "session-infra.keep" . | nindent 4 }}
+spec:
+  name: {{ include "session-infra.alias" (dict "root" . "slot" "root") }}
+  targetKeyRef: {from: {name: {{ $name }}}}
+{{- end }}

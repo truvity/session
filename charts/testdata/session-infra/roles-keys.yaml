@@ -1,0 +1,8 @@
+# No store: the roles and the root, with the wrapping key somewhere other than KMS.
+session: {installation: docs, rootInstallation: devel/example-session-internal}
+aws:
+  region: eu-example-1
+  accountId: "000000000000"
+  clusterName: example
+  roles: {create: true}
+  keys: {create: true, wrapping: {enabled: false}}
