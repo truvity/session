@@ -3,6 +3,18 @@
 What changed in session, newest first. What is built and what is not is in the
 [design](docs/design.md#16-status-and-next-steps).
 
+## Unreleased
+
+- `session mint` with the root on a key driver over a socket waits until the driver listens, at most 30 seconds, before it makes its one attempt for each ring ([decision 0076](docs/decisions/0076-the-minter-waits-for-its-socket-and-key-store-is-a-word.md), proposed). Before, on a loaded machine every attempt of a `mint` job could end before the sidecar listened, without the sidecar's reason. Not breaking; no new flag, right or value. What a deployment may notice:
+  - A `mint` run whose driver never listens takes up to 30 seconds longer, and says `waiting for the key driver to listen on its socket`.
+  - The charts are unchanged.
+- A data key that cannot be made or opened because the key store does not answer or refuses is now `key_store`, not `store`, in the log and in the label `reason` of `session_checks_total` and `session_signins_total` (same decision). Not breaking: the answers to the browser do not change, and the chart's alerts read every value of `reason`. What a deployment may notice:
+  - A new value of the label. A dashboard or an alert of your own that looks for `reason="store"` no longer sees an outage of the key store there.
+  - `SessionCheckUnavailable` names `key_store` in its summary, and counts each reason on its own.
+  - The log line `sign-in path refused` for a 503 also has `code` or `timeout`, and `refusal` when there is one.
+  - Go API: `core.ErrKeyStore`, `core.FailedStore`, `core.ReasonStore`, `core.ReasonKeyStore`.
+- Documents: the `under-root` form at a key service has run once (still **not production ready**), and the calls that a key service gets while session serves.
+
 ## v0.14.1
 
 - An example of the chart with the root key at a self-hosted key service, [examples/kubernetes/key-service](examples/kubernetes/README.md#a-key-service), **not production ready**, and a test of session with atoom's driver against a stand-in of such a service (`just test-key-service`). No chart or code changes. Not breaking.

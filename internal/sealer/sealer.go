@@ -363,7 +363,8 @@ func Open(ctx context.Context, o Options) (*Block, error) {
 		return nil, err
 	}
 	proofs := ProofScopes(installation, o.Site, RingPrefix(o.Site), o.Tokens)
-	so := seal.Options{Keys: o.Keys, Items: o.Items, Purposes: purposes, Rules: Rules(o.Site, proofs, signing...), Installation: installation,
+	keys := &keyCalls{KeyStoreServiceClient: o.Keys}
+	so := seal.Options{Keys: keys, Items: o.Items, Purposes: purposes, Rules: Rules(o.Site, proofs, signing...), Installation: installation,
 		KeyPrefix: SealPrefix(o.Site), Now: o.Clock, Observe: o.SealObserve}
 	setDataKeys(&so, o.DataKeys, strings.TrimPrefix(o.Installation, InstallationPrefix), o.Wraps)
 	b, err := seal.New(ctx, so)
@@ -372,7 +373,7 @@ func Open(ctx context.Context, o Options) (*Block, error) {
 	}
 	path, h := b.Handler()
 	hc, stop := atoomx.Mount(path, h)
-	out := &Block{Sealer: &Sealer{C: sealv1alpha1connect.NewSealServiceClient(hc, "http://seal", call.ClientOptions()...), Scope: o.Site}, block: b,
+	out := &Block{Sealer: &Sealer{C: sealv1alpha1connect.NewSealServiceClient(hc, "http://seal", call.ClientOptions()...), Scope: o.Site, keys: keys}, block: b,
 		stops: []func(){func() { stop(); b.Close() }}}
 	if len(o.Tokens) == 0 {
 		return out, nil
@@ -409,6 +410,8 @@ type Sealer struct {
 	C sealv1alpha1connect.SealServiceClient
 	// Scope is the seal scope of every call: the site's name.
 	Scope string
+	// keys watches the block's calls of the key port (keystore.go); nil marks only what the block's own refusal says.
+	keys *keyCalls
 }
 
 var errAddress = errors.New("sealer: an address that is not UTF-8")
@@ -426,9 +429,10 @@ func (s *Sealer) Seal(ctx context.Context, p string, aad, plaintext []byte) ([]b
 	if err != nil {
 		return nil, err
 	}
+	before := s.failedSoFar()
 	res, err := s.C.Seal(ctx, connect.NewRequest(&sealv1.SealRequest{Purpose: p, Scope: s.Scope, Address: a, Plaintext: plaintext}))
 	if err != nil {
-		return nil, err
+		return nil, s.told(before, err)
 	}
 	return res.Msg.GetEnvelope(), nil
 }
@@ -439,9 +443,10 @@ func (s *Sealer) Open(ctx context.Context, p string, aad, sealed []byte) ([]byte
 	if err != nil {
 		return nil, err
 	}
+	before := s.failedSoFar()
 	res, err := s.C.Open(ctx, connect.NewRequest(&sealv1.OpenRequest{Items: []*sealv1.OpenItem{{Purpose: p, Scope: s.Scope, Address: a, Envelope: sealed}}}))
 	if err != nil {
-		return nil, err
+		return nil, s.told(before, err)
 	}
 	if pts := res.Msg.GetPlaintexts(); len(pts) == 1 {
 		return pts[0], nil
@@ -453,18 +458,20 @@ func (s *Sealer) Open(ctx context.Context, p string, aad, sealed []byte) ([]byte
 // audit emitter's domain label bound in: HMAC-SHA384, 48 bytes. The site's scope: the same person has another pseudonym at another
 // site of the installation (decision 0039, D10).
 func (s *Sealer) Pseudonym(ctx context.Context, label string, input []byte, generation uint32) ([]byte, error) {
+	before := s.failedSoFar()
 	res, err := s.C.Mac(ctx, connect.NewRequest(&sealv1.MacRequest{Purpose: PseudonymPurpose, Scope: s.Scope, Label: label, Input: input, Generation: generation}))
 	if err != nil {
-		return nil, err
+		return nil, s.told(before, err)
 	}
 	return res.Msg.GetMac(), nil
 }
 
 // Mac is the keyed hash of data under the purpose: HMAC-SHA384, 48 bytes.
 func (s *Sealer) Mac(ctx context.Context, p string, data []byte) ([]byte, error) {
+	before := s.failedSoFar()
 	res, err := s.C.Mac(ctx, connect.NewRequest(&sealv1.MacRequest{Purpose: p, Scope: s.Scope, Label: p, Input: data}))
 	if err != nil {
-		return nil, err
+		return nil, s.told(before, err)
 	}
 	return res.Msg.GetMac(), nil
 }

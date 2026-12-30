@@ -192,9 +192,11 @@ The new generation joins the key set `pre_published`, signs from its start, and 
 - **Calls.** A start makes at most 12 attempts, for all its sites together, and each has at most one failed call. With `awskms` the AWS SDK sends one failed call up to 3 times, so CloudTrail can show 36 failed requests. An attempt also repeats the calls that succeed for the site that waits: 9 to 11 for a site with both keys on KMS, 2 to 6 of them `Decrypt`.
 - A start opens the pair of the day of each ring, one `Decrypt` for each, also when nobody signs in that hour.
 
-`session mint` does not wait: it makes its one attempt, as above. `session ring`, `session site erase` and the start on AWS Lambda do not wait either.
+`session mint` does not wait for the key store: it makes its one attempt, as above. `session ring`, `session site erase` and the start on AWS Lambda do not wait either.
 
-**While `serve` runs** it does not wait. Data keys and pairs that are open stay in memory for up to 15 minutes. After that, a request that needs a key is answered 503 until the store is back, and nothing has to be restarted.
+**The socket of a key driver is another thing** ([0076](decisions/0076-the-minter-waits-for-its-socket-and-key-store-is-a-word.md)). With `--root-key socket`, `mint` waits until the driver beside it listens, at most 30 seconds. That is a wait for a process in the same pod, not a retry of a call at the key store: nothing is sent, and the run still makes one attempt for each ring.
+
+**While `serve` runs** it does not wait. A data key is made or opened at its first use, and opened again after its 15 minutes in memory, so the key store gets calls while session serves, beside those of a start: for one site, 5 to 10 at the first sign-in after a start. Data keys and pairs that are open stay in memory for up to 15 minutes. So without the key store the first sign-ins that need a key answer 503 at once, and within 15 minutes signed-in people get 503 too. All of it recovers by itself when the store is back, and nothing has to be restarted. A `mint` job that gave up does not: the next run of the schedule does its work. The log and the counters name these `key_store`.
 
 ## The figures
 

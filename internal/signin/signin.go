@@ -34,6 +34,7 @@ import (
 	"golang.org/x/oauth2"
 
 	tokenv1 "atoom.id/blocks/token/gen/atoom/token/v1alpha1"
+	"atoom.id/common/refusal"
 
 	"github.com/truvity/session/core"
 )
@@ -276,24 +277,37 @@ func writeProblem(w http.ResponseWriter, status int, members map[string]string) 
 }
 
 // fail answers the browser with a short page that names no internal detail, and logs the step and the reason word.
-func (h *Handler) fail(w http.ResponseWriter, status int, step, reason string) {
+func (h *Handler) fail(w http.ResponseWriter, status int, step, reason string, more ...any) {
 	h.countRefused(step, reason)
-	h.refuse(w, status, step, reason)
+	h.refuse(w, status, step, reason, more...)
 }
 
 // failWaiting is fail after a call that ends with the request. left is the step that the browser did not wait for (leftAt): that is
 // what is counted then, and not a fault of the store or the issuer.
-func (h *Handler) failWaiting(w http.ResponseWriter, status int, step, reason, left string) {
+func (h *Handler) failWaiting(w http.ResponseWriter, status int, step, reason, left string, more ...any) {
 	if left != "" {
 		h.core.Metrics().CountSignInGone(left)
 	} else {
 		h.countRefused(step, reason)
 	}
-	h.refuse(w, status, step, reason)
+	h.refuse(w, status, step, reason, more...)
 }
 
-func (h *Handler) refuse(w http.ResponseWriter, status int, step, reason string) {
-	h.log.Info("sign-in path refused", "step", step, "reason", reason, "status", status)
+// unserved is failWaiting after a store operation that failed: a 503, whose reason says whether it was the session store or the
+// key store, and whose log line says how it failed. The count of a browser that went away keeps the step store.
+func (h *Handler) unserved(ctx context.Context, w http.ResponseWriter, step string, err error) {
+	more := []any{failure(err)}
+	// The word of a refusal is one of a closed list and names no value.
+	if word, ok := refusal.Reason(err); ok {
+		more = append(more, slog.String("refusal", word))
+	}
+	h.failWaiting(w, http.StatusServiceUnavailable, step, core.FailedStore(err), leftAt(ctx, core.ReasonStore, 0, err), more...)
+}
+
+// refuse logs the end of a path and answers it. more are further attributes of the log line; the answer to the browser has none of
+// them, and not the reason either.
+func (h *Handler) refuse(w http.ResponseWriter, status int, step, reason string, more ...any) {
+	h.log.Info("sign-in path refused", append([]any{"step", step, "reason", reason, "status", status}, more...)...)
 	noStore(w)
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(status)
@@ -379,7 +393,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	state, nonce, binding, verifier := core.NewID(), core.NewID(), core.NewID(), oauth2.GenerateVerifier()
 	tx := &core.SignIn{Issuer: is.ID, Verifier: verifier, Nonce: nonce, ReturnTo: returnTo, BindingHash: hashOf(binding), Started: h.core.Now()}
 	if err := h.core.PutSignIn(ctx, state, tx); err != nil {
-		h.failWaiting(w, http.StatusServiceUnavailable, "login", "store", leftAt(ctx, "store", 0, err))
+		h.unserved(ctx, w, "login", err)
 		return
 	}
 	params := url.Values{
@@ -527,7 +541,7 @@ func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		h.failWaiting(w, http.StatusServiceUnavailable, "callback", "store", leftAt(ctx, "store", 0, err))
+		h.unserved(ctx, w, "callback", err)
 		return
 	}
 	w.Header().Add("Set-Cookie", h.core.ClearBindingCookie())
@@ -616,13 +630,13 @@ func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		h.failWaiting(w, http.StatusServiceUnavailable, "callback", "store", leftAt(ctx, "store", 0, err))
+		h.unserved(ctx, w, "callback", err)
 		return
 	}
 	// A sign-in completes only after its event is accepted (decision 0008).
 	if err := h.core.EmitAccepted(ctx, core.Event{Kind: core.EventSignIn, Subject: rec.Subject, Issuer: rec.Issuer}); err != nil {
 		_ = h.core.Delete(context.WithoutCancel(ctx), id) // also when the browser gave up waiting
-		h.fail(w, http.StatusServiceUnavailable, "callback", "audit")
+		h.fail(w, http.StatusServiceUnavailable, "callback", "audit", failure(err))
 		return
 	}
 	h.core.Metrics().CountSignIn("")

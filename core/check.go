@@ -38,7 +38,7 @@ var OwnedHeaders = []string{"authorization", "x-session-token", "x-session-ident
 type Decision struct {
 	Outcome     Outcome
 	Status      int
-	Reason      string // a short machine word: login_required, invalid_token, csrf, forbidden, no_route, no_site, site_unavailable, site_busy, bad_path, store, policy, exchange_refused, exchange, refresh, identity, bearer, gone
+	Reason      string // a short machine word: login_required, invalid_token, csrf, forbidden, no_route, no_site, site_unavailable, site_busy, bad_path, store, key_store, policy,exchange_refused, exchange, refresh, identity, bearer, gone
 	Location    string
 	ContentType string
 	Body        []byte
@@ -172,8 +172,11 @@ func unavailable(reason string) Decision {
 // failed is the answer when a call of the check failed. The reason says what failed, or that the caller went away and nobody reads the
 // answer: a caller must not be able to report an outage by hanging up.
 func failed(ctx context.Context, err error, reason string) Decision {
-	if CallerGone(ctx, err) {
+	switch {
+	case CallerGone(ctx, err):
 		reason = OutcomeGone
+	case errors.Is(err, ErrKeyStore):
+		reason = ReasonKeyStore
 	}
 	return unavailable(reason)
 }

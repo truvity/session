@@ -18,6 +18,7 @@ import (
 	tokenv1 "atoom.id/blocks/token/gen/atoom/token/v1alpha1"
 	"atoom.id/common/harden"
 
+	"github.com/truvity/session/internal/atoomx"
 	"github.com/truvity/session/internal/sealer"
 	"github.com/truvity/session/internal/signin"
 	"github.com/truvity/session/internal/site"
@@ -29,7 +30,8 @@ import (
 // generation that is missing, up to now plus signin.MintAhead, as pre_published, and exits 0. It holds the installation's root with
 // the right to make pairs only (GenerateDataKeyPairWithoutPlaintext: --root-key declares the root with encrypt and without decrypt),
 // no wrapping key, no anchor key, no seal block, and no listener: it opens no pair and signs nothing. It is hardened like `session
-// serve` and does not start when a step fails (atoom's record 0049). It makes one attempt for each ring that is due in a run, with no
+// serve` and does not start when a step fails (atoom's record 0049). With the root on a socket it first waits, at most 30 s, for the
+// key driver to listen (decision 0076). It makes one attempt for each ring that is due in a run, with no
 // retry (the KMS client's own retries are off as well, so one request is one call in CloudTrail); a ring that fails is said and the
 // others go on, and the exit status is non-zero when any failed. Each pair it makes is logged with its generation, purpose, site and
 // the KMS request id of the call.
@@ -88,6 +90,11 @@ func mint(args []string, w io.Writer) error {
 func runMint(ctx context.Context, f serveFlags, w io.Writer) error {
 	a := &app{f: f, minter: true}
 	defer a.close()
+	// Only for a root on the socket: with the root elsewhere the chart runs no key sidecar beside the minter, though the flags may
+	// name a socket for the server's keys. A flag that does not fit is openInstallation's to say.
+	if c, err := f.rootChoice(); err == nil && c.Driver == atoomx.DriverSocket {
+		waitForKeySocket(ctx, f.keySocket, keySocketWait)
+	}
 	if err := a.openInstallation(ctx); err != nil {
 		return err
 	}

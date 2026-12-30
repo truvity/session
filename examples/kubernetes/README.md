@@ -33,12 +33,12 @@ Make no wrapping key, and give the server's role the rights of `under-root` on t
 
 The root stays in a service of your own, and atoom's driver for it, the program `atoom-key-service`, runs as a sidecar beside session in the server's and in the `mint` pods. session needs no new setting: it asks the sidecar over its key socket.
 
-**Not production ready.** It is tested against a stand-in. The `wrapped` form ran once, with one site and two replicas, against a real key service in a test cluster; `under-root` has not. It needs session 0.14.0 or later. The example keeps the data keys [under the root](#where-the-data-keys-lie), as a second key of the service: it is for an empty store.
+**Not production ready.** It is tested against a stand-in. The `wrapped` and the `under-root` form each ran once, with one site and two replicas, against a real key service in a test cluster. It needs session 0.14.0 or later. The example keeps the data keys [under the root](#where-the-data-keys-lie), as a second key of the service: it is for an empty store.
 
 You need:
 
 - a service that offers the seal contract `atoom.seal.v1alpha1` over TLS. This repository ships none. It must not need this installation, its sign-in included, in order to start;
-- the image of `atoom-key-service`, of the atoom version of session (`go.mod` of the release), by digest: `sed -i "s#image: KEY_DRIVER_IMAGE#image: NAME@sha256:...#" values.yaml`;
+- the image of `atoom-key-service`, of the atoom version of session (`go.mod` of the release), by digest: `sed -i "s#image: KEY_DRIVER_IMAGE#image: NAME@sha256:...#" values.yaml`. This repository does not pin it: it is published where atoom's other images are (the [Justfile](../../Justfile) names those), with the same version, and `docker buildx imagetools inspect NAME:VERSION` prints its digest;
 - a way for the service to accept the projected tokens of the two ServiceAccounts, `system:serviceaccount:session:session` and `system:serviceaccount:session:session-mint`, audience `key-service`. For ServiceAccounts that exist already, set `serviceAccount: {create: false, name: NAME}` and `mint: {serviceAccount: {create: false, name: OTHER}}` (two different names), and let the service accept those;
 - these rights at the service, and no others. A scope is where the service keeps one of its keys:
 
@@ -62,7 +62,7 @@ Another site than `docs` changes the names in `--target`, in the scopes and in [
 
 In the `args` of both sidecars:
 
-- `--target=ROOT=PURPOSE/SCOPE` gives a root its seal purpose and scope, as your service names them: `session-pairs/docs` is the purpose `session-pairs` and the scope `docs`; `program/PROGRAM.KEY` is the purpose `program` and the scope `PROGRAM.KEY`. `--seal-purpose` is the purpose of the roots that have no `--target` (their scope is `--scope-prefix` and the root's name); the example needs neither;
+- `--target=ROOT=PURPOSE/SCOPE` gives a root its seal purpose and scope, as your service names them: `session-pairs/docs` is the purpose `session-pairs` and the scope `docs`; `program/PROGRAM.KEY` is the purpose `program` and the scope `PROGRAM.KEY`. `--seal-purpose` is the purpose of the roots that have no `--target` (their scope is `--scope-prefix` and the root's name); the example needs neither. Also where your service fixes the seal purpose, `--target` alone is enough;
 - when `--address` is an IP that the service's certificate does not name, add `--server-name=NAME`, a name that it does.
 
 **For `wrapped` instead**, the data keys lie under a wrapping key that the service does not hold, a file in a claim that whoever reads the claim has. In `values.yaml`:
@@ -76,9 +76,11 @@ keys:
 
 The claim must exist, writable by uid 65532 and not setgid; ReadWriteOnce is enough while all pods run on one node, otherwise ReadWriteMany. Take out the `--target` of `data-root-docs`, and in `purposes.yaml` the line of `data-root-docs`. No right on `session-data/docs` is needed.
 
-When the sidecar cannot start, because the service is away or a right is missing, session says only that the key store is not available. When the service refuses `mint`, `helm` without `--wait` still succeeds, the `mint` job fails and the server keeps restarting. The reason is in the log of the sidecar, in the pods of both (`kubectl logs POD -c key`); a missing right shows as `permission_denied`.
+When the sidecar cannot start, because the service is away or a right is missing, session says only that the key store is not available. When the service refuses `mint`, `helm` without `--wait` still succeeds, the `mint` job fails and the server keeps restarting. The reason is in the log of the sidecar, in the pods of both (`kubectl logs POD -c key`); a missing right shows as `permission_denied`. `mint` waits up to 30 seconds for its sidecar to listen, so that the sidecar has the time to say it.
 
-**Limits of the service.** The tests measured the calls against a stand-in that allows 60 a minute for each identity. A pod's first start after a mint makes 4 calls and 10 for each site, a later start 4 and 4 for each site; with `wrapped`, 2 and 6, then 2 and 2. A start over the limit waits and succeeds: with 10 sites, about a minute for one pod, but about 2 minutes, which is as long as a start waits, for the example's 2 replicas started together (one identity); keep fewer sites in an installation, or start the replicas one after the other. A run of `mint` on an empty store makes 2 calls and 4 for each site; one that meets the limit can fail for some rings, keeps what it made, and the next run makes the rest.
+**While it serves**, session calls the service too: a data key is made or opened at its first use, and opened again after its 15 minutes in memory. For one site that is 5 to 10 calls at the first sign-in after a start. Without the service, first sign-ins answer 503, and within 15 minutes signed-in people do too; the log and the counters say `key_store`. All of it recovers by itself when the service is back, except a `mint` job that gave up: it waits for the next hourly run.
+
+**Limits of the service.** The tests measured the calls against a stand-in that allows 60 a minute for each identity. A pod's first start after a mint makes 4 calls and 10 for each site, a later start 4 and 4 for each site; with `wrapped`, 2 and 6, then 2 and 2. A start over the limit waits and succeeds: in the test cluster, about 16 replicas of one site that started at once passed the limit of 60 calls a minute and all came up, within about 2 minutes. With 10 sites, about a minute for one pod, but about 2 minutes, which is as long as a start waits, for the example's 2 replicas started together (one identity); keep fewer sites in an installation, or start the replicas one after the other. A run of `mint` on an empty store makes 2 calls and 4 for each site; one that meets the limit can fail for some rings, keeps what it made, and the next run makes the rest.
 
 ## The trial
 
