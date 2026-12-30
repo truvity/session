@@ -3,6 +3,7 @@
 - The changelog is a page, made from CHANGELOG.md at the root of the repository, so there is no copy of it.
 - A relative link that works on GitHub works here: a link to a file with no page on the site (source code, a chart, an archived
   record) goes to that file on GitHub, and a link to a file that does not exist fails the strict build.
+- The decision records are pages only when the setting `extra.decision_pages` is on. While it is off, the menu links to GitHub.
 - Every page has its first heading as its title and a description.
 - The word atoom on the start page becomes a link only when the setting `extra.atoom_link` is on. While it is off, the build fails
   on any link to that site.
@@ -23,6 +24,9 @@ from mkdocs.structure.files import File
 log = logging.getLogger("mkdocs.hooks.session")
 
 CHANGELOG = "changelog.md"
+DECISIONS = "decisions/"
+NAV = ".nav.yaml"
+NAV_DECISIONS = "- Decision records: decisions\n"
 MERMAID = {"mermaid.min.js": "assets/mermaid.min.js", "mermaid.LICENSE.txt": "assets/mermaid.LICENSE.txt"}
 
 # A code span (group 1), which is left as it is, or the target and the anchor of a link (groups 2 and 3).
@@ -39,7 +43,19 @@ def on_files(files, config):
     for name, uri in MERMAID.items():
         files.append(File.generated(config, uri, abs_src_path=str(root / "dist/site-tools" / name)))
 
+    decisions = config.extra["decision_pages"]
+    if not decisions:
+        for file in [f for f in files if f.src_uri.startswith(DECISIONS)]:
+            files.remove(file)
+        nav = files.get_file_from_path(NAV)
+        if nav.content_string.count(NAV_DECISIONS) != 1:
+            log.warning("docs/%s has no line '%s'", NAV, NAV_DECISIONS.strip())
+        index = f"{config.repo_url.rstrip('/')}/blob/master/docs/{DECISIONS}README.md"
+        nav.content_string = nav.content_string.replace(NAV_DECISIONS, f"- Decision records (GitHub): {index}\n")
+
     for uri in config.extra["descriptions"]:
+        if uri.startswith(DECISIONS) and not decisions:
+            continue
         if files.get_file_from_path(uri) is None:
             log.warning("mkdocs.yaml describes the page '%s', which does not exist", uri)
     return files

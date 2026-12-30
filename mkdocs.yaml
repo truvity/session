@@ -80,6 +80,9 @@ extra_javascript:
   - assets/diagrams.js
 
 extra:
+  # Whether the decision records (docs/decisions) are pages of the site. While this is false, the menu and every link to a record
+  # go to GitHub.
+  decision_pages: false
   # Whether the word atoom on the start page is a link to atoom_url. Off unless SITE_ATOOM_LINK is "true" when the site is built;
   # the workflow takes it from the repository variable of the same name. The start page is the only place that has the link, and
   # while this is off the build fails on any link to that address (hack/site/hooks.py).
