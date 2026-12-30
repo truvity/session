@@ -212,6 +212,7 @@ func (m *Metrics) Samples(site string, yield func(Sample)) {
 	give("session_logout_revocation_failed_total", m.revocationFailed.Load())
 	give("session_logout_skipped_late_total", m.logoutSkippedLate.Load())
 	give("session_logout_iat_ahead_total", m.logoutIatAhead.Load())
+	give("session_logout_unfinished_total", m.logoutUnfinished.Load())
 
 	for o, outcome := range checkOutcomes {
 		var sum int64

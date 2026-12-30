@@ -3,6 +3,15 @@
 What changed in session, newest first. What is built and what is not is in the
 [design](docs/design.md#16-status-and-next-steps).
 
+## Unreleased
+
+- A back-channel logout is no longer lost when the store is slow or away for a moment, or when the issuer stops waiting ([decision 0072](docs/decisions/0072-session-finishes-the-issuers-logout-itself.md), proposed). Before, session had one try of `StoreTimeout` (1.5 seconds) inside the issuer's request; after it the person's session went on, unless the issuer sent the logout again, which Keycloak does not. Now session goes on with a verified logout for up to 2 minutes and answers the issuer within 4 seconds. Not breaking; what a deployment may notice:
+  - A 503 to the issuer no longer means that nothing happens: the work may go on. A second delivery of the same token can then get 400, because the sessions have ended.
+  - Keys of the issuer that cannot be fetched are answered 503 and logged, and no longer refused with 400.
+  - New WARN and ERROR lines `back-channel logout: ...`, and the counter `session_logout_unfinished_total{site}` for each logout that was given up before the sessions had ended.
+  - A stop of `session serve` waits for the logouts that it works on, within the 10 seconds that its shutdown had before.
+  - Go API: `core.Core.LogoutArrived`, `core.Metrics.CountLogoutUnfinished` and `core.Metrics.LogoutsUnfinished`.
+
 ## v0.13.1
 
 - atoom 0.40.1 (before: 0.38.0), a security fix: please update. Not breaking: an ordinary rolling update of every process, with no change of data, flags or rights. The driver images of atoom, where a deployment runs them as processes of their own, move to 0.40.1.

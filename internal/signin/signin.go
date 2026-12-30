@@ -25,6 +25,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"connectrpc.com/connect"
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -121,6 +123,9 @@ type Handler struct {
 	page       *template.Template
 	log        *slog.Logger
 	jwks       jwksCopy
+	logouts    logoutRuns
+	// logoutAnswer, logoutPatience and logoutPause are the constants of the same names (finish.go), or a test's.
+	logoutAnswer, logoutPatience, logoutPause time.Duration
 }
 
 // JWKSCopyAge is how old the copy of /_session/jwks that the process serves may be (decision 0038, R6 A): the key set of a ring
@@ -148,7 +153,8 @@ func New(ctx context.Context, o Options) (*Handler, error) {
 		return nil, errors.New("signin: at least one issuer")
 	}
 	h := &Handler{o: o, core: o.Core, origin: "https://" + o.Core.Rules().Host, byID: map[string]*issuer{}, byURL: map[string]*issuer{},
-		page: signInPage, log: o.Log}
+		page: signInPage, log: o.Log, logouts: newLogoutRuns(),
+		logoutAnswer: logoutAnswer, logoutPatience: logoutPatience, logoutPause: logoutPause}
 	seenID, seenURL := map[string]bool{}, map[string]bool{}
 	for _, is := range o.Issuers {
 		if is.ID == "" || seenID[is.ID] || seenURL[is.URL] {
@@ -718,6 +724,7 @@ const backChannelEvent = "http://schemas.openid.net/event/backchannel-logout"
 
 // BackChannel receives a logout token from the issuer (OIDC Back-Channel Logout 1.0, section 2.6) and ends the sessions of its
 // sid, or of its subject when it has no sid, on every replica (decision 0010). A replayed jti is refused.
+// The work does not end with the request (decision 0072).
 func (h *Handler) BackChannel(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
@@ -725,13 +732,8 @@ func (h *Handler) BackChannel(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_request"})
 		return
 	}
-	var is *issuer
 	refuse := func(reason string) {
-		ev := core.Event{Kind: core.EventBackChannelLogout, Reason: reason}
-		if is != nil {
-			ev.Issuer = is.URL
-		}
-		h.core.Emit(ctx, ev)
+		h.core.Emit(ctx, core.Event{Kind: core.EventBackChannelLogout, Reason: reason})
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_request"})
 	}
 	raw := r.PostForm.Get("logout_token")
@@ -745,14 +747,64 @@ func (h *Handler) BackChannel(w http.ResponseWriter, r *http.Request) {
 	}
 	// The token is verified by the issuer its iss names, among the site's only, with that issuer's keys and the site's client at
 	// it as aud; its sid or subject then ends only that issuer's sessions, whose index entries are keyed by issuer (decision 0034).
-	if is = h.byURL[unverifiedIssuer(raw)]; is == nil {
+	is := h.byURL[unverifiedIssuer(raw)]
+	if is == nil {
 		refuse("issuer")
 		return
 	}
-	tok, err := is.logouts.Verify(ctx, raw) // signature, iss, aud, exp
-	if err != nil {
-		refuse("token")
-		return
+	switch h.receiveLogout(ctx, is, raw) {
+	case http.StatusOK:
+		noStore(w)
+		w.WriteHeader(http.StatusOK)
+	case http.StatusBadRequest:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_request"})
+	default:
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "temporarily_unavailable"})
+	}
+}
+
+// maxLogText bounds the text of an error that a stranger can make long.
+const maxLogText = 200
+
+// logText is the text of err as one line of at most maxLogText bytes. An error of go-oidc carries the whole answer of the issuer's
+// key endpoint, and anyone can cause one with a forged token.
+func logText(err error) string {
+	s := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			return ' '
+		}
+		return r
+	}, strings.ToValidUTF8(err.Error(), "?"))
+	if len(s) <= maxLogText {
+		return s
+	}
+	n := maxLogText
+	for !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+// logout verifies a logout token of the issuer, ends its sessions, and returns the status for the issuer. The signature is checked
+// within check, and checked is called when that is over; answered is closed when the request has had its answer.
+func (h *Handler) logout(ctx, check context.Context, checked func(), answered <-chan struct{}, is *issuer, raw string) int {
+	refuse := func(reason string) int {
+		h.core.Emit(ctx, core.Event{Kind: core.EventBackChannelLogout, Reason: reason, Issuer: is.URL})
+		return http.StatusBadRequest
+	}
+	arrived := h.core.Now()
+	vctx, cancel := context.WithTimeout(check, logoutVerify)
+	defer cancel()
+	tok, err := is.logouts.Verify(vctx, raw) // signature, iss, aud, exp
+	checked()
+	switch {
+	case err == nil:
+	case keysNotFetched(err):
+		// No verdict on the token, so not a 400, which no issuer sends again.
+		h.log.Warn("back-channel logout: not done, the issuer's keys could not be fetched", "issuer", is.URL, "error", logText(err))
+		return http.StatusServiceUnavailable
+	default:
+		return refuse("token")
 	}
 	var cl struct {
 		Events map[string]json.RawMessage `json:"events"`
@@ -762,24 +814,21 @@ func (h *Handler) BackChannel(w http.ResponseWriter, r *http.Request) {
 		IAT    int64                      `json:"iat"`
 	}
 	if err := tok.Claims(&cl); err != nil {
-		refuse("claims")
-		return
+		return refuse("claims")
 	}
 	ev, ok := cl.Events[backChannelEvent]
 	if !ok || !json.Valid(ev) || !strings.HasPrefix(strings.TrimSpace(string(ev)), "{") || cl.Nonce != nil ||
 		(cl.SID == "" && tok.Subject == "") || cl.JTI == "" || cl.IAT == 0 {
-		refuse("claims")
-		return
+		return refuse("claims")
 	}
-	now := h.core.Now()
+	now := arrived
 	// The iat bounds a logout by subject (decision 0053). One before 1970, or after the token's own exp, is refused, and so is
 	// a token with no exp (the verifier refuses it too): the jti's claim outlives exp, so a replay is refused at the claim
 	// until the verifier refuses it as expired. One in the future is an issuer's clock that runs ahead: the logout is taken as
 	// issued now, so that issuer's logouts still end the sessions, and it is logged and counted. The seconds are compared
 	// before time.Unix, so a huge iat cannot overflow.
 	if tok.Expiry.IsZero() || cl.IAT < 0 || cl.IAT > tok.Expiry.Unix() {
-		refuse("claims")
-		return
+		return refuse("claims")
 	}
 	issued := now
 	if cl.IAT <= now.Unix() {
@@ -797,46 +846,8 @@ func (h *Handler) BackChannel(w http.ResponseWriter, r *http.Request) {
 	if until.Before(now) {
 		until = now.Add(10 * time.Minute)
 	}
-	// The jti is read first (decision 0053). The claim is written only after the sessions have ended, so a claim that is there
-	// proves they did: a replay is refused here and ends nothing. Without that read, a replay of a token whose iat is in the
-	// future would take a new cut, now, at each arrival, and end sessions opened after the logout.
-	jti := tok.Issuer + "\x00" + cl.JTI
-	if claimed, err := h.core.Claimed(ctx, jti); err != nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "temporarily_unavailable"})
-		return
-	} else if claimed {
-		refuse("replay")
-		return
-	}
-	// The sessions end first and the jti is claimed after: an issuer that retries after a failed try, or after a claim whose
-	// write had an unknown outcome, still ends the sessions or finds the claim. Only first arrivals that run at once can both
-	// get here; ending the sessions twice is harmless: a logout by sid reaches only that sid's sessions, and one by subject
-	// only the sessions whose sign-in began up to its cut (core.LogoutUntil).
-	n, err := h.core.LogoutUntil(ctx, tok.Issuer, cl.SID, tok.Subject, issued)
-	if err != nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "temporarily_unavailable"})
-		return
-	}
-	// A run that ended sessions is recorded at once, so a claim that then fails still leaves the logout in the audit trail.
-	recorded := n > 0
-	if recorded {
-		h.core.Emit(ctx, core.Event{Kind: core.EventBackChannelLogout, Subject: tok.Subject, Issuer: tok.Issuer})
-	}
-	fresh, err := h.core.ClaimOnce(ctx, jti, until.Add(time.Minute))
-	if err != nil {
-		// The sessions have ended; a retry of the issuer ends nothing more and is then claimed or refused as a replay.
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "temporarily_unavailable"})
-		return
-	}
-	if !fresh {
-		refuse("replay")
-		return
-	}
-	if !recorded {
-		h.core.Emit(ctx, core.Event{Kind: core.EventBackChannelLogout, Subject: tok.Subject, Issuer: tok.Issuer})
-	}
-	noStore(w)
-	w.WriteHeader(http.StatusOK)
+	return h.finishLogout(ctx, answered, logoutToken{logoutKey: logoutKey{jti: tok.Issuer + "\x00" + cl.JTI, sid: cl.SID, subject: tok.Subject, iat: cl.IAT},
+		issuer: tok.Issuer, until: until.Add(time.Minute), issued: issued, arrived: arrived})
 }
 
 // unverifiedIssuer reads the iss of a compact JWS's payload without trusting it: it picks the issuer whose keys then verify it.

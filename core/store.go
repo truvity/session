@@ -423,12 +423,18 @@ const LogoutSkew = time.Minute
 //
 // A tombstone never moves back: a run that comes after a later logout leaves the later tombstone in place.
 func (c *Core) LogoutUntil(ctx context.Context, iss, sid, sub string, issued time.Time) (int, error) {
+	ctx, cancel := c.bound(ctx)
+	defer cancel()
+	return c.LogoutArrived(ctx, iss, sid, sub, issued, c.now())
+}
+
+// LogoutArrived is LogoutUntil for a logout that arrived at the time now, which may be tried again later (decision 0072): a later
+// try has the cut and the tombstone of the first, so by subject it ends no session that the first would have left alone. Only ctx bounds it,
+// not Rules.StoreTimeout.
+func (c *Core) LogoutArrived(ctx context.Context, iss, sid, sub string, issued, now time.Time) (int, error) {
 	if iss == "" || (sid == "" && sub == "") {
 		return 0, errors.New("session: a logout needs the issuer and a sid or a subject")
 	}
-	ctx, cancel := c.bound(ctx)
-	defer cancel()
-	now := c.now()
 	cut := now
 	kind, index, val := "sid", indexSID, sid
 	if sid == "" {

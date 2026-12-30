@@ -77,6 +77,7 @@ Every metric below is on `/metrics` and goes to the collector under the same nam
 | `session_audit_dropped_total` | `site` | Audit records that the transport did not take. A start that waits for its key store tries again, and a record lost in an attempt that failed is only an `ERROR` line in the log |
 | `session_idle_refresh_failed_total`, `session_exchange_cache_write_failed_total` | `site` | Writes of the store that failed and cost no request |
 | `session_logout_revocation_failed_total`, `session_logout_skipped_late_total`, `session_logout_iat_ahead_total` | `site` | Logouts |
+| `session_logout_unfinished_total` | `site` | Back-channel logouts that were given up before the sessions had ended ([decision 0072](decisions/0072-session-finishes-the-issuers-logout-itself.md)) |
 | `session_site_up`, `session_move_unfinished` | `site`; none | 1 or 0 |
 | `session_items_skipped_total` | `site`, `kind` | Items of the store that a block left out ([key-rotation.md](key-rotation.md)) |
 | `session_site_inflight_refused_total`, `session_site_unavailable_total`, `session_no_site_total` | `site`; `site`; none | Requests refused before a check |
