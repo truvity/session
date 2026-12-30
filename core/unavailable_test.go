@@ -25,7 +25,7 @@ func TestAnExchangeLockWithAnUnknownOutcomeIs503(t *testing.T) {
 			iss := &fakeIssuer{}
 			e := newEnv(t, "storetest", func(o *core.Options) {
 				withExchange(iss, &fakeSigner{})(o)
-				o.Rules.ExchangeTimeout = 200 * time.Millisecond
+				o.Rules.ExchangeTimeout = time.Minute // the life of the lock, on the test's clock
 			})
 			id := e.signInWith(t, time.Time{}, "")
 			keys := e.mem.Keys()
@@ -40,7 +40,7 @@ func TestAnExchangeLockWithAnUnknownOutcomeIs503(t *testing.T) {
 				t.Fatalf("the lock's unknown outcome: %+v", d)
 			}
 			if applied {
-				e.clock.Add(time.Second) // the lock that landed has ended
+				e.clock.Add(time.Minute + time.Second) // the lock that landed has ended
 			}
 			if tok := bearer(t, e.core.Check(ctx, req("GET", "/api/billing/x", "Cookie", e.cookie(id)))); !strings.HasPrefix(tok, "tok-billing-") {
 				t.Fatalf("the next check: %q", tok)

@@ -31,10 +31,32 @@ func (s *onWrite) Transact(ctx context.Context, req *connect.Request[storev1.Tra
 	return s.ItemServiceClient.Transact(ctx, req)
 }
 
-// neverAnswers is a store that is too slow: it answers when the time of the call is over.
-func neverAnswers(ctx context.Context) error {
-	<-ctx.Done()
-	return connect.NewError(connect.CodeDeadlineExceeded, ctx.Err())
+// onGet is a store that calls before ahead of each read, once before is set.
+type onGet struct {
+	storev1alpha1connect.ItemServiceClient
+	before func(ctx context.Context) error
+}
+
+func (s *onGet) Get(ctx context.Context, req *connect.Request[storev1.ItemGetRequest]) (*connect.Response[storev1.ItemGetResponse], error) {
+	if s.before != nil {
+		if err := s.before(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return s.ItemServiceClient.Get(ctx, req)
+}
+
+// storeLimit is the store timeout of the tests here: far more than any of their calls takes, so that none ends by it on a busy
+// machine.
+const storeLimit = time.Minute
+
+// tooSlow is the answer of a store that is too slow: the end of the call's time, without the wait for it. The call must have been
+// given a time limit, the store timeout at most.
+func tooSlow(ctx context.Context, t *testing.T) error {
+	if end, ok := ctx.Deadline(); !ok || time.Until(end) > storeLimit {
+		t.Errorf("the store call has no time limit of the store's: %v %v", end, ok)
+	}
+	return connect.NewError(connect.CodeDeadlineExceeded, context.DeadlineExceeded)
 }
 
 func counted(t *testing.T, c *core.Core, series string) {
@@ -63,7 +85,7 @@ func TestACallerThatGoesAwayIsNoFailedIdleRefresh(t *testing.T) {
 			store := &onWrite{part: "/s/"}
 			e := newEnv(t, "storetest", func(o *core.Options) {
 				store.ItemServiceClient, o.Items = o.Items, store
-				o.Rules.StoreTimeout = 500 * time.Millisecond
+				o.Rules.StoreTimeout = storeLimit
 			})
 			id := e.signIn(t, "alice", "sid-1")
 			key := e.mem.Keys()[0]
@@ -76,7 +98,7 @@ func TestACallerThatGoesAwayIsNoFailedIdleRefresh(t *testing.T) {
 					cancel()
 				}
 				if tc.slow {
-					return neverAnswers(ctx)
+					return tooSlow(ctx, t)
 				}
 				return nil
 			}
@@ -161,24 +183,27 @@ func TestACheckWhoseCallerWentAwayIsCountedApart(t *testing.T) {
 			if tc.leaves {
 				iss.at = cancel
 			}
+			store := &onGet{}
 			e := newEnv(t, "storetest", func(o *core.Options) {
 				withExchange(iss.fakeIssuer, &fakeSigner{})(o)
 				o.Issuers["https://issuer.example.test"] = iss
-				// The time limit of the case is short, and the others are out of the way.
-				o.Rules.StoreTimeout, o.Rules.ExchangeTimeout = time.Minute, time.Minute
-				switch {
-				case tc.leaves:
-				case tc.store:
-					o.Rules.StoreTimeout = 500 * time.Millisecond
-				default:
+				store.ItemServiceClient, o.Items = o.Items, store
+				// Only the exchange whose time is over ends by a time limit of the check.
+				o.Rules.StoreTimeout, o.Rules.ExchangeTimeout = storeLimit, time.Minute
+				if !tc.store && !tc.leaves {
 					o.Rules.ExchangeTimeout = 2 * time.Second
 				}
 			})
 			id := e.signInWith(t, time.Time{}, "")
 			if tc.store {
-				e.mem.Delay.Store(int64(time.Hour))
-				if tc.leaves {
-					defer time.AfterFunc(50*time.Millisecond, cancel).Stop()
+				// The caller goes when the store has its read, not after a time.
+				store.before = func(ctx context.Context) error {
+					if !tc.leaves {
+						return tooSlow(ctx, t)
+					}
+					cancel()
+					<-ctx.Done()
+					return connect.NewError(connect.CodeCanceled, ctx.Err())
 				}
 			}
 			if d := e.core.Check(ctx, req("GET", tc.path, "Cookie", e.cookie(id))); d.Outcome != core.Unavailable {
@@ -215,14 +240,14 @@ func TestACallerThatGoesAwayIsNoFailedCacheWrite(t *testing.T) {
 			e := newEnv(t, "storetest", func(o *core.Options) {
 				withExchange(iss, &fakeSigner{})(o)
 				store.ItemServiceClient, o.Items = o.Items, store
-				o.Rules.StoreTimeout = 500 * time.Millisecond
+				o.Rules.StoreTimeout = storeLimit
 			})
 			id := e.signInWith(t, time.Time{}, "")
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			store.before = func(ctx context.Context) error {
 				if tc.slow {
-					return neverAnswers(ctx)
+					return tooSlow(ctx, t)
 				}
 				cancel()
 				return nil

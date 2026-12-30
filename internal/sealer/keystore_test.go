@@ -115,8 +115,10 @@ func TestAKeyStoreThatDoesNotAnswerIsMarked(t *testing.T) {
 			b := open(items)
 			flaky.state.Store(state)
 			defer flaky.state.Store(keysUp)
-			ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-			defer cancel()
+			ctx := context.Background()
+			if state == keysHang {
+				ctx = endedAtTheKeyStore(&flaky.decrypts, context.DeadlineExceeded)
+			}
 			_, err := b.Open(ctx, core.PurposeSessionRecord, []byte("s/a"), sealed)
 			if !errors.Is(err, core.ErrKeyStore) || core.FailedStore(err) != "key_store" {
 				t.Fatalf("not marked as the key store's: %v", err)
@@ -160,6 +162,21 @@ func (c *endedContext) Err() error {
 	}
 }
 
+// endedAtTheKeyStore is a caller whose context ends, with err, when the key store gets the next of the calls that calls counts:
+// not after a time, which a busy machine can use up before the key store is asked at all.
+func endedAtTheKeyStore(calls *atomic.Int32, err error) context.Context {
+	ctx := &endedContext{Context: context.Background(), done: make(chan struct{}), err: err}
+	before := calls.Load()
+	go func() {
+		// The second limit only keeps a test whose call never comes from hanging.
+		for end := time.Now().Add(10 * time.Second); calls.Load() == before && time.Now().Before(end); {
+			time.Sleep(time.Millisecond)
+		}
+		close(ctx.done)
+	}()
+	return ctx
+}
+
 // A new data key is made with the context of the block's handler. When the caller's time ends, the handler sees its caller go and
 // ends the call of the key store, and may have done so before the caller reads what the key calls did: it is still the key store's
 // failure. A caller that cancelled says nothing about the key store.
@@ -171,6 +188,7 @@ func TestTheKeyStoreIsMarkedWhenItsCallEndsBeforeTheCallerReads(t *testing.T) {
 	}{
 		{"the caller's time ends", context.DeadlineExceeded, true},
 		{"the caller cancels", context.Canceled, false},
+		{"a real deadline ends", nil, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			fake := kmstest.New()
@@ -187,13 +205,11 @@ func TestTheKeyStoreIsMarkedWhenItsCallEndsBeforeTheCallerReads(t *testing.T) {
 			t.Cleanup(b.Stop)
 			sealer.SealAnswersAfterItsKeyCalls(b)
 			flaky.state.Store(keysHang)
-			ctx := &endedContext{Context: context.Background(), done: make(chan struct{}), err: c.end}
-			go func() {
-				for end := time.Now().Add(10 * time.Second); flaky.makes.Load() == 0 && time.Now().Before(end); {
-					time.Sleep(time.Millisecond)
-				}
-				close(ctx.done)
-			}()
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			if c.end != nil {
+				ctx = endedAtTheKeyStore(&flaky.makes, c.end)
+			}
 			_, err = b.Seal(ctx, core.PurposeSignInRecord, []byte("s/c"), []byte("v"))
 			if err == nil || flaky.makes.Load() == 0 {
 				t.Fatalf("the call did not fail at the key store: %v", err)
@@ -261,8 +277,10 @@ func TestAKeyStoreThatDoesNotAnswerIsMarkedUnderTheRoot(t *testing.T) {
 				flaky.state.Store(state)
 				defer flaky.state.Store(keysUp)
 				before := op.calls.Load()
-				within, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
-				defer cancel()
+				within := ctx
+				if state == keysHang {
+					within = endedAtTheKeyStore(op.calls, context.DeadlineExceeded)
+				}
 				err := op.run(within, b, sealed)
 				if !errors.Is(err, core.ErrKeyStore) || core.FailedStore(err) != "key_store" {
 					t.Fatalf("not marked as the key store's: %v", err)
