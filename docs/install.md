@@ -179,7 +179,7 @@ session: {dataKeys: under-root}
 keys: {dataKeys: under-root, rootInstallation: devel/example-session-internal, root: {driver: awskms}}
 ```
 
-`session-infra` then makes no wrapping key and asks for none, and the server's role may also make and open data keys under the root. A wrapping key that `session-infra` made stays.
+`session-infra` then makes no wrapping key and asks for none, and the server's role may also make and open data keys under the root; a permissions boundary on that role, if it has one, must allow these calls too. A wrapping key that `session-infra` made stays.
 
 An installation that holds data switches with an empty store, in this order ([the whole procedure](key-rotation.md#switching-an-installation)):
 
@@ -213,7 +213,7 @@ and for `session`:
 store: {type: postgres, postgres: {existingSecret: session-infra-db-app, key: uri}}
 ```
 
-**PostgreSQL holds the store, not the keys.** An installation without AWS still needs a root key: on AWS KMS after all, or in a key driver over a socket (`keys.root.driver: socket`), for which [no driver safe for production is tested yet](choose-installation.md#not-supported-yet). The software key driver of [the trial below](#a-trial-with-the-software-key-driver) is for trials only. To put the root at a self-hosted key service there is [an example](../examples/kubernetes/README.md#a-key-service), **not production ready**: tested against a stand-in, not against a real service and not in a cluster.
+**PostgreSQL holds the store, not the keys.** An installation without AWS still needs a root key: on AWS KMS after all, or in a key driver over a socket (`keys.root.driver: socket`), for which [no driver safe for production is tested yet](choose-installation.md#not-supported-yet). The software key driver of [the trial below](#a-trial-with-the-software-key-driver) is for trials only. To put the root at a self-hosted key service there is [an example](../examples/kubernetes/README.md#a-key-service), **not production ready**: tested against a stand-in; the `wrapped` form ran once, with one site and two replicas, against a real key service in a test cluster, and `under-root` has not.
 
 - **TLS.** The operator's connection string names no `sslmode`. The connection is then encrypted, because the operator's servers offer TLS, but session does not check who answers, and would go on in clear text with a server that offers none. For `verify-full` add the operator's CA (`ca.crt` alone: the same Secret holds the CA's private key) to `extraVolumes`, `extraVolumeMounts` and `extraEnv`, beside what is there:
 
