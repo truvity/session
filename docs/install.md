@@ -370,9 +370,9 @@ networkPolicy:
 
 - With the chart's NetworkPolicy on, the scrape gets through only from `networkPolicy.metricsFrom`; the chart refuses the PodMonitor without it.
 - With a scrape of your own, leave the PodMonitor off and give the label `job` of its series in `monitoring.rules.job`. The series need the label `namespace` too. Scrape at least once a minute; with the alerts on, the chart refuses a `monitoring.podMonitor.interval` of more.
-- **The alert on `mint` needs kube-state-metrics**, with the label `namespace` of its series being the CronJob's. `mint` runs and ends, so nothing scrapes it. Without kube-state-metrics set `monitoring.rules.mint.enabled: false`, or the alert fires all the time, and watch the CronJob in another way, or `session_ring_last_generation_end_timestamp_seconds` of the servers: when the last pair of each ring ends. No alert of the chart reads it. [SessionCheckUnavailable](#sessioncheckunavailable) comes too late, when the last pairs have ended.
-- **No alert reads the failed sign-ins.** `session_signins_total` counts them by outcome and reason ([telemetry.md](telemetry.md#metrics)), and the log of `serve` has a line `sign-in path refused` with the step and the reason. A sign-in from outside, on a schedule, is the check that sees them all (`session-signin check`).
-- **Two kinds of 503 are not in `session_checks_total` and have no alert.** The requests over a site's `siteMaxInflight` are answered `site_busy` and counted in `session_site_inflight_refused_total`. The requests of a site that is not served are counted in `session_site_unavailable_total`; [SessionSiteNotServed](#sessionsitenotserved) fires for the site.
+- **The alert on `mint` needs kube-state-metrics**, with the label `namespace` of its series being the CronJob's. `mint` runs and ends, so nothing scrapes it. Without kube-state-metrics set `monitoring.rules.mint.enabled: false`, or the alert fires all the time, and watch the CronJob in another way. [SessionSigningPairsEnding](#sessionsigningpairsending) reads the servers and stays on, but it comes later.
+- **Of the failed sign-ins, the alerts see those of a call to the issuer only** (`outcome="issuer"`, which includes a client assertion that session cannot sign), when none succeeds ([SessionSignInFailing](#sessionsigninfailing)). `session_signins_total` counts all of them by outcome and reason ([telemetry.md](telemetry.md#metrics)), and the log of `serve` has a line `sign-in path refused` with the step and the reason. A sign-in from outside, on a schedule, is the check that sees them all (`session-signin check`).
+- **Two kinds of 503 are not in `session_checks_total`.** The requests over a site's `siteMaxInflight` are answered `site_busy` ([SessionSiteBusy](#sessionsitebusy)). The requests of a site that is not served are counted in `session_site_unavailable_total`; [SessionSiteNotServed](#sessionsitenotserved) fires for the site.
 - A rollout whose new servers do not start leaves the old ones serving, and no alert of session fires. The alerts on Deployments that come with most Prometheus installations show it.
 
 What to do when an alert fires. The logs are `kubectl -n NAMESPACE logs -l app.kubernetes.io/instance=RELEASE,app.kubernetes.io/component=server` (`component=mint` for `mint`).
@@ -393,10 +393,34 @@ Critical. More than `monitoring.rules.unavailablePercent` of a site's checks are
 | --- | --- |
 | `store` | The session store: a read failed or took longer than `storeTimeout`. Or the session's record cannot be opened: the sealing key (`keys.wrapping`) does not answer or refuses the server |
 | `identity` | The signing of the identity header. The log line `a signing pair of the ring cannot be opened` means that the root key refused the server: the key policy, the role, or `keys.rootInstallation`. Without that line, look whether today's pair is there: `session ring show` ([key-rotation.md](key-rotation.md#session-ring)), and [SessionMintNotSucceeding](#sessionmintnotsucceeding) |
-| `exchange` | The exchange of the token: the issuer does not answer, the client assertion cannot be signed (then as for `identity`), or the store fails when the cached token is read or the lock of the exchange is written ([SessionStoreWriteFailed](#sessionstorewritefailed)). On a site without `refresh_every_route` also what `refresh` says, for the refresh before an exchange. An issuer that answers and refuses is a 403, `session_checks_total{outcome="deny",reason="exchange_refused"}`, and has no alert: it is also how a person without the right to an API is refused |
+| `exchange` | The exchange of the token: the issuer does not answer, the client assertion cannot be signed (then as for `identity`), or the store fails when the cached token is read or the lock of the exchange is written ([SessionStoreWriteFailed](#sessionstorewritefailed)). On a site without `refresh_every_route` also what `refresh` says, for the refresh before an exchange. An issuer that answers and refuses is a 403, `session_checks_total{outcome="deny",reason="exchange_refused"}`, and has no alert of its own: it is also how a person without the right to an API is refused. A refusal of session itself does: [SessionIssuerRefusesClient](#sessionissuerrefusesclient) |
 | `refresh` | The refresh of the sign-in, on a site with `refresh_every_route`: the issuer does not answer or refuses the client, the client assertion cannot be signed (then as for `identity`), or the store does not take the lock of the refresh |
 | `bearer` | The issuer's keys cannot be read, to verify a bearer token |
 | `policy` | The site's policy document cannot be evaluated |
+
+Without a sign-in, a client cannot make a check fail by what it sends, only by sending so much that the store or the issuer no longer keeps up; the 503s are then real, for everybody.
+
+### SessionSigningPairsEnding
+
+Critical. For 15 minutes a server has seen less than `22 - monitoring.rules.mint.maxAgeHours` hours (16 by default, and never less than 1) left until the last signing pair of a ring ends, or no pair at all. Runs of `mint` that are less than `maxAgeHours` apart always leave more. **So `maxAgeHours` must be longer than the time between two runs of `mint`, also with `monitoring.rules.mint.enabled: false`** and when you run `mint` in another way; else this alert fires without a fault. It needs no kube-state-metrics, and it also sees a `mint` that succeeds and makes no pair for this ring. Look as for [SessionMintNotSucceeding](#sessionmintnotsucceeding). If `mint` is fine, look for the WARN line `ring reconcile` of a server, which means that it cannot read the ring. A site that any replica does not serve is not watched by this alert, on the other replicas too; [SessionSiteNotServed](#sessionsitenotserved) fires then.
+
+### SessionSignInFailing
+
+Warning. At least 3 sign-ins of a site failed with `outcome="issuer"` within about 10 minutes, and none succeeded in 15. The log of `serve` has a line `sign-in path refused` for each: `step=par` with `reason="status N"` for the pushed authorization request (`status 0` is no answer), `step=callback` with `reason=token` for the redemption of the code.
+
+The fault is not always the issuer's. session signs a client assertion before each of the two calls, and when it cannot, the sign-in is counted the same way: a signing pair has ended, or the root key refuses the server. Look for the ERROR line `a signing pair of the ring cannot be opened` and at `session ring show` ([key-rotation.md](key-rotation.md#session-ring)). Otherwise look whether the issuer answers, whether the server reaches it, and whether the issuer accepts the client and its signature (the key set it reads from `/_session/jwks`).
+
+On a site where nobody signed in during that time it can come from one client that sends bad codes. Then `session_signins_total` with `outcome="issuer"` rises for `reason="token"` alone, the proxy's access log shows the callbacks of one client, and a sign-in of your own (`session-signin check`) succeeds, which it does not with a real fault.
+
+### SessionIssuerRefusesClient
+
+Critical. The issuer answered at least 3 token exchanges of a site within about 10 minutes with `invalid_client`. The issuer gives that code for the client itself, for its signature, and also for the audience of a route that it does not know or has disabled. The log of `serve` does not tell them apart; the audit records of `session.token-exchange` do, by their audience. When only one audience fails and others succeed, look at that audience at the issuer and at the route that names it. When all fail, look at the client's registration, at the key set the issuer reads or the key registered there, and at whether the issuer can fetch `/_session/jwks`.
+
+It counts token exchanges only. A client that the issuer refuses at the pushed authorization request or at the redemption of the code shows in [SessionSignInFailing](#sessionsigninfailing), when no sign-in succeeds. One refused at a refresh shows in [SessionCheckUnavailable](#sessioncheckunavailable) with the reason `refresh` or `exchange`.
+
+### SessionSiteBusy
+
+Warning. For 10 minutes more than `monitoring.rules.unavailablePercent` of a site's requests have been over `siteMaxInflight`. Look whether checks have become slow (the store or the issuer, `session_check_duration_buckets_total`), or whether there are more requests than usual, also from one client. Then repair what is slow, stop the flood at the proxy, or add replicas or raise the cap.
 
 ### SessionMintNotSucceeding
 
@@ -411,7 +435,7 @@ Critical. session could not send at least one audit record in the last 15 minute
 - The record of a sign-in: the sign-in was refused with 503, so nothing happened without a record. While no record can be sent, nobody can sign in.
 - Any other record, such as of a logout, a refused request or a change of a signing key: what it is about has happened, and the record is lost. The next record that gets through carries the number of those lost since the process started.
 
-Look at the transport (the NATS stream and its credentials, the queue, or the socket's driver), and at the sealing key (`keys.wrapping`): without it the pseudonym in the record cannot be made. A single one can also be a transport that was slow once: session waits 1 second for it (inside a token exchange, at most what is left of the exchange's time), and 10 seconds for the record of a sign-in. A caller that goes away loses no record.
+Look at the transport (the NATS stream and its credentials, the queue, or the socket's driver), and at the sealing key (`keys.wrapping`): without it the pseudonym in the record cannot be made. A single one can also be a transport that was slow once: session waits 1 second for it (inside a token exchange, at most what is left of the exchange's time), and 10 seconds for the record of a sign-in. A caller that goes away loses no record. Refused requests make records without a sign-in, so a flood of them can overload a slow transport; the records are then really lost.
 
 ### SessionStoreWriteFailed
 
@@ -430,6 +454,10 @@ When only the write of an exchanged token fails, requests pass, and the token is
 ### SessionLogoutRevocationFailed
 
 Warning. More than 2 logouts in 6 hours could not revoke the refresh token at the issuer. The sessions did end. Look at the issuer's revocation endpoint, and whether it accepts the client.
+
+### SessionLogoutUnfinished
+
+Warning. session gave up a sign-out that the issuer sent, before the sessions had ended ([decision 0072](decisions/0072-session-finishes-the-issuers-logout-itself.md)). The person's session may go on until its idle or maximum limit, or until a refresh that the issuer refuses. The ERROR line `back-channel logout: given up`, or `too many are running`, says why; repair the store first. The line names the issuer and never the person, so where the session must end now, ask the issuer to send the logout again. The alert ends by itself after an hour. A logout that a server gives up while it stops is usually not scraped any more: only its ERROR line is left.
 
 ### SessionItemsSkipped
 

@@ -313,3 +313,89 @@ tests:
       - expr: ALERTS{alertstate="firing"}
         eval_time: 73h
         exp_samples: [{labels: 'ALERTS{alertname="SessionMoveUnfinished",alertstate="firing",severity="warning",namespace="session"}', value: 1}]
+
+  - name: one sign-out from the issuer is given up
+    interval: 1m
+    input_series:
+      - {series: 'session_site_up{namespace="session",job="session/session",pod="a",site="docs"}', values: 1x90}
+      - {series: 'session_logout_unfinished_total{namespace="session",job="session/session",pod="a",site="docs"}', values: 0x10 1x79}
+      - {series: 'kube_cronjob_created{namespace="session",cronjob="session-mint"}', values: 0x90}
+    promql_expr_test:
+      - {expr: 'ALERTS{alertstate="firing"}', eval_time: 10m, exp_samples: []}
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 12m
+        exp_samples: [{labels: 'ALERTS{alertname="SessionLogoutUnfinished",alertstate="firing",severity="warning",namespace="session",site="docs"}', value: 1}]
+      - {expr: 'ALERTS{alertstate="firing"}', eval_time: 80m, exp_samples: []}
+
+  # The pairs end a day after the start. docs: they are not renewed. wiki: they are. blog: a ring with none. api: a site that is not
+  # served reads no ring, and has its own alert.
+  - name: the signing pairs run out
+    interval: 1m
+    input_series:
+      - {series: 'session_site_up{namespace="session",job="session/session",pod="a",site="docs"}', values: 1x600}
+      - {series: 'session_site_up{namespace="session",job="session/session",pod="a",site="wiki"}', values: 1x600}
+      - {series: 'session_site_up{namespace="session",job="session/session",pod="a",site="blog"}', values: 1x600}
+      - {series: 'session_site_up{namespace="session",job="session/session",pod="a",site="api"}', values: 0x600}
+      - {series: 'session_ring_last_generation_end_timestamp_seconds{namespace="session",job="session/session",pod="a",site="docs",purpose="identity-header"}', values: 86400x600}
+      - {series: 'session_ring_last_generation_end_timestamp_seconds{namespace="session",job="session/session",pod="a",site="wiki",purpose="identity-header"}', values: 172800x600}
+      - {series: 'session_ring_last_generation_end_timestamp_seconds{namespace="session",job="session/session",pod="a",site="blog",purpose="identity-header"}', values: 0x600}
+      - {series: 'session_ring_last_generation_end_timestamp_seconds{namespace="session",job="session/session",pod="a",site="api",purpose="identity-header"}', values: 0x600}
+      - {series: 'kube_cronjob_created{namespace="session",cronjob="session-mint"}', values: 0x600}
+      - {series: 'kube_cronjob_status_last_successful_time{namespace="session",cronjob="session-mint"}', values: 0+60x600}
+    promql_expr_test:
+      - expr: ALERTS{alertname="SessionSigningPairsEnding",alertstate="firing"}
+        eval_time: 8h
+        exp_samples: [{labels: 'ALERTS{alertname="SessionSigningPairsEnding",alertstate="firing",severity="critical",namespace="session",site="blog",purpose="identity-header"}', value: 1}]
+      - expr: ALERTS{alertname="SessionSigningPairsEnding",alertstate="firing"}
+        eval_time: 8h20m
+        exp_samples:
+          - {labels: 'ALERTS{alertname="SessionSigningPairsEnding",alertstate="firing",severity="critical",namespace="session",site="docs",purpose="identity-header"}', value: 1}
+          - {labels: 'ALERTS{alertname="SessionSigningPairsEnding",alertstate="firing",severity="critical",namespace="session",site="blog",purpose="identity-header"}', value: 1}
+
+  # docs: every redemption fails. wiki: as many fail, and people get in. blog: two failures.
+  - name: sign-in fails at the issuer
+    interval: 1m
+    input_series:
+      - {series: 'session_site_up{namespace="session",job="session/session",pod="a",site="docs"}', values: 1x60}
+      - {series: 'session_signins_total{namespace="session",job="session/session",pod="a",site="docs",outcome="issuer",reason="token"}', values: 0x10 1+1x49}
+      - {series: 'session_signins_total{namespace="session",job="session/session",pod="a",site="docs",outcome="ok",reason=""}', values: 7x60}
+      - {series: 'session_signins_total{namespace="session",job="session/session",pod="a",site="wiki",outcome="issuer",reason="token"}', values: 0x10 1+1x49}
+      - {series: 'session_signins_total{namespace="session",job="session/session",pod="a",site="wiki",outcome="ok",reason=""}', values: 0+1x60}
+      - {series: 'session_signins_total{namespace="session",job="session/session",pod="a",site="blog",outcome="issuer",reason="par"}', values: 0x10 1x10 2x39}
+      - {series: 'session_signins_total{namespace="session",job="session/session",pod="a",site="blog",outcome="ok",reason=""}', values: 0x60}
+      - {series: 'kube_cronjob_created{namespace="session",cronjob="session-mint"}', values: 0x60}
+    promql_expr_test:
+      - {expr: 'ALERTS{alertstate="firing"}', eval_time: 15m, exp_samples: []}
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 30m
+        exp_samples: [{labels: 'ALERTS{alertname="SessionSignInFailing",alertstate="firing",severity="warning",namespace="session",site="docs"}', value: 1}]
+
+  # A person without the right to an API (invalid_target) is no fault.
+  - name: the issuer refuses the client
+    interval: 1m
+    input_series:
+      - {series: 'session_site_up{namespace="session",job="session/session",pod="a",site="docs"}', values: 1x60}
+      - {series: 'session_exchange_refused_total{namespace="session",job="session/session",pod="a",site="docs",code="invalid_client"}', values: 0x10 1+1x49}
+      - {series: 'session_exchange_refused_total{namespace="session",job="session/session",pod="a",site="docs",code="invalid_target"}', values: 0+10x60}
+      - {series: 'kube_cronjob_created{namespace="session",cronjob="session-mint"}', values: 0x60}
+    promql_expr_test:
+      - {expr: 'ALERTS{alertstate="firing"}', eval_time: 15m, exp_samples: []}
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 30m
+        exp_samples: [{labels: 'ALERTS{alertname="SessionIssuerRefusesClient",alertstate="firing",severity="critical",namespace="session",site="docs"}', value: 1}]
+
+  # docs: 2 of 102 requests are over the cap. wiki: one of 1000.
+  - name: a site is over its cap
+    interval: 1m
+    input_series:
+      - {series: 'session_site_up{namespace="session",job="session/session",pod="a",site="docs"}', values: 1x60}
+      - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="docs",outcome="allow",reason=""}', values: 0+100x60}
+      - {series: 'session_site_inflight_refused_total{namespace="session",job="session/session",pod="a",site="docs"}', values: 0+2x60}
+      - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="wiki",outcome="allow",reason=""}', values: 0+999x60}
+      - {series: 'session_site_inflight_refused_total{namespace="session",job="session/session",pod="a",site="wiki"}', values: 0+1x60}
+      - {series: 'kube_cronjob_created{namespace="session",cronjob="session-mint"}', values: 0x60}
+    promql_expr_test:
+      - {expr: 'ALERTS{alertstate="firing"}', eval_time: 9m, exp_samples: []}
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 20m
+        exp_samples: [{labels: 'ALERTS{alertname="SessionSiteBusy",alertstate="firing",severity="warning",namespace="session",site="docs"}', value: 1}]
