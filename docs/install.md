@@ -114,7 +114,7 @@ Where the server and the minting job are applied together, the server fails and 
 
 ## Kubernetes with the charts: what must exist first
 
-The chart `session` takes the names of things that exist: a store, a root key, a wrapping key, and on AWS a role for each of its two ServiceAccounts. A second chart, `charts/session-infra`, can make them ([decision 0069](decisions/0069-a-chart-for-what-session-needs-around-it.md)). It is published beside the first as `oci://ghcr.io/truvity/charts/session-infra`, from the release after v0.12.0. The two do not depend on each other.
+The chart `session` takes the names of things that exist: a store, a root key, a wrapping key, and on AWS a role for each of its two ServiceAccounts. A second chart, `charts/session-infra`, can make them ([decision 0069](decisions/0069-a-chart-for-what-session-needs-around-it.md)). It is published beside the first as `oci://ghcr.io/truvity/charts/session-infra`, since v0.13.0. The two do not depend on each other.
 
 | Switch | What it makes | The operator that must run in the cluster |
 | --- | --- | --- |

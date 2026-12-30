@@ -3,7 +3,7 @@
 What changed in session, newest first. What is built and what is not is in the
 [design](docs/design.md#16-status-and-next-steps).
 
-## Unreleased
+## v0.13.0 - 2026-12-30
 
 - `session serve` waits for its key store when it starts ([decision 0070](docs/decisions/0070-a-start-waits-for-a-key-store-that-is-temporarily-not-available.md), proposed; [what to expect](docs/key-rotation.md#when-the-key-store-is-not-available)). While the store is temporarily not available (not reached, throttled, sealed, busy or locked), the start tries again for up to 2 minutes, with at most 12 attempts, and logs a warning at each pause. Before, it ended at once, or it started with a site that answered 503 until a restart, or with signatures that failed. An access denial, a missing or disabled key and a value that does not open are still final at once. No new flag, and the chart is unchanged. Not breaking; what a deployment may notice:
   - `/healthz` can take 2 minutes to answer. The chart's startup probe allows it, unless other reads of the start are slow too; then the kubelet restarts the service, which begins again. Manifests of your own need a startup probe that allows at least 145 seconds.
