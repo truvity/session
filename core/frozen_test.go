@@ -31,4 +31,10 @@ func TestAnIdentityHeaderIsNotReusedAfterAFreeze(t *testing.T) {
 	if n := sig.signs.Load(); n != 2 {
 		t.Fatalf("signed %d times: the header of before the freeze was served", n)
 	}
+	// A clock that stepped back to before the header was made: it is not reused.
+	e.clock.t = start.Add(10 * time.Second)
+	check()
+	if n := sig.signs.Load(); n != 3 {
+		t.Fatalf("signed %d times: a header made ahead of the clock was served", n)
+	}
 }

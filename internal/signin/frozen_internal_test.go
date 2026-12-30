@@ -2,6 +2,7 @@ package signin
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -13,6 +14,7 @@ import (
 	tokenv1 "atoom.id/blocks/token/gen/atoom/token/v1alpha1"
 	"atoom.id/blocks/token/gen/atoom/token/v1alpha1/tokenv1alpha1connect"
 
+	"github.com/truvity/session/core"
 	"github.com/truvity/session/internal/freezetest"
 )
 
@@ -52,6 +54,12 @@ func TestTheJwksCopyAgesWhileTheProcessStandsStill(t *testing.T) {
 	if keys.reads != 2 {
 		t.Fatal("the copy outlived its age while the process stood still")
 	}
+	// A clock that stepped back: a copy from ahead of it is not served.
+	clock.t = start.Add(-time.Hour)
+	read()
+	if keys.reads != 3 {
+		t.Fatal("a copy of a time ahead of the clock was served")
+	}
 }
 
 func TestTheIssuersKeysAgeWhileTheProcessStandsStill(t *testing.T) {
@@ -78,5 +86,14 @@ func TestTheIssuersKeysAgeWhileTheProcessStandsStill(t *testing.T) {
 	}
 	if _, err := k.refresh(context.Background()); err != nil || fetches.Load() != 2 {
 		t.Fatalf("after a freeze: %v, %d fetch(es)", err, fetches.Load())
+	}
+	// A clock that stepped back to before the fetch: the keys are not trusted, neither as the cache nor after a fetch that fails.
+	clock.t = start.Add(-time.Hour)
+	if _, fresh := k.cached(); fresh {
+		t.Fatal("keys of a time ahead of the clock are trusted")
+	}
+	srv.Close()
+	if keys, err := k.refresh(context.Background()); !errors.Is(err, core.ErrBearerUnavailable) {
+		t.Fatalf("with the issuer away: %d key(s), %v", len(keys), err)
 	}
 }

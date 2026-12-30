@@ -21,7 +21,8 @@ import (
 
 // How `session serve` starts while its key store is temporarily not available (decision 0070): it tries again for a limited time,
 // and serves nothing before every site that is not refused has its keys. Only the start does this. `session mint`, `session ring`,
-// `session site erase` and the authorizer make one attempt, and a service that runs answers as it did.
+// `session site erase` and the authorizer make one attempt, and a service that runs answers as it did. The authorizer's opening of
+// the pairs is not part of this wait: it is best effort (openPairsAtStart, decision 0075).
 //
 // The blocks over the key port answer an access denial as they answer a store that is away, so the two are told apart in front of the
 // drivers, by the port's own refusal, as in openlog.go.
@@ -278,7 +279,7 @@ func (a *app) startSite(ctx context.Context, name string, serve bool) (sa *siteA
 			sa.close() // the attempt before this one
 		}
 		if sa, st = a.loadSite(ctx, name, serve); sa != nil && a.start != nil {
-			sa.openPairs(ctx, a.anchors[name])
+			_ = sa.openPairs(ctx, a.anchors[name]) // the watch of the start judges the refusal
 		}
 	})
 	if err != nil && sa != nil {
@@ -292,12 +293,15 @@ func (a *app) startSite(ctx context.Context, name string, serve bool) (sa *siteA
 // without a pair opened, and would then answer the first request that needs a signature with an error. Its refusal is not the start's:
 // the refused Decrypt is logged (openlog.go), and a ring without an active generation is requireGenerations' to refuse. The anchor key
 // is no pair, and the load of the site has found it.
-func (s *siteApp) openPairs(ctx context.Context, anchor bool) {
+func (s *siteApp) openPairs(ctx context.Context, anchor bool) error {
 	signers := []signin.Signer{s.ident}
 	if s.signer.Tokens != nil && !anchor {
 		signers = append(signers, s.signer)
 	}
+	var errs []error
 	for _, sg := range signers {
-		_, _ = sg.Sign(ctx, map[string]any{})
+		_, err := sg.Sign(ctx, map[string]any{})
+		errs = append(errs, err)
 	}
+	return errors.Join(errs...)
 }

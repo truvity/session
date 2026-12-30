@@ -194,7 +194,7 @@ type serveFlags struct {
 	dataKeys string
 	// clock is the time of the seal and token blocks; nil is time.Now, and on Lambda the wall clock alone (build). Set by tests.
 	clock func() time.Time
-	// opensPairs is set by the authorizer: its start opens the pairs that sign now, as serve's does (decision 0075).
+	// opensPairs is set by the authorizer: its start tries to open the pairs that sign now (decision 0075).
 	opensPairs bool
 	// makeLabRoot lets the local run of `session serve` make the lab root that --root-key lab names (decision 0065).
 	makeLabRoot bool
@@ -630,9 +630,12 @@ func authorizer(args []string) error {
 	// The table is the authorizer's check: with --site it refuses a request whose host is not the site's, as a deny (D2 and D8).
 	// The start may have changed a ring: its record is sent before the environment can be frozen.
 	app.finishRecords(ctx)
-	lambda.StartWithOptions(app.finishingRecords((&apigateway.Authorizer{Core: app.table}).Handle), lambda.WithContext(ctx))
+	startLambda(app.finishingRecords((&apigateway.Authorizer{Core: app.table}).Handle), lambda.WithContext(ctx))
 	return nil
 }
+
+// startLambda runs the function until Lambda ends it. A test replaces it.
+var startLambda = lambda.StartWithOptions
 
 // refuseBearerOnAPIGateway refuses a site file with a route that takes a bearer (decision 0040): the HTTP API reserves Authorization,
 // the authorizer's identity source is the cookie, so API Gateway never calls the function for a request without one, and the

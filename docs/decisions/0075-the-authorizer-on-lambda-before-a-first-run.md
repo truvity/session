@@ -18,16 +18,16 @@ session has not run on AWS Lambda. Before a first run of the authorizer beside a
 | --- | --- |
 | Time on Lambda | What is kept for a time is timed by the wall clock. In session's own code the reading is stripped (`Round(0)`) on every host: the identity header's reuse, the JWKS copy and the copy of a bearer issuer's keys. atoom's seal and token blocks get a clock without the reading, on Lambda only, through the options they have |
 | Audit of a ring's change | The authorizer waits for the records before its answer, and after its start, at most 1.5 s and never into the last 500 ms of the invocation. A record that is still not sent is logged, and goes on if the environment runs again. `serve` does not change |
-| The pair at the start | The authorizer opens the pair that signs now of each wrapped ring at its cold start, as `serve` does since [0070](0070-a-start-waits-for-a-key-store-that-is-temporarily-not-available.md). It makes one attempt, as 0070 says for Lambda: a key store that is temporarily not available ends the start. A refusal that is final is logged, and the start goes on |
+| The pair at the start | The authorizer tries to open the pair that signs now of each wrapped ring at its cold start. It is best effort: a key store that is away, a refusal or no answer is one warning for the site, the start goes on, and the request that needs the pair tries again. One attempt, at most 5 s for all sites together, side by side. `serve` keeps [0070](0070-a-start-waits-for-a-key-store-that-is-temporarily-not-available.md) |
 | Memory and timeout | In `lambda/functions.json`: 512 MB for both, 8 s for the authorizer (under the 10 s an HTTP API waits), 25 s for the sign-in function. First figures, not measured |
 | Rights | The functions' roles are the server's role of `session-infra`. docs/lambda.md states them, and a test holds them to the chart |
 
 ## Consequences
 
-- A cold start of the authorizer makes the calls on the root that the first signature would have made, also in an environment that never needs one, and it now fails when the key store is away, where it started before.
+- A cold start of the authorizer makes the calls on the root that the first signature would have made, also in an environment that never needs one. It has no new way to fail, and one site's fault does not end the others. The load of a site can call the root before the opening, as it did before; the 5 s do not bound that.
 - A request that changes a ring is slower by the time the record takes.
-- A wall clock that steps changes how long a copy lives. A step back ends the reuse of an identity header and does not hold the next fetch of an issuer's keys.
-- Still on the monotonic clock: the timer of atoom's policy loader, so a policy document from AppConfig is read late by the time the environment stood still.
+- A wall clock that steps changes how long a copy lives. A step back ends the reuse of an identity header, the copy of the JWKS and the trust in an issuer's fetched keys, and does not hold the next fetch of them.
+- Still on the monotonic clock: timers, among them atoom's policy loader (a policy document from AppConfig is read late by the time the environment stood still) and the sweeper of opened keys in atoom's seal block (an expired key can stay in the memory longer, unused).
 
 ## Roads not taken
 

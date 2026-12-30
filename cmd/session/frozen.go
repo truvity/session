@@ -18,6 +18,41 @@ const (
 	recordsMargin = 500 * time.Millisecond
 )
 
+// pairsLimit bounds the opening of the pairs at the authorizer's start, all sites together: Lambda gives the whole start 10 s, and
+// the start has its other steps. A test shortens it.
+var pairsLimit = 5 * time.Second
+
+// openPairsAtStart opens the pairs that sign now of every site, side by side, so that the first request makes no call on the root. It
+// is best effort: a key store that is away, a refusal or a call that does not answer in pairsLimit is a warning for that site, the
+// start goes on, and the request that needs the pair opens it.
+func (a *app) openPairsAtStart(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, pairsLimit)
+	defer cancel()
+	results := make([]chan error, len(a.sites))
+	for i, s := range a.sites {
+		results[i] = make(chan error, 1)
+		anchor := a.anchors[s.name]
+		go func() { results[i] <- s.openPairs(ctx, anchor) }()
+	}
+	for i, s := range a.sites {
+		var err error
+		select {
+		case err = <-results[i]:
+		case <-ctx.Done():
+			// A driver that does not watch the context is left behind.
+			select {
+			case err = <-results[i]:
+			default:
+				err = ctx.Err()
+			}
+		}
+		if err != nil {
+			slog.WarnContext(context.WithoutCancel(ctx), "the signing pair is not opened at the start; a request that needs it tries again",
+				"site", s.name, "error", err.Error())
+		}
+	}
+}
+
 // wallClock is time.Now without its monotonic reading, which does not count the time a process stood still.
 func wallClock() time.Time { return time.Now().Round(0) }
 
