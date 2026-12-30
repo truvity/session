@@ -162,7 +162,8 @@ start_serve() { # COMMAND LOG. The command ends in exec, so the recorded process
     docker exec "$host" sh -c "echo \$\$ >/tmp/serve.pid; $1" >"$2" 2>&1 &
 }
 healthy() {
-    for _ in $(seq 1 60); do client -f -o /dev/null http://127.0.0.1:9090/healthz && return 0; sleep 0.5; done
+    # A serve that waits for its key store pauses up to 19 seconds between its attempts: the limit is well over that.
+    for _ in $(seq 1 180); do client -f -o /dev/null http://127.0.0.1:9090/healthz && return 0; sleep 0.5; done
     return 1
 }
 stop_serve() {
@@ -321,22 +322,41 @@ ks_ring show >"$work/ks-ring.log" 2>&1 || fail "ring show at the key service"
 grep -q 'active' "$work/ks-ring.log" || fail "ring show at the key service has no active key"
 say "key service: both drivers listen, mint and serve work at it, ring show"
 
-# Away, as after a power cut: a driver that starts ends with 75 (its unit starts it again), a serve that starts waits for its
-# key store; then back, and both go on by themselves.
+# Away while everything of this form is down: a driver that starts ends with 75 (its unit starts it again), a serve that starts
+# without its driver waits for its key store; then back, the drivers are started as their units would, and serve goes on.
+wait_for() { # WHAT COMMAND...: the command, tried for up to 30 seconds.
+    local what=$1
+    shift
+    for _ in $(seq 1 120); do "$@" && return 0; sleep 0.25; done
+    fail "no $what within 30 seconds"
+}
+standin_said() { grep -q "stand-in: $1" <<<"$(docker logs "$p-standin" 2>&1)"; }
+stop_driver() { # NAME SOCKET-DIRECTORY. The socket and the log go too, so that a later start is not judged by them.
+    on "kill \"\$(cat /tmp/$1.pid)\""
+    wait_for "end of the driver $1" on "! kill -0 \"\$(cat /tmp/$1.pid)\" 2>/dev/null"
+    on "rm -f /run/$2/key.sock"
+    rm -f "$work/$1.log"
+}
 stop_serve
-on 'kill "$(cat /tmp/keys-mint.pid)"'
+stop_driver keys-serve session-keys
+stop_driver keys-mint session-mint-keys
 docker kill -s USR1 "$p-standin" >/dev/null
-sleep 1
-status=0
-timeout 60 docker exec "$host" sh -c "$mint_driver" >"$work/away.log" 2>&1 || status=$?
-[ "$status" -eq 75 ] || { cat "$work/away.log"; fail "a driver that starts without the key service ended with $status, not 75"; }
+wait_for "stand-in that is away" standin_said away
+for d in "$mint_driver" "$serve_driver"; do
+    status=0
+    timeout 60 docker exec "$host" sh -c "$d" >"$work/away.log" 2>&1 || status=$?
+    [ "$status" -eq 75 ] || { cat "$work/away.log"; fail "a driver that starts without the key service ended with $status, not 75"; }
+done
 start_serve "$ks_serve" "$work/ks-waits.log"
-sleep 5
+wait_for "serve that says it waits for its key store" grep -qs 'the key store is not available, trying again' "$work/ks-waits.log"
 if client -f -o /dev/null http://127.0.0.1:9090/healthz; then fail "serve answered while the key service was away"; fi
 docker kill -s USR2 "$p-standin" >/dev/null
-front
+wait_for "stand-in that is back" standin_said back
+start_driver keys-serve "$serve_driver"
 start_driver keys-mint "$mint_driver"
+listens keys-serve session-keys session
 listens keys-mint session-mint-keys session-mint
+front
 kid=$(grep identity-header "$work/ks-ring.log" | grep -w active | tail -1 | awk '{print $NF}')
 ks_ring "revoke --purpose identity-header --kid $kid" >"$work/ks-revoke.log" 2>&1 || fail "ring revoke at the key service"
 docker exec "$host" sh -c "$ks_mint" >"$work/ks-mint2.log" 2>&1 || fail "mint after the key service came back"

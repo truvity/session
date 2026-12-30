@@ -31,8 +31,10 @@ func TestKeyServiceStandInProgram(t *testing.T) {
 		switch sig {
 		case syscall.SIGUSR1:
 			s.stop()
+			t.Log("stand-in: away") // the script waits for this line, and for the next
 		case syscall.SIGUSR2:
 			s.start()
+			t.Log("stand-in: back")
 		default:
 			return
 		}
