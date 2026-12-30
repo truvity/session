@@ -19,7 +19,7 @@ nav:
       - Apps: apps.md
       - Agents: agents.md
   - Operate:
-      - Key rotation: key-rotation.md
+      - Signing keys: key-rotation.md
       - Monitoring: monitoring.md
       - Alerts:
           - SessionDown: how-to/alerts/sessiondown.md

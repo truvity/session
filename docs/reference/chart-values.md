@@ -484,7 +484,7 @@ NetworkPolicy egress rules.
 
 ### session: monitoring
 
-<a id="session.monitoring"></a>[**`monitoring`**](#session.monitoring) (group): Objects of the Prometheus Operator (monitoring.coreos.com/v1), whose definitions the cluster must have. [install](../install.md), "Monitoring", says what each alert means and what to do.
+<a id="session.monitoring"></a>[**`monitoring`**](#session.monitoring) (group): Objects of the Prometheus Operator (monitoring.coreos.com/v1), whose definitions the cluster must have. [monitoring](../monitoring.md) lists the alerts and links the page that says what to do for each.
 
 <a id="session.monitoring.podMonitor.enabled"></a>[**`monitoring.podMonitor.enabled`**](#session.monitoring.podMonitor.enabled) · boolean · default `false`
 
