@@ -546,11 +546,19 @@ func TestServeLogsARefusedDecryptOfAGeneration(t *testing.T) {
 		"another failure":    {errors.New("the call failed"), "refused", "internal", connect.CodeUnavailable},
 	} {
 		t.Run(name, func(t *testing.T) {
-			a := startOneSite(t)
-			s := a.sites[0]
+			// The generations are in use since a start before; the root refuses the start after it, which opens them.
+			m := startStand(t, "docs")
+			if _, err := m.start(t); err != nil {
+				t.Fatal(err)
+			}
 			logs := captureLog(t)
 			activeKMS.Fail(kmstest.OpDecrypt, 100, tc.err)
-			_, err := s.ident.Sign(t.Context(), map[string]any{"sub": "x"})
+			a, err := m.start(t)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := a.sites[0]
+			_, err = s.ident.Sign(t.Context(), map[string]any{"sub": "x"})
 			if err == nil {
 				t.Fatal("the identity header was signed although the root refused every Decrypt")
 			}
@@ -596,7 +604,16 @@ func accessDenied() error {
 func TestARefusedKMSCallIsNotTheVisitorsMissingPermission(t *testing.T) {
 	issuer := discovery(t)
 	file := strings.Replace(siteFile("docs", "docs.example.test", issuer, ""), "mode: session", "mode: identity-header", 1)
-	a, err := installation(t, map[string]string{"site-docs": file}, "--site", "docs", "--installation", "vendor")
+	m := newMintStand(t, map[string]string{"docs": file})
+	if _, err := m.run(t); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.start(t); err != nil {
+		t.Fatal(err)
+	}
+	// The service starts again while KMS refuses the role: it has the generations, and cannot open one.
+	activeKMS.Fail(kmstest.OpDecrypt, 100, accessDenied())
+	a, err := m.start(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -609,7 +626,6 @@ func TestARefusedKMSCallIsNotTheVisitorsMissingPermission(t *testing.T) {
 	request := core.Request{Method: http.MethodGet, Host: "docs.example.test", Path: "/app",
 		Header: http.Header{"Cookie": {c.CookieName() + "=" + id}}}
 
-	activeKMS.Fail(kmstest.OpDecrypt, 100, accessDenied())
 	d := a.table.Check(t.Context(), request)
 	if d.Outcome != core.Unavailable || d.Status != http.StatusServiceUnavailable || d.Set[core.IdentityHeader] != "" {
 		t.Fatalf("the check while KMS refuses the role: %+v, want unavailable, 503 and no identity header", d)
