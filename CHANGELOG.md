@@ -3,7 +3,7 @@
 What changed in session, newest first. What is built and what is not is in the
 [design](docs/design.md#16-status-and-next-steps).
 
-## Unreleased
+## v0.15.1
 
 - With `--audit-nats`, an ordinary reconnect no longer loses an audit record, and refused credentials no longer end the connection for good. Not breaking: no flag, right or value changes, and an answer is still held at most 1 second for a best-effort record. Before:
   - After each end of the connection session waited 2 seconds, and a best-effort record (a logout, a refused request) has 1 second. So a record in that time was counted as lost, although it could still arrive. A NATS server ends the connection each time the token that opened it expires, so this was regular with `--audit-nats-token-file` and a token that is renewed. Now session waits at most 0.2 seconds before it connects again (longer when the connection had lasted under 10 seconds, or while attempts fail), and sends a record again that was on its way. The time away is that wait and the time to connect.
