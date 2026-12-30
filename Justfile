@@ -728,7 +728,7 @@ test-chart-dynamodb:
       KEY_SOFTWARE_IMAGE="{{ atoom_key_software_image }}" ACK_DYNAMODB_CHART="{{ ack_dynamodb_chart }}" ACK_DYNAMODB_IMAGE="{{ ack_dynamodb_image }}" \
       DYNAMODB_IMAGE="{{ dynamodb_image }}" hack/chart-in-kind.sh dynamodb
 
-# The values of examples/kubernetes in a kind cluster of this run, by hand and not in CI. New beside test-chart-*, which prove
+# The values of examples/kubernetes in a kind cluster of this run (CI: shapes.yaml, not required for a merge). New beside test-chart-*, which prove
 # session-infra and the loss of a pod: a person signs in through Envoy at Keycloak, both keys are on a KMS (session's test double), the
 # last released chart is upgraded to this tree, and an emptied store comes back (hack/shapes-in-kind.sh says what it does not prove).
 # `just test-shapes trial` runs one. Move previous_chart after each release: it is the last released chart, tag and digest. While a

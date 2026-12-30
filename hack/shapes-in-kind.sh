@@ -17,7 +17,7 @@
 #
 # Everything it makes has a name of this run and is removed at the end: the cluster, its network, the registry, the kubeconfig (a
 # file of this run; ~/.kube is not touched). SHAPES_KEEP=1 leaves all of it and says how to remove it. SHAPES_SUBNET gives the
-# network a range of its own; unset, Docker chooses.
+# network a range of its own; unset, Docker chooses. SHAPES_LOGS=DIR keeps in DIR the cluster's logs of a run that fails.
 set -euo pipefail
 : "${KIND_NODE_IMAGE:?}" "${REGISTRY_IMAGE:?}" "${ENVOY_IMAGE:?}" "${CURL_IMAGE:?}" "${KEYCLOAK_IMAGE:?}" "${DYNAMODB_IMAGE:?}" "${POSTGRES_IMAGE:?}" "${KEY_SOFTWARE_IMAGE:?}"
 # The release that is upgraded from, OCI reference with digest; empty when it is not compatible with this tree.
@@ -64,6 +64,11 @@ cleanup() {
         for pod in $(k get pods -o name 2>/dev/null); do echo "== $pod"; k logs "$pod" --all-containers --tail=15 2>&1 || true; done
         kubectl -n gateway logs deployment/gateway --tail=10 2>&1 || true
         out logs deployment/keycloak --tail=10 2>&1 || true
+    fi
+    # The logs alone, not $work: it holds the run's TLS key and passwords.
+    if [ "$status" -ne 0 ] && [ -n "${SHAPES_LOGS:-}" ]; then
+        mkdir -p "$SHAPES_LOGS" && { cp "$work"/*.log "$SHAPES_LOGS"/ 2>/dev/null || true; }
+        kind export logs "$SHAPES_LOGS/cluster" --name "$name" || true
     fi
     if [ -n "${SHAPES_KEEP:-}" ]; then
         echo "kept: KUBECONFIG=$KUBECONFIG; remove it with: kind delete cluster --name $name; docker rm -f -v $name-registry; docker network rm $name; rm -rf $work"

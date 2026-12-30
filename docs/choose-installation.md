@@ -43,7 +43,7 @@ What the state rests on:
 
 - **No test here runs against AWS.** CI uses DynamoDB Local and emulators of KMS. They check no signature, role or key policy, so try your roles and key policies in a test installation first.
 - **CI installs the chart in a cluster of one node**, on a PostgreSQL cluster and on DynamoDB Local that the second chart, `session-infra`, asked for. The root is the software key driver there. AWS roles, keys and policies are checked as documents only.
-- **`just test-shapes` is run by hand, not in CI.** It installs the three chart examples, signs a person in at Keycloak, upgrades from the last release, empties the store and uninstalls. On top of the examples' values it sets the endpoints and credentials of the emulators (DynamoDB Local and session's own KMS emulator), the certificate authority of its issuer, the audit records on stdout, and the images of the tests.
+- **`just test-shapes` does not gate a merge.** CI runs it for a pull request that changes what it tests, and once a week. It installs the three chart examples, signs a person in at Keycloak, upgrades from the last release, empties the store and uninstalls. On top of the examples' values it sets the endpoints and credentials of the emulators (DynamoDB Local and session's own KMS emulator), the certificate authority of its issuer, the audit records on stdout, and the images of the tests.
 - The audit transport is yours to try as well: NATS is tested in CI, SQS is not, and no example is tested with either.
 
 ## When the store is lost
