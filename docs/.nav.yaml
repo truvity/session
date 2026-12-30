@@ -16,8 +16,9 @@ nav:
   - Migrate:
       - From Envoy Gateway OIDC: migrating-from-envoy-gateway-oidc.md
       - From oauth2-proxy: replacing-oauth2-proxy.md
-  - Design and decisions:
+  - Design:
       - Design: design.md
-      - Decisions: decisions
+      # A link to the records on GitHub, unless extra.decision_pages in mkdocs.yaml makes them pages (hack/site/hooks.py).
+      - Decision records: decisions
   # Made from CHANGELOG.md at the root of the repository when the site is built.
   - Changelog: changelog.md
