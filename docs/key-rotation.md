@@ -26,6 +26,8 @@ The root is a custody key of the deployment: its creation, key policy and deleti
 
 ## The flags
 
+What each flag of the keys does for the rotation. Every flag, with its value and default: [the command line](reference/cli.md).
+
 ```text
 session mint  ... --installation <name> --root-installation <env>/<vendor>-session-<customer> --root-key awskms --key wrapping=awskms
 session serve ... --installation <name> --root-installation <env>/<vendor>-session-<customer> --root-key awskms --key wrapping=awskms
