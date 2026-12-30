@@ -3,7 +3,7 @@
 # in the GitHub Actions cache: public.ecr.aws limits what one address may pull without an account, the runners share their addresses,
 # and a retry on the same runner is refused again.
 #
-#   public-ecr-cache.sh key SET         the cache's key: a hash of the pins of the set, so only a new pin makes a new one
+#   public-ecr-cache.sh key SET         the cache's key: a hash of the pins of the set and of `layout` below
 #   public-ecr-cache.sh start SET DIR   start the registry on DIR, and copy into it what DIR lacks of the set. With all of it in DIR,
 #                                       public.ecr.aws is not asked. The recipes pull from the registry when PUBLIC_ECR names it; in a
 #                                       GitHub job this script sets that for the steps after it. Run it as `just public-ecr-cache`

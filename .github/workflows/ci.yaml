@@ -184,6 +184,7 @@ jobs:
       # public.ecr.aws refuses an address that pulled too much without an account, and runners share addresses. So what this job pulls
       # from there is kept (hack/public-ecr-cache.sh), under a key of the pinned digests: a run on master fills it, and pull requests
       # read it. An empty cache, or one that cannot be read or saved, only means that the images are pulled again.
+      # Without one of this key an older one is taken, and only what it lacks is pulled. What no pin names any more stays in it.
       - name: The key of the cache of public.ecr.aws
         id: ecr
         run: echo "key=$(bash hack/public-ecr-cache.sh key lambda)" >>"$GITHUB_OUTPUT"
@@ -193,6 +194,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/public-ecr
           key: public-ecr-lambda-${{ runner.arch }}-${{ steps.ecr.outputs.key }}
+          restore-keys: public-ecr-lambda-${{ runner.arch }}-
       - run: devbox run -- just public-ecr-cache lambda "$RUNNER_TEMP/public-ecr"
       # Saved here and not at the end, so that a test that fails does not lose it. PUBLIC_ECR is set only after a complete fill. A cache
       # cannot be written again under its key: a damaged one is repaired in each run, from public.ecr.aws, until it is deleted or
@@ -250,6 +252,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/public-ecr
           key: public-ecr-dynamodb-${{ runner.arch }}-${{ steps.ecr.outputs.key }}
+          restore-keys: public-ecr-dynamodb-${{ runner.arch }}-
       - if: matrix.store == 'dynamodb'
         run: devbox run -- just public-ecr-cache dynamodb "$RUNNER_TEMP/public-ecr"
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
