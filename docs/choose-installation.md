@@ -36,8 +36,8 @@ Every shape also needs a gateway that asks session about each request, a client 
 | Kubernetes with PostgreSQL | **PostgreSQL tested in CI, KMS with emulators only** | The same, with a database for the table, [which the second chart can make too](install.md#without-aws-postgresql) |
 | Kubernetes with a key driver of yours | **Not production ready.** The sockets are tested in CI, with the software key driver | A driver that holds the root, a second one for `mint` |
 | Kubernetes with a self-hosted key service | **Not production ready.** Tested against a stand-in; the `wrapped` and the `under-root` form each ran once, with one site and two replicas, against a real key service in a test cluster | A service that offers atoom's seal contract, and the image of atoom's driver for it |
-| One machine | **PostgreSQL tested in CI, KMS with an emulator only.** Not tested under systemd | Linux with systemd 250, PostgreSQL, a network path to KMS |
-| One machine with a self-hosted key service | **Not production ready.** Tested in CI against a stand-in, in containers. Never run under systemd, or against a real service in this shape | Linux with systemd 250, PostgreSQL, a key service on another machine, an identity token from a file that you provide |
+| One machine | **PostgreSQL and the systemd units tested in CI, KMS with an emulator only** | Linux with systemd 250, PostgreSQL, a network path to KMS |
+| One machine with a self-hosted key service | **Not production ready.** Tested in CI against a stand-in, under systemd and in containers. Never run against a real service in this shape | Linux with systemd 250, PostgreSQL, a key service on another machine, an identity token from a file that you provide |
 | AWS Lambda | **Not production ready.** Tested with emulators only, never run on AWS Lambda | An API Gateway, a scheduler that runs `session mint` |
 | Trial in a cluster | **For development only** | One node, an issuer |
 | Trial on your computer | **For development only** | An issuer |
@@ -70,7 +70,7 @@ What the state rests on:
 The store has no backup to restore, and needs none. **Do not restore an old copy:** it brings back sessions that were signed out and signing pairs that were revoked. The way back is an empty store:
 
 - everybody signs in again;
-- `session mint` makes new signing pairs. The issuer and your apps follow them by themselves when they read `/_session/jwks`;
+- `session mint` makes new signing pairs. The issuer and your apps follow them by themselves when they read `/_session/jwks`. Keycloak reads it again when it meets a new key, but not within 10 seconds of the last time: a sign-in just after the start can be refused once, and works a moment later;
 - pseudonyms in audit records are new from then on.
 
 The root and the wrapping key are not in the store, and stay as they are. Without the root no pair can be opened, and without the wrapping key no session: then empty the store too.
@@ -92,7 +92,7 @@ A `serve` that keeps running when its store is replaced signs people in again af
 | Trial in a cluster | As Kubernetes | Delete the `postgres` pod |
 | Trial on your computer | Start it again: the memory store is lost at every stop, and it needs no `mint` | |
 
-`just test-shapes` takes the four steps for the three chart examples and signs a person in again. `just test-one-machine`, a job of CI, stops `serve`, empties the database and deletes the wrapping key (AWS KMS form): `serve` then does not start, and after `mint` it does. It signs nobody in.
+`just test-shapes` takes the four steps for the three chart examples and signs a person in again. `just test-one-machine`, a job of CI, stops `serve`, empties the database and deletes the wrapping key (AWS KMS form): `serve` then does not start, and after `mint` it does. It signs nobody in. `just test-one-machine-systemd` signs a person in under systemd, but does not sign in again after an emptied database in that form.
 
 ## Not supported yet
 

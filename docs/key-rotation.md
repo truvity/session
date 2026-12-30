@@ -276,6 +276,7 @@ kubectl -n session exec deploy/session -c session -- session data-keys rotate <t
 
 **On one machine** ([one-machine.md](one-machine.md)), after `systemctl restart session.service`:
 
+<!-- check: rotate -->
 ```
 systemd-run --wait --pipe --collect -p User=session -p LimitMEMLOCK=infinity -p MemorySwapMax=0 \
   -p EnvironmentFile=/etc/session/common.env -p EnvironmentFile=/etc/session/serve.env \
