@@ -141,6 +141,70 @@ func TestAKeyStoreThatDoesNotAnswerIsMarked(t *testing.T) {
 	})
 }
 
+// endedContext is a context that the test ends, with the error it gives. It states no deadline, so the block's handler learns of
+// the end only from its caller going: a cancellation, which is what it also sees when the caller's deadline comes before its own.
+type endedContext struct {
+	context.Context
+	done chan struct{}
+	err  error
+}
+
+func (c *endedContext) Done() <-chan struct{} { return c.done }
+
+func (c *endedContext) Err() error {
+	select {
+	case <-c.done:
+		return c.err
+	default:
+		return nil
+	}
+}
+
+// A new data key is made with the context of the block's handler. When the caller's time ends, the handler sees its caller go and
+// ends the call of the key store, and may have done so before the caller reads what the key calls did: it is still the key store's
+// failure. A caller that cancelled says nothing about the key store.
+func TestTheKeyStoreIsMarkedWhenItsCallEndsBeforeTheCallerReads(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		end    error
+		marked bool
+	}{
+		{"the caller's time ends", context.DeadlineExceeded, true},
+		{"the caller cancels", context.Canceled, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fake := kmstest.New()
+			fake.AddRootKey("alias/session/docs/root")
+			flaky := &flakyKeys{KeyStoreServiceClient: keysUnderRoot(t,
+				atoomx.KeyOptions{KMS: func() (awskms.API, error) { return fake, nil }}, atoomx.KeyChoice{Driver: atoomx.DriverAWSKMS}, "")}
+			items, stop := storetest.New(nil).Client()
+			t.Cleanup(stop)
+			b, err := sealer.Open(context.Background(), sealer.Options{Keys: flaky, Items: items, Installation: "session/docs", Site: "docs",
+				DataKeys: underRoot, RootInstallation: sealertest.RootInstallation})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(b.Stop)
+			sealer.SealAnswersAfterItsKeyCalls(b)
+			flaky.state.Store(keysHang)
+			ctx := &endedContext{Context: context.Background(), done: make(chan struct{}), err: c.end}
+			go func() {
+				for end := time.Now().Add(10 * time.Second); flaky.makes.Load() == 0 && time.Now().Before(end); {
+					time.Sleep(time.Millisecond)
+				}
+				close(ctx.done)
+			}()
+			_, err = b.Seal(ctx, core.PurposeSignInRecord, []byte("s/c"), []byte("v"))
+			if err == nil || flaky.makes.Load() == 0 {
+				t.Fatalf("the call did not fail at the key store: %v", err)
+			}
+			if errors.Is(err, core.ErrKeyStore) != c.marked {
+				t.Fatalf("marked as the key store's: %v, want %v: %v", !c.marked, c.marked, err)
+			}
+		})
+	}
+}
+
 // The same under the root (decision 0073), where the calls for a data key are Decrypt and GenerateDataKey.
 func TestAKeyStoreThatDoesNotAnswerIsMarkedUnderTheRoot(t *testing.T) {
 	ctx := context.Background()
