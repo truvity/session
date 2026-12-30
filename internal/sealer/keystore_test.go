@@ -11,13 +11,16 @@ import (
 
 	"atoom.id/blocks/seal"
 	"atoom.id/common/refusal"
+	"atoom.id/key/awskms"
 	keyv1 "atoom.id/key/gen/atoom/key/v1alpha1"
 	"atoom.id/key/gen/atoom/key/v1alpha1/keyv1alpha1connect"
 	"atoom.id/store/gen/atoom/store/v1alpha1/storev1alpha1connect"
 
 	"github.com/truvity/session/core"
 	"github.com/truvity/session/internal/atoomx"
+	"github.com/truvity/session/internal/kmstest"
 	"github.com/truvity/session/internal/sealer"
+	"github.com/truvity/session/internal/sealer/sealertest"
 	"github.com/truvity/session/internal/storetest"
 )
 
@@ -26,12 +29,36 @@ const (
 	keysUp int32 = iota
 	keysAway
 	keysHang
+	keysRefuse
+	keysBusy
 )
 
 // flakyKeys is a key port whose calls for a data key fail while state says so.
 type flakyKeys struct {
 	keyv1alpha1connect.KeyStoreServiceClient
 	state atomic.Int32
+	// The calls of Decrypt and of GenerateDataKey that came while they were to fail.
+	decrypts, makes atomic.Int32
+}
+
+func (f *flakyKeys) Decrypt(ctx context.Context, r *connect.Request[keyv1.DecryptRequest]) (*connect.Response[keyv1.DecryptResponse], error) {
+	if f.state.Load() != keysUp {
+		f.decrypts.Add(1) // counted as it arrives: a call that hangs ends after its caller has its answer
+	}
+	if err := f.fail(ctx); err != nil {
+		return nil, err
+	}
+	return f.KeyStoreServiceClient.Decrypt(ctx, r)
+}
+
+func (f *flakyKeys) GenerateDataKey(ctx context.Context, r *connect.Request[keyv1.GenerateDataKeyRequest]) (*connect.Response[keyv1.GenerateDataKeyResponse], error) {
+	if f.state.Load() != keysUp {
+		f.makes.Add(1)
+	}
+	if err := f.fail(ctx); err != nil {
+		return nil, err
+	}
+	return f.KeyStoreServiceClient.GenerateDataKey(ctx, r)
 }
 
 func (f *flakyKeys) fail(ctx context.Context) error {
@@ -41,6 +68,10 @@ func (f *flakyKeys) fail(ctx context.Context) error {
 	case keysHang:
 		<-ctx.Done()
 		return connect.NewError(connect.CodeDeadlineExceeded, ctx.Err())
+	case keysRefuse:
+		return refusal.New(connect.CodePermissionDenied, "denied", "")
+	case keysBusy:
+		return refusal.New(connect.CodeResourceExhausted, "busy", "")
 	}
 	return nil
 }
@@ -108,4 +139,84 @@ func TestAKeyStoreThatDoesNotAnswerIsMarked(t *testing.T) {
 			t.Fatalf("want an error that is not the key store's: %v", err)
 		}
 	})
+}
+
+// The same under the root (decision 0073), where the calls for a data key are Decrypt and GenerateDataKey.
+func TestAKeyStoreThatDoesNotAnswerIsMarkedUnderTheRoot(t *testing.T) {
+	ctx := context.Background()
+	fake := kmstest.New()
+	fake.AddRootKey("alias/session/docs/root")
+	flaky := &flakyKeys{KeyStoreServiceClient: keysUnderRoot(t,
+		atoomx.KeyOptions{KMS: func() (awskms.API, error) { return fake, nil }}, atoomx.KeyChoice{Driver: atoomx.DriverAWSKMS}, "")}
+	open := func(t *testing.T, items storev1alpha1connect.ItemServiceClient) *sealer.Block {
+		t.Helper()
+		b, err := sealer.Open(ctx, sealer.Options{Keys: flaky, Items: items, Installation: "session/docs", Site: "docs",
+			DataKeys: underRoot, RootInstallation: sealertest.RootInstallation})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(b.Stop)
+		return b
+	}
+	// A store with the data key of the session records and no other, and a value sealed under it.
+	store := func(t *testing.T) (storev1alpha1connect.ItemServiceClient, func(), []byte) {
+		t.Helper()
+		items, stop := storetest.New(nil).Client()
+		t.Cleanup(stop)
+		sealed, err := open(t, items).Seal(ctx, core.PurposeSessionRecord, []byte("s/a"), []byte("v"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return items, stop, sealed
+	}
+	operations := []struct {
+		name string
+		// calls is the count of the calls that the operation must reach.
+		calls *atomic.Int32
+		run   func(ctx context.Context, b *sealer.Block, sealed []byte) error
+	}{
+		{"open", &flaky.decrypts, func(ctx context.Context, b *sealer.Block, sealed []byte) error {
+			_, err := b.Open(ctx, core.PurposeSessionRecord, []byte("s/a"), sealed)
+			return err
+		}},
+		{"seal", &flaky.decrypts, func(ctx context.Context, b *sealer.Block, _ []byte) error {
+			_, err := b.Seal(ctx, core.PurposeSessionRecord, []byte("s/b"), []byte("v"))
+			return err
+		}},
+		{"a new key", &flaky.makes, func(ctx context.Context, b *sealer.Block, _ []byte) error {
+			_, err := b.Seal(ctx, core.PurposeSignInRecord, []byte("s/c"), []byte("v"))
+			return err
+		}},
+	}
+	for _, op := range operations {
+		for name, state := range map[string]int32{"hangs": keysHang, "refuses": keysRefuse, "is busy": keysBusy} {
+			t.Run(op.name+", the key store "+name, func(t *testing.T) {
+				items, _, sealed := store(t)
+				// A block that has no data key in memory yet, so that the operation needs the key store.
+				b := open(t, items)
+				flaky.state.Store(state)
+				defer flaky.state.Store(keysUp)
+				before := op.calls.Load()
+				within, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+				defer cancel()
+				err := op.run(within, b, sealed)
+				if !errors.Is(err, core.ErrKeyStore) || core.FailedStore(err) != "key_store" {
+					t.Fatalf("not marked as the key store's: %v", err)
+				}
+				if op.calls.Load() == before {
+					t.Fatal("the key store did not get the call that the case is about")
+				}
+			})
+		}
+		t.Run(op.name+", the session store fails", func(t *testing.T) {
+			items, stop, sealed := store(t)
+			b := open(t, items)
+			stop()
+			within, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			if err := op.run(within, b, sealed); err == nil || errors.Is(err, core.ErrKeyStore) {
+				t.Fatalf("want an error that is not the key store's: %v", err)
+			}
+		})
+	}
 }

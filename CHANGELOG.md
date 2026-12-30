@@ -9,6 +9,7 @@ What changed in session, newest first. What is built and what is not is in the
   - A `mint` run whose driver never listens takes up to 30 seconds longer, and says `waiting for the key driver to listen on its socket`.
   - The charts are unchanged.
 - A data key that cannot be made or opened because the key store does not answer or refuses is now `key_store`, not `store`, in the log and in the label `reason` of `session_checks_total` and `session_signins_total` (same decision). Not breaking: the answers to the browser do not change, and the chart's alerts read every value of `reason`. What a deployment may notice:
+  - It is for data keys only. A signing pair that cannot be opened keeps its reasons: `identity`, `exchange` or `refresh`, and at sign-in the failed step at the issuer (`par` or `token`).
   - A new value of the label. A dashboard or an alert of your own that looks for `reason="store"` no longer sees an outage of the key store there.
   - `SessionCheckUnavailable` names `key_store` in its summary, and counts each reason on its own.
   - The log line `sign-in path refused` for a 503 also has `code` or `timeout`, and `refusal` when there is one.
