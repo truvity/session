@@ -233,7 +233,7 @@ func commonFlags(fs *flag.FlagSet, f *serveFlags) {
 		"there are several sites, because a key is one site's; wrapping takes no site. The four signing slots of decisions 0038 and 0050 are "+
 		"retired (decision 0052): the signing keys are wrapped rings under --root-key")
 	fs.StringVar(&f.rootInstallation, "root-installation", "", "the installation of the root key's encryption context, exactly as the platform's key policy names it "+
-		"(for example devel/shared-session-internal), used verbatim and never derived from --installation or a site; required wherever a wrapped "+
+		"(for example test/example-session-acme), used verbatim and never derived from --installation or a site; required wherever a wrapped "+
 		"signing ring is read or made (serve, mint, authorizer, ring)")
 	fs.StringVar(&f.rootKey, "root-key", "", "the driver of the installation's root key, the symmetric key that wraps the signing pairs: awskms (the KMS key under the alias "+
 		"alias/<kms-alias-prefix>/<installation>/root), awskms:KEY (a KMS key ID, key ARN or alias name) or socket (a key driver over --key-socket that "+
@@ -316,7 +316,7 @@ func (f serveFlags) required() error {
 func (f serveFlags) wrappedRequired() error {
 	if f.rootInstallation == "" {
 		return errors.New("--root-installation is required: the installation of the root key's encryption context, exactly as the platform's key " +
-			"policy names it (for example devel/shared-session-internal); it is used verbatim and is never derived from --installation or a site")
+			"policy names it (for example test/example-session-acme); it is used verbatim and is never derived from --installation or a site")
 	}
 	if n := len(f.rootInstallation); n > 1024 || strings.ContainsFunc(f.rootInstallation, func(r rune) bool { return r < 0x21 || r > 0x7e }) {
 		return errors.New("--root-installation: 1 to 1024 printable ASCII characters, no space")
