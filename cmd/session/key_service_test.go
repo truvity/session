@@ -25,6 +25,7 @@ import (
 	"atoom.id/key/service"
 
 	"github.com/truvity/session/internal/atoomx"
+	"github.com/truvity/session/internal/sealer"
 	"github.com/truvity/session/internal/storetest"
 )
 
@@ -66,6 +67,10 @@ func TestSessionWithItsRootAtAKeyService(t *testing.T) {
 		{"one bad value in a gathered open", keyServiceOneBadValue},
 		{"the calls of a cold start of serve, 1 site", func(t *testing.T) { keyServiceColdStart(t, "docs") }},
 		{"the calls of a cold start of serve, 3 sites", func(t *testing.T) { keyServiceColdStart(t, "docs", "wiki", "blog") }},
+		// The limit is lowered, so that the test is quick: 18 and 36 calls against 8 and 24 in a few seconds.
+		{"a start over the limit of calls waits", func(t *testing.T) { startsOverTheLimit(t, 1, 3, 8, 3*time.Second) }},
+		{"two pods that start together over the limit wait", func(t *testing.T) { startsOverTheLimit(t, 2, 3, 24, 5*time.Second) }},
+		{"the real limit of calls", keyServiceRealLimit},
 	} {
 		t.Run(c.name, c.run)
 	}
@@ -147,6 +152,8 @@ type keyStand struct {
 	sites   []string
 	common  []string
 	keyDir  string
+	// replica tells the sockets of the programs of several pods apart.
+	replica string
 }
 
 func newKeyStand(t *testing.T, sites ...string) *keyStand {
@@ -189,7 +196,7 @@ type program struct {
 func (s *keyStand) run(rootFor, purposes string, settings ...string) *program {
 	t := s.t
 	t.Helper()
-	p := &program{socket: filepath.Join(s.dir, rootFor+".sock"), exited: make(chan struct{})}
+	p := &program{socket: filepath.Join(s.dir, rootFor+s.replica+".sock"), exited: make(chan struct{})}
 	_ = os.Remove(p.socket)
 	log, err := os.CreateTemp(t.TempDir(), "key-service-*.log")
 	if err != nil {
@@ -691,5 +698,93 @@ func keyServiceColdStart(t *testing.T, sites ...string) {
 	// The number depends on the generations the rings hold at the time; each of the 2 rings of a site has at least the one that signs.
 	if opened < 2*len(sites) {
 		t.Errorf("%d values opened, want at least one pair for each of the 2 rings of %d site(s)", opened, len(sites))
+	}
+	// A later start of the same generations: the entries of the rings have their proofs, so no pair is opened only to be checked.
+	p.stop()
+	s.service.forget()
+	p = s.start("serve")
+	s.service.forget()
+	s.serves(p.socket)
+	later := s.service.seen("server")
+	t.Logf("CALLS later start, %d site(s): %d of session serve [%s]", len(sites), len(later), methods(later))
+	if len(later) != 2*len(sites) {
+		t.Errorf("%d calls, want one pair for each of the 2 rings of %d site(s)", len(later), len(sites))
+	}
+}
+
+// startsOverTheLimit is the start of the pods of an installation together, each a program and a `session serve`, under the one
+// identity of the server, against a service that allows rate calls in per. The first pods of a day: no entry of a ring has a proof.
+func startsOverTheLimit(t *testing.T, pods, sites, rate int, per time.Duration) {
+	names := make([]string, sites)
+	for i := range names {
+		names[i] = fmt.Sprintf("site%d", i)
+	}
+	s := newKeyStand(t, names...)
+	// The wrapping key of the pods is one, and is made before they start.
+	keys, err := atoomx.OpenKeys(atoomx.KeyOptions{Slots: sealer.KeySlots("vendor"), StateDir: s.keyDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := keys.For("wrapping-vendor").Ensure(t.Context(), connect.NewRequest(&keyv1alpha1.EnsureRequest{
+		Purpose: "wrapping-vendor", Algorithm: purpose.ECDHP384})); err != nil {
+		t.Fatal(err)
+	}
+	keys.Stop()
+	s.minted()
+	s.service.limit(rate, per)
+	s.service.forget()
+	flags := make([]serveFlags, pods)
+	for i := range flags {
+		s.replica = fmt.Sprintf("-%d", i)
+		p := s.start("serve")
+		flags[i] = stageFlags(t, append(slices.Clone(s.common), "--key-socket", p.socket, "--key", "wrapping=software", "--key-dir", s.keyDir))
+	}
+	logs := captureLog(t)
+	began := time.Now()
+	apps, errs, took := make([]*app, pods), make([]error, pods), make([]time.Duration, pods)
+	var wg sync.WaitGroup
+	for i := range pods {
+		wg.Go(func() {
+			apps[i], errs[i] = build(t.Context(), flags[i], true)
+			if errs[i] == nil {
+				errs[i] = apps[i].requireGenerations(t.Context())
+			}
+			took[i] = time.Since(began).Round(100 * time.Millisecond)
+		})
+	}
+	wg.Wait()
+	_, limited := s.service.limits()
+	calls := s.service.seen("server")
+	waits := logs.records("the key store is not available, trying again")
+	var pauses []string
+	for _, w := range waits {
+		pauses = append(pauses, w.attrs["pause"])
+	}
+	t.Logf("LIMIT %d pod(s), %d site(s), %d calls in %s: started after %v; %d calls reached the service, %d refused over the limit; "+
+		"%d pauses of session %v; errors %v", pods, sites, rate, per, took, len(calls), limited, len(waits), pauses, errors.Join(errs...))
+	for i := range pods {
+		if apps[i] != nil {
+			t.Cleanup(apps[i].close)
+		}
+		if errs[i] == nil {
+			signs(t, apps[i])
+		} else {
+			t.Errorf("pod %d: %v", i, errs[i])
+		}
+	}
+	if need := pods * 6 * sites; need > rate && limited == 0 {
+		t.Errorf("%d calls are over %d, and none was refused", need, rate)
+	}
+}
+
+// The real limit, 60 calls a minute, with the real times: not in CI, it takes minutes. SESSION_TEST_KEY_SERVICE_LIMIT=real.
+func keyServiceRealLimit(t *testing.T) {
+	if os.Getenv("SESSION_TEST_KEY_SERVICE_LIMIT") != "real" {
+		t.Skip("set SESSION_TEST_KEY_SERVICE_LIMIT=real")
+	}
+	for _, c := range []struct{ pods, sites int }{{2, 3}, {1, 10}, {2, 6}} {
+		t.Run(fmt.Sprintf("%d pods %d sites", c.pods, c.sites), func(t *testing.T) {
+			startsOverTheLimit(t, c.pods, c.sites, serviceRate, time.Minute)
+		})
 	}
 }

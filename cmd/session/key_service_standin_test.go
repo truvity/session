@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -73,8 +74,11 @@ type keyService struct {
 	busy   int // the calls that faultBusy still refuses
 	calls  []served
 	window map[string][]time.Time
-	out    map[string]int
-	most   int
+	// rate calls in per are allowed to each caller: serviceRate a minute, unless a test lowers it.
+	rate int
+	per  time.Duration
+	out  map[string]int
+	most int
 	// limited counts the calls refused because of a limit of the stand-in.
 	limited int
 	// hold, when set, is waited for by each Open; held is told of each that waits.
@@ -86,7 +90,8 @@ type callerKey struct{}
 // newKeyService is a stand-in that serves on a port of the loopback.
 func newKeyService(t *testing.T) *keyService {
 	t.Helper()
-	s := &keyService{t: t, tokens: map[string]string{}, rights: map[string]map[string]bool{}, window: map[string][]time.Time{}, out: map[string]int{}}
+	s := &keyService{t: t, tokens: map[string]string{}, rights: map[string]map[string]bool{}, window: map[string][]time.Time{}, out: map[string]int{},
+		rate: serviceRate, per: time.Minute}
 	purposes := []seal.Purpose{{Name: "pairs", Use: seal.UseSeal, Code: 1}}
 	dir := shortDir(t)
 	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: the key driver wants its state directory private
@@ -244,6 +249,14 @@ func (s *keyService) forget() {
 	s.calls = nil
 }
 
+// limit sets the rate of each caller and forgets the calls that count against it.
+func (s *keyService) limit(rate int, per time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rate, s.per, s.limited = rate, per, 0
+	clear(s.window)
+}
+
 func (s *keyService) limits() (most, limited int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -264,11 +277,16 @@ func (s *keyService) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
-	s.window[caller] = slices.DeleteFunc(s.window[caller], func(at time.Time) bool { return now.Sub(at) >= time.Minute })
-	if len(s.window[caller]) >= serviceRate || s.out[caller] >= serviceAtOnce {
+	s.window[caller] = slices.DeleteFunc(s.window[caller], func(at time.Time) bool { return now.Sub(at) >= s.per })
+	if len(s.window[caller]) >= s.rate || s.out[caller] >= serviceAtOnce {
 		s.limited++
+		// Retry-After names the time until the oldest call of the window leaves it, in whole seconds, rounded up.
+		after := time.Second
+		if len(s.window[caller]) >= s.rate {
+			after = s.per - now.Sub(s.window[caller][0]) + time.Second - 1
+		}
 		s.mu.Unlock()
-		w.Header().Set("Retry-After", "1")
+		w.Header().Set("Retry-After", strconv.Itoa(max(1, int(after/time.Second))))
 		refuse(w, r, connect.CodeResourceExhausted, "busy")
 		return
 	}
