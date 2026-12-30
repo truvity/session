@@ -10,6 +10,7 @@ require (
 	atoom.id/common v0.41.0
 	atoom.id/key v0.41.0
 	atoom.id/key/awskms v0.41.0
+	atoom.id/key/service v0.41.0
 	atoom.id/key/software v0.41.0
 	atoom.id/otel v0.41.0
 	atoom.id/policy v0.41.0
