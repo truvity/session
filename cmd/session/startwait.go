@@ -265,6 +265,11 @@ func (k *keyWatch) Decrypt(ctx context.Context, r *connect.Request[keyv1alpha1.D
 	return watched(ctx, k, "Decrypt", r.Msg.GetPurpose(), r, k.KeyStoreServiceClient.Decrypt)
 }
 
+// GenerateDataKey is a call of data keys under the root only (decision 0073).
+func (k *keyWatch) GenerateDataKey(ctx context.Context, r *connect.Request[keyv1alpha1.GenerateDataKeyRequest]) (*connect.Response[keyv1alpha1.GenerateDataKeyResponse], error) {
+	return watched(ctx, k, "GenerateDataKey", r.Msg.GetPurpose(), r, k.KeyStoreServiceClient.GenerateDataKey)
+}
+
 // startSite loads a site of a service that starts (loadSite), opens the pairs it signs with, and waits for the key store while it is
 // not available. The error ends the start; a site that is refused is in its Site, as loadSite leaves it.
 func (a *app) startSite(ctx context.Context, name string, serve bool) (sa *siteApp, st *sites.Site, err error) {

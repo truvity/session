@@ -62,6 +62,8 @@ type Options struct {
 	// OnLambda says that the process runs on AWS Lambda, where nothing is sent: an execution environment is frozen between two requests,
 	// and whatever sends beside them with it (docs/lambda.md).
 	OnLambda bool
+	// DataKeysUnderRoot says that the service makes data keys at the root (decision 0073).
+	DataKeysUnderRoot bool
 	// Getenv reads the environment; nil is os.Getenv. For tests.
 	Getenv func(string) string
 }
@@ -100,6 +102,9 @@ func Start(ctx context.Context, o Options) (*Telemetry, error) {
 		calls = append(calls, keyv1alpha1connect.KeyStoreServiceGenerateDataKeyPairWithoutPlaintextProcedure)
 	} else {
 		calls = append(calls, keyv1alpha1connect.KeyStoreServiceDecryptProcedure)
+		if o.DataKeysUnderRoot {
+			calls = append(calls, keyv1alpha1connect.KeyStoreServiceGenerateDataKeyProcedure)
+		}
 	}
 	options := otel.Options{Service: o.Service, Version: o.Version, Stderr: o.Stderr, Getenv: getenv,
 		AllowPlainHTTP: o.AllowPlainHTTP, Prometheus: !mint, Ports: &otel.Ports{Calls: calls}}

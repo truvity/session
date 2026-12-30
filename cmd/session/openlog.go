@@ -21,6 +21,9 @@ import (
 // the root refused, with the site, the purpose and the generation of the encryption context the call carried (the context is the
 // one place that names all three).
 //
+// With data keys under the root (decision 0073) a data key is opened by Decrypt too, and its context has the domain `seal`. Such a
+// refusal is not of a signing pair: it has a line of its own, with the seal scope, and is not in the count of pairs.
+//
 // What the port can tell apart, and so what is logged:
 //   - an invalid ciphertext (KMS's InvalidCiphertextException or IncorrectKeyException: a blob of another key, another context, or a
 //     changed blob): invalid_argument, reason blob. kind=invalid_ciphertext.
@@ -32,6 +35,9 @@ import (
 //
 // The code is for this log only. The blocks over the port answer an access denial as unavailable, so a request that needed the key
 // is answered 503, never as a permission that its sender lacks.
+
+// dataKeyDomain is the domain of the encryption context of a data key under the root (atoom's record 0099).
+const dataKeyDomain = "seal"
 
 // openLogger is the key client with the refusals of Decrypt logged and counted.
 type openLogger struct {
@@ -70,6 +76,11 @@ func (o openLogger) refused(ctx context.Context, m *keyv1alpha1.DecryptRequest, 
 		return
 	}
 	c := m.GetContext()
+	if c.GetDomain() == dataKeyDomain {
+		slog.ErrorContext(ctx, "a data key cannot be opened: the root refused the Decrypt", "scope", c.GetScope(), "purpose", c.GetPurpose(),
+			"generation", c.GetGeneration(), "kind", kind, "code", code.String(), "reason", reason)
+		return
+	}
 	o.count(c.GetScope(), c.GetPurpose(), kind)
 	slog.ErrorContext(ctx, "a signing pair of the ring cannot be opened: the root refused the Decrypt", "site", c.GetScope(), "purpose", c.GetPurpose(),
 		"generation", c.GetGeneration(), "kind", kind, "code", code.String(), "reason", reason)
