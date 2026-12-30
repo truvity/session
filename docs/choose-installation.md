@@ -26,20 +26,37 @@ There is a second key, the wrapping key, which protects the data in the store. I
 
 ## The shapes
 
+A **shape** is one way to put together a place, a store and a root key. The first table says how far each shape is tested and what it needs. The second says what it uses and where the steps are.
+
 Every shape also needs a gateway that asks session about each request, a client at your issuer and, for real use, an audit transport with a writer behind it: without a working transport every sign-in is answered 503 ([what an installation needs](install.md#what-an-installation-needs)).
 
-| Shape | State | You need | Store | Root key | Install |
-| --- | --- | --- | --- | --- | --- |
-| Kubernetes on AWS | **Tested with emulators only** | Kubernetes 1.30, nodes without swap; a table, two keys and two roles, [which a second chart can make](install.md#on-aws-kms-and-dynamodb) | DynamoDB | AWS KMS | The chart, [kms-dynamodb](../examples/kubernetes/kms-dynamodb/values.yaml) |
-| Kubernetes with PostgreSQL | **PostgreSQL tested in CI, KMS with emulators only** | The same, with a database for the table, [which the second chart can make too](install.md#without-aws-postgresql) | PostgreSQL | AWS KMS | The chart, [kms-postgres](../examples/kubernetes/kms-postgres/values.yaml) |
-| Kubernetes with a key driver of yours | **Not production ready.** The sockets are tested in CI, with the software key driver | A driver that holds the root, a second one for `mint` | Either, or a store driver over a socket | Over a socket | The chart, [sidecars](install.md#kubernetes-with-the-chart) |
-| Kubernetes with a self-hosted key service | **Not production ready.** Tested against a stand-in; the `wrapped` and the `under-root` form each ran once, with one site and two replicas, against a real key service in a test cluster | A service that offers atoom's seal contract, and the image of atoom's driver for it | Either | At the service | The chart, [key-service](../examples/kubernetes/README.md#a-key-service) |
-| One machine | **PostgreSQL tested in CI, KMS with an emulator only.** Not tested under systemd | Linux with systemd 250, PostgreSQL, a network path to KMS | PostgreSQL | AWS KMS | [one-machine.md](one-machine.md) |
-| One machine with a self-hosted key service | **Not production ready.** Tested in CI against a stand-in, in containers. Never run under systemd, or against a real service in this shape | Linux with systemd 250, PostgreSQL, a key service on another machine, an identity token from a file that you provide | PostgreSQL | At the service | [one-machine.md](one-machine.md#the-root-at-a-self-hosted-key-service) |
-| AWS Lambda | **Not production ready.** Tested with emulators only, never run on AWS Lambda | An API Gateway, a scheduler that runs `session mint` | DynamoDB | AWS KMS | [lambda.md](lambda.md) |
-| Trial in a cluster | **For development only** | One node, an issuer | One PostgreSQL pod | A file | The chart, [trial](../examples/kubernetes/README.md#the-trial) |
-| Trial on your computer | **For development only** | An issuer | Memory | A file | [`session serve`](install.md#a-developers-local-run) |
-| Trial with everything in it | **For development only**, tested in CI | Docker | DynamoDB Local | An emulator | [examples/stack](../examples/stack/README.md) |
+| Shape | State | You need |
+| --- | --- | --- |
+| Kubernetes on AWS | **Tested with emulators only** | Kubernetes 1.30, nodes without swap; a table, two keys and two roles, [which a second chart can make](install.md#on-aws-kms-and-dynamodb) |
+| Kubernetes with PostgreSQL | **PostgreSQL tested in CI, KMS with emulators only** | The same, with a database for the table, [which the second chart can make too](install.md#without-aws-postgresql) |
+| Kubernetes with a key driver of yours | **Not production ready.** The sockets are tested in CI, with the software key driver | A driver that holds the root, a second one for `mint` |
+| Kubernetes with a self-hosted key service | **Not production ready.** Tested against a stand-in; the `wrapped` and the `under-root` form each ran once, with one site and two replicas, against a real key service in a test cluster | A service that offers atoom's seal contract, and the image of atoom's driver for it |
+| One machine | **PostgreSQL tested in CI, KMS with an emulator only.** Not tested under systemd | Linux with systemd 250, PostgreSQL, a network path to KMS |
+| One machine with a self-hosted key service | **Not production ready.** Tested in CI against a stand-in, in containers. Never run under systemd, or against a real service in this shape | Linux with systemd 250, PostgreSQL, a key service on another machine, an identity token from a file that you provide |
+| AWS Lambda | **Not production ready.** Tested with emulators only, never run on AWS Lambda | An API Gateway, a scheduler that runs `session mint` |
+| Trial in a cluster | **For development only** | One node, an issuer |
+| Trial on your computer | **For development only** | An issuer |
+| Trial with everything in it | **For development only**, tested in CI | Docker |
+
+What each shape uses, and where to install it:
+
+| Shape | Store and root key | Install |
+| --- | --- | --- |
+| Kubernetes on AWS | DynamoDB; AWS KMS | The chart, [kms-dynamodb](../examples/kubernetes/kms-dynamodb/values.yaml) |
+| Kubernetes with PostgreSQL | PostgreSQL; AWS KMS | The chart, [kms-postgres](../examples/kubernetes/kms-postgres/values.yaml) |
+| Kubernetes with a key driver of yours | Either store, or a store driver over a socket; a root over a socket | The chart, [sidecars](install.md#kubernetes-with-the-chart) |
+| Kubernetes with a self-hosted key service | Either store; the root at the service | The chart, [key-service](../examples/kubernetes/README.md#a-key-service) |
+| One machine | PostgreSQL; AWS KMS | [one-machine.md](one-machine.md) |
+| One machine with a self-hosted key service | PostgreSQL; the root at the service | [one-machine.md](one-machine.md#the-root-at-a-self-hosted-key-service) |
+| AWS Lambda | DynamoDB; AWS KMS | [lambda.md](lambda.md) |
+| Trial in a cluster | One PostgreSQL pod; a root in a file | The chart, [trial](../examples/kubernetes/README.md#the-trial) |
+| Trial on your computer | Memory; a root in a file | [`session serve`](install.md#a-developers-local-run) |
+| Trial with everything in it | DynamoDB Local; an emulator of KMS | [examples/stack](../examples/stack/README.md) |
 
 What the state rests on:
 

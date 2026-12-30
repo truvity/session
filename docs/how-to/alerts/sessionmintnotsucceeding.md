@@ -27,6 +27,7 @@ Pairs are made a day ahead. The last ones end between 23 and 47 hours after the 
 | A new installation whose `mint` never succeeded has no pairs at all | The servers do not start, and [SessionDown](sessiondown.md) fires too. Do the steps now |
 | kube-state-metrics is missing or has another `namespace` label | The CronJob is healthy, but the alert fires all the time |
 | A restart of the servers makes no pair | After the pairs ended, the restarted server does not start |
+| `mint` does not repair a store that was emptied, replaced or restored from a copy. Do not run it by hand: follow [when the store is lost](../../choose-installation.md#when-the-store-is-lost) | New pairs appear, sign-in can work, and the next pod that starts may refuse |
 
 ## 4. Steps
 
@@ -96,7 +97,7 @@ failed site=docs purpose=identity-header generation=20438 request_id=EXAMPLE: <e
 | --- | --- |
 | `failed site=...` with a refusal of the key service | Look at the root key's policy, at the minter's role, and at `keys.rootInstallation`. It must equal the string in the key policy, character for character |
 | `failed site=...` with a store error | Look at the minter's right to write, and at the store's health |
-| `waiting for the key driver to listen on its socket` or `the key driver does not listen on its socket, going on` | Look at the `key` sidecar of the Job's pod: `kubectl -n NAMESPACE logs POD -c key` |
+| `waiting for the key driver to listen on its socket` or `the key driver does not listen on its socket, going on` | Look at the `key` sidecar of the Job's pod: `kubectl -n NAMESPACE logs POD -c key`. Up to 0.14.1 these two lines do not exist: look there for `failed` lines too |
 | No log at all | The pod did not start. `kubectl -n NAMESPACE describe pod POD` shows why: image, node, or swap |
 
 A run that hangs is stopped after `mint.activeDeadlineSeconds` (600).

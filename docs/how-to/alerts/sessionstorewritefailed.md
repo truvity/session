@@ -88,7 +88,7 @@ The command only reads.
 
 Correct the right, the capacity, the disk or the failover, at the store. Undo a change that began it the way you made it. For a chart change, use `helm -n NAMESPACE rollback RELEASE REVISION`, not across a change of `keys.wraps`, `keys.entries` or `keys.dataKeys`.
 
-Do not empty the store: that ends every session and removes the signing pairs.
+Do not empty the store to repair a write: that ends every session and removes the signing pairs. Only a store that was already emptied, replaced or restored from a copy is different: follow [when the store is lost](../../choose-installation.md#when-the-store-is-lost).
 
 ### Step 4: Check
 

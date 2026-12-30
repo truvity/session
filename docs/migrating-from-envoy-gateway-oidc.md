@@ -1,6 +1,6 @@
 # Migrating from Envoy Gateway's OIDC filter
 
-For a site that runs behind Envoy Gateway with a `SecurityPolicy` that has `oidc` (people), `jwt` (callers with a token), or both, and that moves to session. It is the level-1 drop-in of [record 0041](decisions/0041-session-as-the-single-login-component.md) as record [0043](decisions/0043-level-1-drop-in-for-envoy-gateways-oidc-filter.md) builds it: the same configuration, mostly, and the same behaviour a person sees (sign in at the issuer, come back to the page, stay signed in, sign out), with the tokens never in cookies. It is not a byte-for-byte replacement. What stays different is listed below, and the generator's report lists what it could not carry over for your policy.
+For a site that runs behind Envoy Gateway with a `SecurityPolicy` that has `oidc` (people), `jwt` (callers with a token), or both, and that moves to session. You keep your configuration, mostly, and a person sees the same behaviour (sign in at the issuer, come back to the page, stay signed in, sign out), with the tokens never in cookies. Records [0041](decisions/0041-session-as-the-single-login-component.md) and [0043](decisions/0043-level-1-drop-in-for-envoy-gateways-oidc-filter.md) give the reasons. It is not a byte-for-byte replacement. What stays different is listed below, and the generator's report lists what it could not carry over for your policy.
 
 ## What the generator does
 
@@ -20,7 +20,7 @@ It reads the `SecurityPolicy` and the `HTTPRoute` it protects (any number of fil
 
 Flags: `--name` picks one policy when the input has several (one run makes one site), `--site` and `--host` say what the manifests do not (the site's name, its host), `--client-id` names the client you register at the issuer, in place of the policy's (it has no use in a policy with no `oidc`), `--no-par` writes `client.par: unavailable` for an issuer with no pushed authorization request endpoint, `--session-service` is the name of session's Service. It makes no network call and reads no cluster.
 
-The report is the contract of the migration. A field of level 2 (below) is refused with its reason and the rest is still written. A field the generator does not know is named and not guessed at.
+The report is the contract of the migration. A field that session [refuses](#what-session-refuses) is named with its reason and the rest is still written. A field the generator does not know is named and not guessed at.
 
 ## The order of the move
 
@@ -75,7 +75,7 @@ These hold for every policy; they are the migration notes of record 0041, not ga
 - **No token is in a cookie.** One sealed session cookie, `__Host-<site>`, and two short-lived ones for the sign-in. The tokens stay in session's store.
 - **The app gets an identity header, not a token.** `X-Session-Identity` is a JWS signed by session with `sub`, `idp` and `groups`, verified against `/_session/jwks`. An app that needs a token for an API gets an exchange route: a token for that API's audience (RFC 8693), not the sign-in token.
 
-## Level 2: refused
+## What session refuses
 
 Record 0041 refuses these, because they break 0001 and 0005. The generator names each, with its reason, and writes the rest.
 
@@ -108,9 +108,9 @@ Each field of `oidc` and `jwt`, and what the generator does with it. "Built" mea
 | `logoutPath` | `POST /_session/logout` | not carried |
 | `postLogoutRedirect.uri`, `.disabled` | `signin.post_logout_redirect` (built): a path, an `https` URL, or `none`. The template `%REQ(x-forwarded-proto)%://%REQ(:authority)%/path` becomes the path | carried |
 | `denyRedirect.headers[]` | `routes[].deny_redirect.headers` (built): `exact`, `prefix`, `suffix`, `regex`. The headers go to `headersToExtAuth` | carried |
-| `forwardAccessToken` | `true` is refused (level 2); `false` is what session does | **refused** when `true`, carried when `false` |
+| `forwardAccessToken` | `true` is [refused](#what-session-refuses); `false` is what session does | **refused** when `true`, carried when `false` |
 | `forwardIDToken.header` | route mode `identity-header` and `X-Session-Identity` | carried with a difference |
-| `cookieNames`, `cookieDomain`, `cookieConfig.sameSite: None`, `disableTokenEncryption: true` | see the level 2 table above | **refused** |
+| `cookieNames`, `cookieDomain`, `cookieConfig.sameSite: None`, `disableTokenEncryption: true` | see [What session refuses](#what-session-refuses) | **refused** |
 | `cookieConfig.sameSite: Lax` | session's cookie is `Lax` | carried |
 | `defaultTokenTTL` | a default lifetime for an exchange when the issuer omits `expires_in` | open (not built) |
 | `refreshToken`, `defaultRefreshTokenTTL` | session refreshes when an exchange route needs a token, and on every route with a session if the site sets `session.refresh_every_route: true`; the session's life is `session.idle` and `session.max` | carried with a difference, or not carried |
@@ -191,7 +191,7 @@ routes:
         - { name: x-requested-with, exact: XMLHttpRequest }
 ```
 
-The test inputs and the generator's output for them are under [internal/egcompat/testdata](../internal/egcompat/testdata): an `oidc` policy, `oidc` with `jwt`, `jwt` alone, one that has every field of level 2, and one whose ID token is turned into headers for the upstream.
+The test inputs and the generator's output for them are under [internal/egcompat/testdata](../internal/egcompat/testdata): an `oidc` policy, `oidc` with `jwt`, `jwt` alone, one that has every refused field, and one whose ID token is turned into headers for the upstream.
 
 ## Not done
 

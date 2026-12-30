@@ -1,6 +1,6 @@
 # SessionSigningPairsEnding
 
-Critical. A site is about to have no key to sign with, or has none. Sign-in and every request that needs a signature then fail. Make new signing pairs with `session mint` now. Do not restart the servers. [Go to the steps](#4-steps).
+Critical. A site is about to have no key to sign with, or has none. Sign-in and every request that needs a signature then fail. Make new signing pairs with `session mint` now. Do not restart the servers. If the store failed, or was changed or restored, [rule out a lost store](#step-3-make-the-pairs-now) before you make pairs. [Go to the steps](#4-steps).
 
 ## 1. Purpose
 
@@ -32,6 +32,7 @@ helm get notes RELEASE -n NAMESPACE
 | --- | --- |
 | A restart of the servers makes no pair. After the pairs ended, a restarted server does not start | The log says ``the ring has no active generation: run `session mint` first`` |
 | A run by hand hides a broken schedule, because a Job made from the CronJob counts as its run | [SessionMintNotSucceeding](sessionmintnotsucceeding.md) ends, and comes back hours later |
+| `mint` does not repair a lost store. A store that was emptied, replaced or restored needs every server stopped first | New pairs appear, sign-in can work, and the next pod that starts may refuse: see [step 3](#step-3-make-the-pairs-now) |
 | `mint` is suspended on purpose. An upgrade in stages suspends the CronJob | `SUSPEND` is `True` in step 1. Ask who did it |
 | The alert without a fault: `maxAgeHours` is shorter than the time between two runs of `mint` | It fires at the same hours every day, and `mint` has no `failed` line |
 | A site that any one replica does not serve is not watched by this alert, on any replica | [SessionSiteNotServed](sessionsitenotserved.md) fires, and this one does not |
@@ -91,6 +92,13 @@ What a `failed` line usually points to:
 This step only reads, so there is nothing to roll back.
 
 ### Step 3: Make the pairs now
+
+First find out whether the store is the same one as before. Ask who runs it what happened to it.
+
+- **It never failed or changed.** Make the pairs, below.
+- **It was only away.** Calls to it fail or failed: a `failed` line of `mint` with a store error, `ring reconcile` with an `error`, or checks with the reason `store`. The data is still there. Wait until it answers. Then make the pairs, below.
+- **It was emptied or replaced.** It answers, but the data is gone: the table or database is new, or `session_login_required_total` with `cause="no_session"` rises for everybody with no failed write. **Do not only mint.** Follow [when the store is lost](../../choose-installation.md#when-the-store-is-lost): stop every `serve`, empty the store, `mint`, start.
+- **It was restored from an older copy** shortly before the fault ([how to see it](sessiondatakeymissing.md#step-2-find-out-why-the-key-is-gone)). The same four steps. **Do not keep the copy.**
 
 ```sh
 kubectl -n NAMESPACE create job --from=cronjob/NAME-mint mint-now

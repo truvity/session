@@ -15,6 +15,8 @@ At the end, your proxy asks session about each request and sends the paths under
 | Traefik `forwardAuth`, Caddy `forward_auth` | **Do not work.** They send the original request in other headers |
 | AWS API Gateway | A [Lambda authorizer](lambda.md), with code and tests. It has not run in a real account |
 
+**What was run with Envoy.** The tests of this repository run Envoy 1.39.6: the [example configuration](../examples/envoy/envoy.yaml) over gRPC and over HTTP (`just test-envoy` and the browser tests of the conformance suite), and the [sign-in stack](../examples/stack/README.md) over gRPC. **Envoy Gateway:** no test here runs it, the [Envoy Gateway example](../examples/envoy-gateway/site.yaml) has not been run, and no decision record names a version of it. The same browser tests run through nginx. They do not run through API Gateway.
+
 session is not a reverse proxy. It answers "may this request pass?" and never carries the app's traffic.
 
 ## The Service and its ports
@@ -54,7 +56,7 @@ The configuration that the tests run is [examples/envoy/envoy.yaml](../examples/
 
 ## Envoy Gateway
 
-[examples/envoy-gateway/site.yaml](../examples/envoy-gateway/site.yaml) states the same rules in Envoy Gateway's API. **It has not been run in CI**, so check it against your Envoy Gateway version. It has:
+[examples/envoy-gateway/site.yaml](../examples/envoy-gateway/site.yaml) states the same rules in Envoy Gateway's API. **It has not been run**, so check it against your Envoy Gateway version. It sets **no check timeout**. The check needs more than 3.5 s by default ([Envoy](#envoy), above): see how your version sets the timeout of `extAuth`, and set it. It has:
 
 - an `HTTPRoute` for `/_session/` with no `SecurityPolicy`;
 - the app's `HTTPRoute`, with a `SecurityPolicy` that has `extAuth` (`failOpen: false`, `headersToExtAuth`);
