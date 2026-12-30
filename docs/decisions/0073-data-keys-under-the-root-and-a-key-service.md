@@ -3,7 +3,7 @@
 Status: proposed (the deployment's review is open)
 Date: 2026-12-30
 
-Nothing of this record is built yet.
+The setting `--data-keys`, its guard and the charts' values are built. The key service, its example and its test are not.
 
 ## Context
 
