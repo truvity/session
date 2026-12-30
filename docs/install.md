@@ -135,7 +135,7 @@ Without `aws.keys.root.policy` a key gets KMS's default policy: the account's IA
 
 #### Other choices of `session-infra`
 
-Every switch is off by default, and any subset works ([values.yaml](../charts/session-infra/values.yaml)).
+Every switch is off by default, and any subset works ([its values](reference/chart-values.md#the-chart-session-infra)).
 
 - **A table or a key that exists:** turn `create` off and name it. The chart `session` finds the wrapping key by its alias alone: give it `alias/session/docs/wrapping`.
 - **Why keep the keys and roles outside the chart:** whoever controls the chart's ACK controller could change who may use the root key.
@@ -236,7 +236,7 @@ The published chart carries the digest of its image, and runs it as a non-root u
 
 Three rules of the chart:
 
-- A misspelled value fails the install. Each value is explained in [values.yaml](../charts/session/values.yaml).
+- A misspelled value fails the install. Every value, with its type and default: [the chart values](reference/chart-values.md).
 - The server and `mint` must have two different ServiceAccounts. `mint.extraEnv`, `mint.extraVolumes` and `mint.extraVolumeMounts` add to the minter's pods only.
 - **Helm replaces a list, it does not join two.** When your values already have an `extraEnv` (`SSL_CERT_FILE`, or `PGSSLMODE` and `PGSSLROOTCERT`), add `AWS_REGION` to that list. The notes' values as a second `--values` file would drop yours without a word, and with it `verify-full`.
 
