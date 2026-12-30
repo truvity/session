@@ -391,7 +391,7 @@ atoom's `seal` block holds the data keys, one for each purpose of the installati
 
 The flag is `--data-keys`. An anchored site keeps its signing key in both modes. A change of mode moves no data: the store is emptied first.
 
-**The marker.** An `under-root` process writes the item `<site>/data-keys`, which names the mode and the installation of `--root-installation`; `mint` only reads it. A `wrapped` process that finds it does not start, and neither does an `under-root` one that names another installation. `under-root` `serve`, `authorizer` and `ring` do not start over a store that holds wraps. The record names what this guard does not catch.
+**The marker.** An `under-root` `serve` or `authorizer` writes the item `<site>/data-keys`, which names the mode and the installation of `--root-installation`; `mint` and `ring` only read it. A `wrapped` process does not serve a site that has it. An `under-root` process does not start when it names another installation, and `serve` and `authorizer` do not start over a store that holds wraps. The record names what this guard does not catch.
 
 **Calls and rights under the root.** The root of the pairs is `root-<installation>`, the data root `data-root-<installation>`.
 
