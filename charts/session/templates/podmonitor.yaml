@@ -1,0 +1,25 @@
+{{- with .Values.monitoring.podMonitor }}
+{{- if .enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: {{ include "session.fullname" $ }}
+  labels:
+    {{- include "session.labels" $ | nindent 4 }}
+    {{- with .labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  # The server only: `mint` has no metrics.
+  selector:
+    matchLabels:
+      {{- include "session.selector" $ | nindent 6 }}
+      app.kubernetes.io/component: server
+  podMetricsEndpoints:
+    - port: admin
+      path: /metrics
+      {{- with .interval }}
+      interval: {{ . }}
+      {{- end }}
+{{- end }}
+{{- end }}

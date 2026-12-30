@@ -3,6 +3,10 @@
 What changed in session, newest first. Each entry names the pull request's step of the
 [plan](docs/design.md#16-status-and-next-steps).
 
+## Unreleased
+
+- The chart `charts/session` can make a PodMonitor and a PrometheusRule with nine alerts, for a cluster with the Prometheus Operator: `monitoring.podMonitor.enabled` and `monitoring.rules.enabled`, both off by default ([docs/install.md](docs/install.md#monitoring) says what each alert means and what to do). With the chart's NetworkPolicy on, the PodMonitor needs the scraper in `networkPolicy.metricsFrom`. The alert on `session mint` needs kube-state-metrics. Not breaking: without the new values the chart renders what it did, and no metric changes.
+
 ## v0.12.0 - 2026-12-30
 
 - **Breaking**: atoom 0.38.0 (before: v0.37.0), a security fix: please update ([decision 0068](docs/decisions/0068-atoom-0.38.0-and-the-stages-of-the-move.md), proposed). What a deployment must change:

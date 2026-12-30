@@ -97,6 +97,10 @@ chart:
     go test -count=1 ./charts/...
     hack/kubeconform.sh
 
+# Write the schemas of the operators' custom resources again, after a change to the versions in hack/crdschemas.
+crd-schemas:
+    go run ./hack/crdschemas
+
 # Write the chart's golden renders. Read the diff before committing it.
 golden:
     UPDATE_GOLDEN=1 go test -count=1 -run '^TestWhatTheChartRenders$' ./charts/

@@ -9,7 +9,8 @@
     "goreleaser":      "2.17.1",
     "ko":              "0.19.1",
     "kubernetes-helm": "4.2.4",
-    "kubeconform":     "0.8.0"
+    "kubeconform":     "0.8.0",
+    "prometheus":      {"version": "3.15.0", "outputs": ["cli"]}
   },
   "shell": {
     "init_hook": [],

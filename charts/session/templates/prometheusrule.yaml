@@ -1,0 +1,138 @@
+{{- /* The alerts. docs/install.md, "Monitoring", has a section for each: runbook_url points there. charts/testdata/alerts/tests.yaml
+       tests them with promtool. */}}
+{{- with .Values.monitoring.rules }}
+{{- if .enabled }}
+{{- $name := include "session.fullname" $ }}
+{{- $ns := $.Release.Namespace }}
+{{- $match := printf "namespace=%q,job=%q" $ns (.job | default (printf "%s/%s" $ns $name)) }}
+{{- $cronjob := printf "namespace=%q,cronjob=%q" $ns (printf "%s-mint" $name) }}
+{{- $doc := "https://github.com/truvity/session/blob/master/docs/install.md" }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "session.labels" $ | nindent 4 }}
+    {{- with .labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: {{ $ns }}-{{ $name }}
+      rules:
+        - alert: SessionDown
+          expr: absent(session_site_up{ {{- $match -}} })
+          for: 5m
+          labels: {severity: critical}
+          annotations:
+            summary: session in {{ $ns }} reports no metrics
+            description: >-
+              No server of {{ $name }} in {{ $ns }} has been scraped for 5 minutes: none runs, or the scrape does not reach port
+              9090. With no server, sign-in and every checked request fail, and no other alert of session can fire.
+            runbook_url: {{ $doc }}#sessiondown
+        - alert: SessionSiteNotServed
+          expr: min by (namespace, site) (session_site_up{ {{- $match -}} }) == 0
+          for: 10m
+          labels: {severity: critical}
+          annotations:
+            summary: {{ `session does not serve the site {{ $labels.site }}` }}
+            description: >-
+              {{ `For 10 minutes at least one server of {{ $labels.namespace }} has run without serving the site {{ $labels.site }}.
+              That server answers its requests with 503.` }}
+            runbook_url: {{ $doc }}#sessionsitenotserved
+        - alert: SessionCheckUnavailable
+          expr: |-
+            sum by (namespace, site, reason) (rate(session_checks_total{ {{- $match }},outcome="unavailable"}[5m]))
+              / on (namespace, site) group_left ()
+            sum by (namespace, site) (rate(session_checks_total{ {{- $match -}} }[5m]))
+              > {{ divf .unavailablePercent 100 }}
+          for: 5m
+          labels: {severity: critical}
+          annotations:
+            summary: {{ `session answers 503 for the site {{ $labels.site }} ({{ $labels.reason }})` }}
+            description: >-
+              {{ printf "For 5 minutes more than %v%% of the checks of the site" .unavailablePercent }}
+              {{ `{{ $labels.site }} have been answered 503 with the reason {{ $labels.reason }}. The runbook says what each reason
+              is. "identity" and "exchange" are also how signing pairs show that ended or cannot be opened.` }}
+            runbook_url: {{ $doc }}#sessioncheckunavailable
+        {{- if .mint.enabled }}
+        - alert: SessionMintNotSucceeding
+          expr: |-
+            time() - max by (namespace, cronjob) (
+              kube_cronjob_status_last_successful_time{ {{- $cronjob -}} } or kube_cronjob_created{ {{- $cronjob -}} }
+            ) > {{ mul .mint.maxAgeHours 3600 }}
+              or absent(kube_cronjob_created{ {{- $cronjob -}} })
+          for: 15m
+          labels: {severity: critical}
+          annotations:
+            summary: session mint in {{ $ns }} has had no successful run for {{ .mint.maxAgeHours }} hours
+            description: >-
+              The CronJob {{ $name }}-mint in {{ $ns }} has had no successful run for {{ .mint.maxAgeHours }} hours, or
+              kube-state-metrics has no series of it. The last signing pairs end between 23 and 47 hours after the last successful
+              run. Then sign-in and every request that needs a signature fail, and a server that starts does not come up.
+            runbook_url: {{ $doc }}#sessionmintnotsucceeding
+        {{- end }}
+        - alert: SessionAuditDropped
+          expr: sum by (namespace, site) (increase(session_audit_dropped_total{ {{- $match -}} }[15m])) > 0
+          labels: {severity: critical}
+          annotations:
+            summary: {{ `session lost security-audit records of the site {{ $labels.site }}` }}
+            description: >-
+              {{ `In the last 15 minutes the audit transport did not accept records of the site {{ $labels.site }}. They are not
+              sent again. While the transport accepts nothing, every sign-in is answered 503.` }}
+            runbook_url: {{ $doc }}#sessionauditdropped
+        - alert: SessionStoreWriteFailed
+          expr: |-
+            sum by (namespace, site) (
+              rate(session_idle_refresh_failed_total{ {{- $match -}} }[10m])
+              + rate(session_exchange_cache_write_failed_total{ {{- $match -}} }[10m])
+            ) > 0
+          for: 15m
+          labels: {severity: warning}
+          annotations:
+            summary: {{ `session cannot write to its store for the site {{ $labels.site }}` }}
+            description: >-
+              {{ `For 15 minutes writes of the check have failed for the site {{ $labels.site }}: the last use of a session, or an
+              exchanged token. Requests still pass, but people are signed out at the idle limit although they are active, and
+              tokens are exchanged again for every request.` }}
+            runbook_url: {{ $doc }}#sessionstorewritefailed
+        - alert: SessionLogoutRevocationFailed
+          expr: sum by (namespace, site) (increase(session_logout_revocation_failed_total{ {{- $match -}} }[6h])) > 2
+          labels: {severity: warning}
+          annotations:
+            summary: {{ `session cannot revoke refresh tokens at logout for the site {{ $labels.site }}` }}
+            description: >-
+              {{ `More than 2 logouts of the site {{ $labels.site }} in 6 hours could not revoke the refresh token at the issuer.
+              The session itself ended; the refresh token lives on at the issuer until it expires there.` }}
+            runbook_url: {{ $doc }}#sessionlogoutrevocationfailed
+        # Not increase(): it extrapolates, and the number of ring entries is compared with an exact one. A server counts an entry
+        # at most once an hour, so 55 minutes hold each at most once, and the alert is kept over the gap.
+        - alert: SessionItemsSkipped
+          expr: |-
+            max by (namespace, site, kind) (
+              session_items_skipped_total{ {{- $match }},kind="wrap"} - session_items_skipped_total{ {{- $match }},kind="wrap"} offset 55m
+            ) > 0
+              or
+            max by (namespace, site, kind) (
+              session_items_skipped_total{ {{- $match }},kind="ring-entry"} - session_items_skipped_total{ {{- $match }},kind="ring-entry"} offset 55m
+            ) > {{ int .skippedRingEntries }}
+          keep_firing_for: 1h
+          labels: {severity: warning}
+          annotations:
+            summary: {{ `session skips items of the site {{ $labels.site }} ({{ $labels.kind }})` }}
+            description: >-
+              {{ `A server left out {{ $value }} items of the kind {{ $labels.kind }} of the site {{ $labels.site }} within an hour,
+              more than expected. The WARN line "item skipped" names them.` }}
+            runbook_url: {{ $doc }}#sessionitemsskipped
+        - alert: SessionMoveUnfinished
+          expr: max by (namespace) (session_move_unfinished{ {{- $match -}} }) == 1
+          for: 3d
+          labels: {severity: warning}
+          annotations:
+            summary: {{ `the move of session in {{ $labels.namespace }} is not finished` }}
+            description: >-
+              {{ `session in {{ $labels.namespace }} has run for 3 days with keys.wraps or keys.entries not on its default. Finish
+              the stages of the move.` }}
+            runbook_url: {{ $doc }}#sessionmoveunfinished
+{{- end }}
+{{- end }}
