@@ -89,7 +89,7 @@ The ends of a sign-in, `session_signins_total`:
 | `issuer` | `par`, `token` | The issuer did not serve the call, or refused session itself: also when it does not accept session's signature |
 | `unavailable` | `store`, `audit` | session could not serve it. With `audit`, nobody can sign in |
 | `gone` | `store`, `par`, `token` | The browser, or the proxy in front, went away while session waited: for the store, or for the issuer's answer to that call |
-| `refused` | `issuer`, `state`, `binding`, `iss`, `issuer_error`, `code`, `id_token`, `nonce`, `azp`, `logged_out`, `other` | This one browser's sign-in is not good. Some of them are normal. But when the issuer's key set cannot be fetched, every sign-in ends as `id_token`: watch for a rise of it too, not only for `issuer` |
+| `refused` | `issuer`, `state`, `binding`, `iss`, `issuer_error`, `code`, `id_token`, `nonce`, `azp`, `logged_out`, `other` | This one browser's sign-in is not good. Some of them are normal. But a sign-in also ends as `id_token` when session needs the issuer's key set and cannot fetch it: after a start, or when the issuer has a new signing key. Watch for a rise of it too, not only for `issuer` |
 
 A sign-in that a person leaves at the issuer has no end: `session_signins_started_total` counts it and `session_signins_total` does not.
 

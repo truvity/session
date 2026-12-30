@@ -566,8 +566,8 @@ spec:
           annotations:
             summary: session cannot write to its store for the site {{ $labels.site }}
             description: >-
-              For 15 minutes more than 2% of the checks of the site {{ $labels.site }}, refused requests and bearer
-              callers not counted, have failed to write to the store. If the store refuses all writes, nobody can sign in or sign out,
+              For 15 minutes more than 2% of the checks of the site {{ $labels.site }}, refused requests, bearer
+              callers and callers that went away not counted, have failed to write to the store. If the store refuses all writes, nobody can sign in or sign out,
               a route that needs a new token of the issuer answers 503, and people who are signed in are signed out at the idle limit
               although they are active. Until then their other requests pass.
             runbook_url: https://github.com/truvity/session/blob/master/docs/install.md#sessionstorewritefailed
