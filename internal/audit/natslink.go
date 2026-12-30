@@ -24,7 +24,8 @@ const (
 	// when the token that opened it expires.
 	reconnectFirst = 200 * time.Millisecond
 	reconnectMax   = 4 * time.Second
-	// shortLived is a connection that a server takes and ends soon: the wait grows over several of them, as over refused attempts.
+	// shortLived is a connection that a server takes and ends soon: the wait grows over several of them, as over refused attempts, and
+	// their lines in the log are limited.
 	shortLived = 10 * time.Second
 	// linesEvery is how often a line that repeats is written.
 	linesEvery = time.Minute
@@ -58,6 +59,7 @@ type natsLink struct {
 	began    time.Time     // when the last one began
 	short    int           // how many short-lived ones came one after the other
 	why      string        // expired or refused, when the server has said so of the credentials of this connection
+	quiet    bool          // the end of the last one had no line, so its return has none
 	stopping bool
 }
 
@@ -77,10 +79,16 @@ func (l *natsLink) options() []natsgo.Option {
 		natsgo.DisconnectErrHandler(l.down), natsgo.ErrorHandler(l.failed), natsgo.ClosedHandler(l.closed)}
 }
 
-// delay is called before each round of attempts, so from the second on one has failed: an ordinary reconnect has no warning.
+// delay is called once for each round of attempts over the servers of the list, before the last server of the round. With one server
+// that is before each attempt. n is the number of the round, so from the second on a whole round has failed: an ordinary reconnect has
+// no warning. With several servers the first of a round are tried without a wait, and when one of them takes the connection delay is
+// not called at all, so the wait over short-lived connections grows more slowly, or not.
 func (l *natsLink) delay(n int) time.Duration {
 	if n > 1 {
 		if _, ok := l.lines.due("away", time.Now()); ok {
+			l.mu.Lock()
+			l.quiet = false // a warning has its line back
+			l.mu.Unlock()
 			reason := "unreachable"
 			if nc := l.conn.Load(); nc != nil {
 				reason = refusedOr(nc.LastError(), reason)
@@ -102,8 +110,8 @@ func (l *natsLink) delay(n int) time.Duration {
 
 func (l *natsLink) up(*natsgo.Conn) {
 	l.mu.Lock()
-	since := l.since
-	l.since, l.began, l.why = time.Time{}, time.Now(), ""
+	since, quiet := l.since, l.quiet
+	l.since, l.began, l.why, l.quiet = time.Time{}, time.Now(), "", false
 	l.mu.Unlock()
 	l.away.Store(false)
 	l.open.Do(func() { close(l.first) })
@@ -111,25 +119,32 @@ func (l *natsLink) up(*natsgo.Conn) {
 		slog.Info("the audit connection to NATS is up")
 		return
 	}
-	slog.Info("the audit connection to NATS is back", "away_ms", time.Since(since).Milliseconds())
+	if !quiet {
+		slog.Info("the audit connection to NATS is back", "away_ms", time.Since(since).Milliseconds())
+	}
 }
 
+// down writes its line, and up then the one that belongs to it. Of short-lived connections one in a minute has them.
 func (l *natsLink) down(*natsgo.Conn, error) {
 	l.mu.Lock()
 	reason := cmp.Or(l.why, "closed")
 	l.since = time.Now()
+	if l.since.Sub(l.began) < shortLived {
+		_, ok := l.lines.due("short", l.since)
+		l.quiet = !ok
+	}
 	close(l.ended)
 	l.ended = make(chan struct{})
-	stopping := l.stopping
+	silent := l.stopping || l.quiet
 	l.mu.Unlock()
 	l.away.Store(true)
-	if !stopping {
+	if !silent {
 		slog.Info("the audit connection to NATS ended, session connects again", "reason", reason)
 	}
 }
 
-// failed takes what the server says beside an answer. Its text is not logged: it may name a subject. A refusal while session connects
-// again is the line of delay.
+// failed takes what the server says beside an answer, and what the library itself meets, a write that failed for example. The text is
+// not logged: it may name a subject. A refusal while session connects again is the line of delay.
 func (l *natsLink) failed(_ *natsgo.Conn, _ *natsgo.Subscription, err error) {
 	if why := refusedOr(err, ""); why != "" {
 		if errors.Is(err, natsgo.ErrAuthExpired) || errors.Is(err, natsgo.ErrAccountAuthExpired) {
@@ -145,7 +160,7 @@ func (l *natsLink) failed(_ *natsgo.Conn, _ *natsgo.Subscription, err error) {
 		reason = "permission"
 	}
 	if _, ok := l.lines.due(reason, time.Now()); ok {
-		slog.Warn("the NATS server reports a fault on the audit connection", "reason", reason)
+		slog.Warn("a fault on the audit connection to NATS", "reason", reason)
 	}
 }
 

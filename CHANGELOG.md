@@ -6,11 +6,12 @@ What changed in session, newest first. What is built and what is not is in the
 ## Unreleased
 
 - With `--audit-nats`, an ordinary reconnect no longer loses an audit record, and refused credentials no longer end the connection for good. Not breaking: no flag, right or value changes, and an answer is still held at most 1 second for a best-effort record. Before:
-  - After each end of the connection session waited 2 seconds, and a best-effort record (a logout, a refused request) has 1 second. So a record in that time was counted as lost, although it could still arrive. A NATS server ends the connection each time the token that opened it expires, so this was regular with `--audit-nats-token-file` and a token that is renewed. Now session connects again after at most 0.2 seconds, more slowly while that fails, and sends a record again that was on its way.
+  - After each end of the connection session waited 2 seconds, and a best-effort record (a logout, a refused request) has 1 second. So a record in that time was counted as lost, although it could still arrive. A NATS server ends the connection each time the token that opened it expires, so this was regular with `--audit-nats-token-file` and a token that is renewed. Now session waits at most 0.2 seconds before it connects again (longer when the connection had lasted under 10 seconds, or while attempts fail), and sends a record again that was on its way. The time away is that wait and the time to connect.
   - When the server refused the credentials twice in a row, also at the start, the connection was closed until the process was restarted, and every sign-in was a 503. Now session goes on trying, with the token file read at each attempt.
 - What an operator notices of it ([the lines](docs/how-to/alerts/sessionauditdropped.md#step-1-see-whether-it-goes-on)):
   - Each lost audit record has an ERROR line, `an audit record is lost`, with the site, the event, the step and a code, at most one a minute for each site and event.
   - The connection to NATS has lines: INFO when it is up, ended and back, WARN when it does not come back at once, at most one a minute. The plain text lines of the NATS library on stderr, such as `nats: authentication expired on connection [7]`, are gone.
+  - While a process has not yet had its first connection to NATS, a best-effort record holds the answer to its check for its 1 second. Before, it failed at once.
   - A new gauge, `session_audit_disconnected`, is 1 while that connection is not up. No alert of the chart reads it. `/healthz` does not change.
 
 ## v0.15.0 - 2026-12-30
