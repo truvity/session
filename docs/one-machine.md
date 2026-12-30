@@ -55,6 +55,7 @@ All commands run as root, from the root of the unpacked archive.
 
 The users and the units:
 
+<!-- check: units -->
 ```
 install -D -m 0644 deploy/one-machine/sysusers.conf /etc/sysusers.d/session.conf
 systemd-sysusers
@@ -120,6 +121,7 @@ To send the metrics and the log to an OpenTelemetry collector, put its `OTEL_*` 
 
 ## Start: mint first
 
+<!-- check: start -->
 ```
 systemctl start session-mint.service; journalctl -u session-mint.service -n 20
 systemctl enable --now session-mint.timer session.service
@@ -134,6 +136,7 @@ The timer runs `mint` 30 seconds after a boot and then on every hour, with no ra
 
 To see the rings, run `session ring show` as `serve` runs:
 
+<!-- check: ring-show -->
 ```
 sh -c 'set -a; . /etc/session/common.env; . /etc/session/serve.env; set +a; set -f
   exec runuser -u session -- /usr/local/bin/session ring show $SESSION_FLAGS $SESSION_SERVE_FLAGS'
@@ -239,7 +242,6 @@ The units run without capabilities, with a read-only system, a system call filte
 **Not production ready.** The root and the data keys stay in a key service of your own, on another machine, and this machine needs no cloud. atoom's driver for it, the program `atoom-key-service`, runs twice beside session, each time as a unit of its own, and proves who the caller is with an identity token from **a file that you provide**. How the machine gets that token, and renews it, is not solved here. Why it is not production ready:
 
 - the token is a plain file, and whoever copies the disk has it ([below](#a-thief-of-the-disk-while-the-token-is-a-plain-file));
-- these units have never run under systemd in a test;
 - the driver is tested against a stand-in of a key service, not against a real one on this shape;
 - no release holds the driver's program for this shape.
 
@@ -297,6 +299,7 @@ install -m 0644 deploy/one-machine/key-service/key-service.env deploy/one-machin
 
 Then, with your CA and the two tokens:
 
+<!-- check: key-service-secrets -->
 ```
 install -m 0644 ca.pem /etc/session/key-service/ca.pem
 install -m 0400 -o session -g session token-of-the-server /etc/session/key-service/token-serve
@@ -331,6 +334,7 @@ Then [mint first](#start-mint-first): the drivers start with the units that need
 - `ls -l /run/session-keys/key.sock /run/session-mint-keys/key.sock`: mode `srw-------`, each owned by its user. A socket appears only after its driver has checked its rights at the service.
 - The rings. Every command that you run by hand takes the three flags of the drop-in:
 
+    <!-- check: ring-show-key-service -->
     ```
     sh -c 'set -a; . /etc/session/common.env; . /etc/session/serve.env; set +a; set -f
       exec runuser -u session -- /usr/local/bin/session ring show $SESSION_FLAGS $SESSION_SERVE_FLAGS --root-key socket --data-keys under-root --key-socket /run/session-keys/key.sock'
@@ -410,18 +414,27 @@ Then [mint first](#start-mint-first).
 
 ## What is checked
 
-`just test-one-machine`, a job of CI:
+Two jobs of CI. `just test-one-machine`:
 
 - `systemd-analyze verify` of the units and drop-ins, and an exposure score of at most 1.5 (`systemd-analyze security --offline`);
 - in containers: the command blocks above that install the files (of both forms), set up PostgreSQL and empty the database after a theft, as written; peer authentication for both users; the `ExecStart` lines with the environment files; `serve` refusing to start before the first mint; `mint`, `serve`, `ring show`, `ring revoke` and `data-keys rotate`; `serve` refusing to start on an emptied database until the next mint; a browser's request through the nginx example sent to the issuer; and the two key drivers of the test machine;
 - the [key service form](#the-root-at-a-self-hosted-key-service), with the built `atoom-key-service` against a stand-in of a key service (the one of `just test-key-service`), no AWS setting: the `ExecStart` lines of both drivers and both drop-ins, the sockets' mode and owner, `mint`, `serve`, `ring show`, `ring revoke` and `data-keys rotate`; then the service away (a driver that starts ends with the status 75, a `serve` that starts waits) and back.
 
-It does **not** check:
+`just test-one-machine-systemd` ([the script](../hack/one-machine-systemd.sh)) installs the files on a CI runner itself, with its systemd and its PostgreSQL, and runs the units. A NATS server, a KMS emulator, Keycloak and nginx run beside them:
 
-- the units running under systemd: no sandbox setting of them has been applied to a running session by CI, and neither the order of the units nor any `Restart=` is run;
+- `systemd-analyze verify` and `systemd-analyze security` of the installed units;
+- the command blocks above that install, start, show the rings and empty the database, and `data-keys rotate` with `systemd-run`, as written;
+- in the running `serve` and key drivers: no core file, locked memory, no swap, not dumpable, no ptrace by their own user, no capability, a system call filter, a read-only root file system;
+- `mint` by hand and by its timer; a mint that fails leaves the unit `failed` and a line in the journal;
+- a person signs in at Keycloak through nginx, and the audit record arrives in NATS; a restart keeps the signing keys and the session;
+- the key service form: the service away while the drivers, `mint` and `serve` start, then back, with systemd alone bringing everything up again.
+
+They do **not** check:
+
+- a real boot or a power cut: the order of the units at a boot is not run;
 - a real key service, its rules or its tokens;
 - AWS KMS, its key policy, or `--key wrapping=awskms`: an emulator holds the root;
-- a sign-in against a real issuer (`just test-conformance` does that, not with these files), any audit transport or writer (`--audit-stdout` stands in), or Envoy with these files;
-- the other command blocks, `systemd-sysusers` and `systemd-run` among them.
+- an audit writer behind NATS, or Envoy with these files;
+- the units of the [test machine](#a-test-machine-without-aws) under systemd.
 
 Try the first start on a test machine before you rely on it, and look at `journalctl -u session -u session-mint` for a refusal by the sandbox.

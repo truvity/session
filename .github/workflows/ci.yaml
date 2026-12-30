@@ -1,7 +1,7 @@
 # The continuous integration of session. It judges pull requests and master, and never publishes.
 #
-# `check` is the one aggregate job: it fails when any other job fails, is cancelled or is skipped, so a new job needs no change in
-# the branch rules. The test containers are pinned by digest in the Justfile and removed by the recipe that starts them.
+# `check` is the one aggregate job: it fails when any job it needs fails, is cancelled or is skipped, so a new job needs no change
+# in the branch rules. `one-machine-systemd` is not among them. The test containers are pinned by digest in the Justfile and removed by the recipe that starts them.
 name: CI
 
 on:
@@ -222,6 +222,19 @@ jobs:
           persist-credentials: false
       - uses: truvity/ci-actions/setup-devbox@82e404675ef3f826755e2939d1072cddcd07ed26 # v3.9.0
       - run: devbox run -- just test-one-machine
+
+  # The same shape with its units under the runner's own systemd, installed on the runner (hack/one-machine-systemd.sh). Not in
+  # the needs of `check` for now: it does not gate a merge.
+  one-machine-systemd:
+    name: one machine, under systemd
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: truvity/ci-actions/setup-devbox@82e404675ef3f826755e2939d1072cddcd07ed26 # v3.9.0
+      - run: devbox run -- just test-one-machine-systemd
 
   # Both charts in a kind cluster of the job (decision 0069): CloudNativePG or ACK (against DynamoDB Local) makes the store, session of
   # this tree runs on it, loses a pod (and, with PostgreSQL, the primary), and is uninstalled. The memory step of its hardening needs the

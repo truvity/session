@@ -775,6 +775,12 @@ test-one-machine:
     POSTGRES_IMAGE="{{ postgres_image }}" NGINX_IMAGE="{{ nginx_image }}" KMS_IMAGE="{{ local_kms_image }}" CURL_IMAGE="{{ curl_image }}" \
       KEY_SOFTWARE_IMAGE="{{ atoom_key_software_image }}" deploy/one-machine/check.sh
 
+# The same shape with the units under a real systemd, installed on THIS machine: only for a machine that is thrown away (a CI
+# runner). The script refuses elsewhere. Not part of `check`.
+test-one-machine-systemd:
+    NATS_IMAGE="{{ nats_image }}" NGINX_IMAGE="{{ nginx_image }}" KMS_IMAGE="{{ local_kms_image }}" KEYCLOAK_IMAGE="{{ keycloak_image }}" \
+      hack/one-machine-systemd.sh
+
 # The two charts in a kind cluster of this run: session-infra makes a PostgreSQL cluster with the CloudNativePG operator, and session,
 # built from this tree, runs on it through the loss of a server pod, of the primary, and an uninstall (hack/chart-in-kind.sh).
 test-chart-postgres:
