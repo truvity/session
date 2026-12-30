@@ -13,7 +13,8 @@ This page says what the tests of an installation run, and what they do not prove
 | The three chart examples | `just test-shapes` | Installs them, signs a person in at Keycloak, upgrades from the last release, empties the store and uninstalls |
 | Envoy and nginx | `just test-envoy`, `just test-nginx` | [examples/envoy/envoy.yaml](../../examples/envoy/envoy.yaml) with both modes, and [examples/nginx/nginx.conf](../../examples/nginx/nginx.conf) |
 | The sign-in stack | `just test-stack` | Everything in containers, with a browser |
-| One machine | `just test-one-machine` | The files of `deploy/one-machine`, in containers. Not under systemd |
+| One machine, in containers | `just test-one-machine` | The files of `deploy/one-machine`, in containers |
+| One machine, under systemd | `just test-one-machine-systemd` | The units on a CI runner's systemd, with a sign-in. Only on a machine that is thrown away. It does not gate a merge ([what it checks](../one-machine.md#what-is-checked)) |
 | Lambda | `just test-lambda` | The packages in AWS's runtime interface emulator. Not on AWS Lambda |
 
 `just test-shapes` does not gate a merge. CI runs it for a pull request that changes what it tests, and once a week. It replaces some settings with those of the emulators: [the script](../../hack/shapes-in-kind.sh) says which, and what it does not prove.

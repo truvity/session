@@ -34,8 +34,8 @@ Every shape also needs a gateway that asks session about each request, a client 
 | Kubernetes with PostgreSQL | **PostgreSQL tested in CI, KMS with emulators only** | The same, with a database for the table, [which the second chart can make too](install.md#without-aws-postgresql) | PostgreSQL | AWS KMS | The chart, [kms-postgres](../examples/kubernetes/kms-postgres/values.yaml) |
 | Kubernetes with a key driver of yours | **Not production ready.** The sockets are tested in CI, with the software key driver | A driver that holds the root, a second one for `mint` | Either, or a store driver over a socket | Over a socket | The chart, [sidecars](install.md#kubernetes-with-the-chart) |
 | Kubernetes with a self-hosted key service | **Not production ready.** Tested against a stand-in; the `wrapped` and the `under-root` form each ran once, with one site and two replicas, against a real key service in a test cluster | A service that offers atoom's seal contract, and the image of atoom's driver for it | Either | At the service | The chart, [key-service](../examples/kubernetes/README.md#a-key-service) |
-| One machine | **PostgreSQL tested in CI, KMS with an emulator only.** Not tested under systemd | Linux with systemd 250, PostgreSQL, a network path to KMS | PostgreSQL | AWS KMS | [one-machine.md](one-machine.md) |
-| One machine with a self-hosted key service | **Not production ready.** Tested in CI against a stand-in, in containers. Never run under systemd, or against a real service in this shape | Linux with systemd 250, PostgreSQL, a key service on another machine, an identity token from a file that you provide | PostgreSQL | At the service | [one-machine.md](one-machine.md#the-root-at-a-self-hosted-key-service) |
+| One machine | **PostgreSQL and the systemd units tested in CI, KMS with an emulator only** | Linux with systemd 250, PostgreSQL, a network path to KMS | PostgreSQL | AWS KMS | [one-machine.md](one-machine.md) |
+| One machine with a self-hosted key service | **Not production ready.** Tested in CI against a stand-in, under systemd and in containers. Never run against a real service in this shape | Linux with systemd 250, PostgreSQL, a key service on another machine, an identity token from a file that you provide | PostgreSQL | At the service | [one-machine.md](one-machine.md#the-root-at-a-self-hosted-key-service) |
 | AWS Lambda | **Not production ready.** Tested with emulators only, never run on AWS Lambda | An API Gateway, a scheduler that runs `session mint` | DynamoDB | AWS KMS | [lambda.md](lambda.md) |
 | Trial in a cluster | **For development only** | One node, an issuer | One PostgreSQL pod | A file | The chart, [trial](../examples/kubernetes/README.md#the-trial) |
 | Trial on your computer | **For development only** | An issuer | Memory | A file | [`session serve`](install.md#a-developers-local-run) |
@@ -75,7 +75,7 @@ A `serve` that keeps running when its store is replaced signs people in again af
 | Trial in a cluster | As Kubernetes | Delete the `postgres` pod |
 | Trial on your computer | Start it again: the memory store is lost at every stop, and it needs no `mint` | |
 
-`just test-shapes` takes the four steps for the three chart examples and signs a person in again. `just test-one-machine`, a job of CI, stops `serve`, empties the database and deletes the wrapping key (AWS KMS form): `serve` then does not start, and after `mint` it does. It signs nobody in.
+`just test-shapes` takes the four steps for the three chart examples and signs a person in again. `just test-one-machine`, a job of CI, stops `serve`, empties the database and deletes the wrapping key (AWS KMS form): `serve` then does not start, and after `mint` it does. It signs nobody in. `just test-one-machine-systemd` signs a person in under systemd, but does not sign in again after an emptied database in that form.
 
 ## Not supported yet
 

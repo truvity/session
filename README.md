@@ -95,7 +95,7 @@ A shape is the consumer's wiring of atoom's drivers, not an atoom feature. Where
 | --- | --- |
 | Cluster, drivers linked in the process | Built: DynamoDB (`--dynamodb-table`) or PostgreSQL (`--postgres-dsn-file`, `--postgres-dsn-env`; [0064](docs/decisions/0064-postgresql-and-a-memory-store-in-the-process.md)), KMS or software keys, a file or AppConfig source, NATS or SQS audit. SSM and a driver registry are not there ([atoom #96](https://github.com/truvity/atoom/issues/96)) |
 | Cluster or host, drivers as processes of their own over a UNIX socket | Built for the store and the keys, and tested in CI (`just test-socket-drivers`); the audit spool is a socket too |
-| One Linux machine, systemd | Built, with PostgreSQL on the same machine ([one machine](docs/one-machine.md)). CI runs its commands in containers, not under systemd |
+| One Linux machine, systemd | Built, with PostgreSQL on the same machine ([one machine](docs/one-machine.md)). CI runs its commands in containers and its units under systemd |
 | Lambda, drivers in the process | Packaged, and tested in AWS's emulator; not run on real AWS Lambda ([Lambda](docs/lambda.md)); one site; no bearer routes (the authorizer refuses them) |
 | Small arm64 board, key on a hardware token, rqlite store, systemd | A test shape. The switches are built, and tested in CI with a software key driver in place of the token; not run on a board |
 | Local run | The store in memory (`--memory-store-loses-everything`, `session serve` only, refused wherever a real installation shows), software keys with atoom's lab root (`--root-key lab`, not for real use; [0065](docs/decisions/0065-the-lab-root-on-a-developers-local-run.md)) or the root on a KMS emulator on the loopback, a file source, audit on stdout |
