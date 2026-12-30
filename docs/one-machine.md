@@ -205,6 +205,29 @@ With the AWS KMS root, a disk, a backup or a snapshot of the machine holds:
 
 Apps and issuers may keep a copy of the key set for 5 minutes (`max-age`).
 
+## PostgreSQL: the connection string and the tables
+
+For every installation on PostgreSQL, on one machine or in a cluster.
+
+The connection string is a libpq connection string, keyword/value or URL, in a file (`--postgres-dsn-file`, such as a mounted Secret) or in an environment variable whose **name** you give (`--postgres-dsn-env`). It is read at the start: after a password changes, restart. The libpq variables (`PGHOST`, `PGPASSFILE` and the others) fill what the string leaves out.
+
+- Use `sslmode=verify-full` with `sslrootcert`: without an `sslmode` the client also connects without TLS.
+- `pool_max_conns` in the string sets the size of the connection pool.
+- `--postgres-schema` names the schema of the tables, `atoom_store` when unset (`store.postgres.schema` in the chart). **One schema for each installation.**
+- The server must be a primary with `fsync` on.
+- The start gives the server one minute to answer and to have its tables, and one connection 10 seconds unless the string has a `connect_timeout`.
+- The start makes the tables when they are absent. `session ring` and `session site erase` never make them.
+- A role without the right to make them needs them made before by another role, with the SQL that atoom's `store-postgres schema --schema NAME` prints. That SQL has no grants, so add them:
+
+    ```sql
+    GRANT USAGE ON SCHEMA atoom_store TO session;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA atoom_store TO session;
+    ```
+
+- session's lines name a failure by its SQLSTATE and leave the server's text out, which may name the user, the database or the host. The server's own log has it.
+
+Give `session mint`, `session ring` and `session site erase` the same flags.
+
 ## Hardening
 
 The units run without capabilities, with a read-only system, a system call filter and no swap (`MemorySwapMax=0`), and lock their memory (`LimitMEMLOCK=infinity`), which `serve` and `mint` require. Do not add `ProcSubset=pid`: the process reads `/proc` to see that no swap can take its memory.
