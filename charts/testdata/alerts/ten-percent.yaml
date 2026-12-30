@@ -25,4 +25,4 @@ tests:
               description: >-
                 More than 10% of the checks of the site docs are answered 503 with the reason store. The runbook says what each reason
                 is. "identity", "exchange" and "refresh" are also how signing pairs show that ended or cannot be opened.
-              runbook_url: https://github.com/truvity/session/blob/master/docs/install.md#sessioncheckunavailable
+              runbook_url: https://github.com/truvity/session/blob/master/docs/how-to/alerts/sessioncheckunavailable.md

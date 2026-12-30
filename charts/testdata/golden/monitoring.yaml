@@ -481,7 +481,7 @@ spec:
               No server of session in session has been scraped for 5 minutes: none runs, or the scrape does not reach port
               9090. With no server, sign-in and every checked request fail. The other alerts that read the servers' metrics cannot
               fire.
-            runbook_url: https://github.com/truvity/session/blob/master/docs/install.md#sessiondown
+            runbook_url: https://github.com/truvity/session/blob/master/docs/how-to/alerts/sessiondown.md
         - alert: SessionSiteNotServed
           expr: |-
             min by (namespace, site) (session_site_up{namespace="session",job="session/session"}) == 0
@@ -492,7 +492,7 @@ spec:
             description: >-
               For 10 minutes at least one server of {{ $labels.namespace }} has run without serving the site {{ $labels.site }}.
               That server answers its requests with 503, or with 404 when it could not read the site file.
-            runbook_url: https://github.com/truvity/session/blob/master/docs/install.md#sessionsitenotserved
+            runbook_url: https://github.com/truvity/session/blob/master/docs/how-to/alerts/sessionsitenotserved.md
         # The share in 5 minutes. A site with few requests has a failure in some windows of 5 minutes and none in others, so there
         # the share in 20 minutes counts, with 3 failures or more and one in each half: neither two single failures nor a short outage
         # that is over fires by it. 2.5 and not 2: increase() extrapolates.
@@ -520,7 +520,7 @@ spec:
               {{ $labels.site }} are answered 503 with the reason {{ $labels.reason }}. The runbook
               says what each reason is. "identity", "exchange" and "refresh" are also how signing pairs show that ended or cannot be
               opened.
-            runbook_url: https://github.com/truvity/session/blob/master/docs/install.md#sessioncheckunavailable
+            runbook_url: https://github.com/truvity/session/blob/master/docs/how-to/alerts/sessioncheckunavailable.md
         # Read from the servers, so it holds without kube-state-metrics, and for a mint that succeeds and makes nothing. Pairs end at
         # midnight UTC; with runs less than maxAgeHours apart, more than 23 - maxAgeHours hours are always left, so the limit is
         # 22 - maxAgeHours, and at least 1. A site that is not served reads no ring and reports 0, so a site that any replica does not
@@ -541,7 +541,7 @@ spec:
               the last signing pair of the ring {{ $labels.purpose }} of the site {{ $labels.site }} ends. session mint
               does not make new pairs, or a server cannot read the ring. When the pairs end, sign-in and every
               request that needs a signature fail.
-            runbook_url: https://github.com/truvity/session/blob/master/docs/install.md#sessionsigningpairsending
+            runbook_url: https://github.com/truvity/session/blob/master/docs/how-to/alerts/sessionsigningpairsending.md
         - alert: SessionMintNotSucceeding
           expr: |-
             time() - max by (namespace, cronjob) (
@@ -556,7 +556,7 @@ spec:
               The CronJob session-mint in session has had no successful run for 6 hours, or
               kube-state-metrics has no series of it. The last signing pairs end between 23 and 47 hours after the last successful
               run. Then sign-in and every request that needs a signature fail, and a server that starts does not come up.
-            runbook_url: https://github.com/truvity/session/blob/master/docs/install.md#sessionmintnotsucceeding
+            runbook_url: https://github.com/truvity/session/blob/master/docs/how-to/alerts/sessionmintnotsucceeding.md
         # A browser can make the issuer refuse its own code, which counts as issuer too. So no sign-in may have succeeded in the same
         # time, and it is a warning: on a quiet site one client can set it off. 2.5 and not 2: increase() extrapolates.
         - alert: SessionSignInFailing
@@ -572,7 +572,7 @@ spec:
               At least 3 sign-ins of the site {{ $labels.site }} failed at a call to the issuer within about 10 minutes, and none
               succeeded in 15. The issuer did not serve the call or refused it, or session could not sign its client assertion (see
               "a signing pair of the ring cannot be opened" in the log, and session ring show).
-            runbook_url: https://github.com/truvity/session/blob/master/docs/install.md#sessionsigninfailing
+            runbook_url: https://github.com/truvity/session/blob/master/docs/how-to/alerts/sessionsigninfailing.md
         - alert: SessionIssuerRefusesClient
           expr: |-
             sum by (namespace, site) (increase(session_exchange_refused_total{namespace="session",job="session/session",code="invalid_client"}[15m])) > 2.5
@@ -585,7 +585,7 @@ spec:
               issuer does not accept the client or its signature, or does not know the audience of a route or has disabled it.
               The audit records of the exchanges name the audience. Only exchanges are counted here, not sign-ins and
               refreshes.
-            runbook_url: https://github.com/truvity/session/blob/master/docs/install.md#sessionissuerrefusesclient
+            runbook_url: https://github.com/truvity/session/blob/master/docs/how-to/alerts/sessionissuerrefusesclient.md
         # The requests over siteMaxInflight are not in session_checks_total, so SessionCheckUnavailable does not see them.
         - alert: SessionSiteBusy
           expr: |-
@@ -602,7 +602,7 @@ spec:
             description: >-
               For 10 minutes more than 1% of the requests of the site
               {{ $labels.site }} have been answered 503 site_busy: more checks run at once than siteMaxInflight allows.
-            runbook_url: https://github.com/truvity/session/blob/master/docs/install.md#sessionsitebusy
+            runbook_url: https://github.com/truvity/session/blob/master/docs/how-to/alerts/sessionsitebusy.md
         - alert: SessionAuditDropped
           expr: |-
             sum by (namespace, site) (increase(session_audit_dropped_total{namespace="session",job="session/session"}[15m])) > 0
@@ -613,7 +613,7 @@ spec:
               In the last 15 minutes session could not send at least one audit record of the site {{ $labels.site }}. A sign-in
               whose record cannot be sent is refused with 503, so while this goes on nobody can sign in. Any other record, such as of
               a logout or a refused request, is lost: what it is about has happened.
-            runbook_url: https://github.com/truvity/session/blob/master/docs/install.md#sessionauditdropped
+            runbook_url: https://github.com/truvity/session/blob/master/docs/how-to/alerts/sessionauditdropped.md
         # A single write that took longer than the store's time limit is counted too, so one failure says nothing. When the
         # store refuses writes, every check of a session that was last written a minute ago or longer fails to write. A refused check
         # and a bearer's never write, so they are not in the share.
@@ -637,7 +637,7 @@ spec:
               callers and callers that went away not counted, have failed to write to the store. If the store refuses all writes, nobody can sign in or sign out,
               a route that needs a new token of the issuer answers 503, and people who are signed in are signed out at the idle limit
               although they are active. Until then their other requests pass.
-            runbook_url: https://github.com/truvity/session/blob/master/docs/install.md#sessionstorewritefailed
+            runbook_url: https://github.com/truvity/session/blob/master/docs/how-to/alerts/sessionstorewritefailed.md
         # 2.5 and not 2: increase() extrapolates, so 2 failures come out a little above 2.
         - alert: SessionLogoutRevocationFailed
           expr: |-
@@ -648,7 +648,7 @@ spec:
             description: >-
               More than 2 logouts of the site {{ $labels.site }} in 6 hours could not revoke the refresh token at the issuer.
               The session itself ended; the refresh token lives on at the issuer until it expires there.
-            runbook_url: https://github.com/truvity/session/blob/master/docs/install.md#sessionlogoutrevocationfailed
+            runbook_url: https://github.com/truvity/session/blob/master/docs/how-to/alerts/sessionlogoutrevocationfailed.md
         # One is enough: that person's session may go on. The series is there at 0 from the start, so increase() sees the first one.
         - alert: SessionLogoutUnfinished
           expr: |-
@@ -660,7 +660,7 @@ spec:
               In the last hour at least one sign-out of the site {{ $labels.site }}, from the issuer or a person's own, was given
               up before the sessions had ended. The person's session may go on. The ERROR line "back-channel logout: ..." or
               "person's logout: ..." says why.
-            runbook_url: https://github.com/truvity/session/blob/master/docs/install.md#sessionlogoutunfinished
+            runbook_url: https://github.com/truvity/session/blob/master/docs/how-to/alerts/sessionlogoutunfinished.md
         # Not increase(): it extrapolates, and the number of ring entries is compared with an exact one. A server counts an entry
         # at most once an hour, so 55 minutes hold each at most once, and the alert is kept over the gap. It counts a wrap at most
         # once in 15 minutes, so 55 minutes hold one wrap up to 4 times.
@@ -681,7 +681,7 @@ spec:
               A server left out items of the kind {{ $labels.kind }} of the site {{ $labels.site }}, more than expected: counted
               {{ $value }} times within an hour. A ring entry is counted once an hour, a wrap up to 4 times. The WARN line "item
               skipped" names them.
-            runbook_url: https://github.com/truvity/session/blob/master/docs/install.md#sessionitemsskipped
+            runbook_url: https://github.com/truvity/session/blob/master/docs/how-to/alerts/sessionitemsskipped.md
         - alert: SessionMoveUnfinished
           expr: |-
             max by (namespace) (session_move_unfinished{namespace="session",job="session/session"}) == 1
@@ -692,4 +692,4 @@ spec:
             description: >-
               session in {{ $labels.namespace }} has run for 3 days with keys.wraps or keys.entries not on its default. Finish
               the stages of the move.
-            runbook_url: https://github.com/truvity/session/blob/master/docs/install.md#sessionmoveunfinished
+            runbook_url: https://github.com/truvity/session/blob/master/docs/how-to/alerts/sessionmoveunfinished.md

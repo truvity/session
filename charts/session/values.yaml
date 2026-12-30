@@ -183,8 +183,8 @@ networkPolicy:
     enabled: false       # DNS plus `rules`; you list the store, the key service, the issuers and audit
     rules: []            # NetworkPolicy egress rules
 
-# Objects of the Prometheus Operator (monitoring.coreos.com/v1), whose definitions the cluster must have. docs/install.md,
-# "Monitoring", says what each alert means and what to do.
+# Objects of the Prometheus Operator (monitoring.coreos.com/v1), whose definitions the cluster must have. docs/monitoring.md
+# lists the alerts and links the page that says what to do for each.
 monitoring:
   podMonitor:
     enabled: false       # with the NetworkPolicy on, name the scraper in networkPolicy.metricsFrom
