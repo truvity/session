@@ -33,5 +33,5 @@ With the key store away, session answered 503 as it should, but its log line and
 ## Consequences
 
 - A `mint` job whose key sidecar never listens takes up to 30 seconds longer for each attempt, inside `mint.activeDeadlineSeconds`.
-- Under load from several requests, a session store that hangs while a call for a data key is running is called `key_store`.
+- Under load from several requests, a session store that hangs while a call for a data key is running, or was cancelled meanwhile, is called `key_store`.
 - The store sidecar of the `mint` pod (`store.type: socket`) is not waited for.
