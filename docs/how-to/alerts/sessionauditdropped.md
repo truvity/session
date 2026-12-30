@@ -24,7 +24,7 @@ An **audit record** is what session sends for each security event: a sign-in, a 
 
 | Trap | What it looks like |
 | --- | --- |
-| A restart forgets the count of lost records, and ends the alert without a repair | The alert is gone, records are still lost |
+| A restart forgets the count of lost records. The alert does not end at once, because the old pod's increase stays in the 15-minute window, but it can end later without a repair | The alert goes, records are still lost |
 | A server starts even when the transport is not there, so `/healthz` answers | Healthy pods, and every sign-in refused |
 | Without the wrapping key, the pseudonym in a record cannot be made | Records fail while the transport is healthy |
 | Refused requests make records without a sign-in, so a flood can overload a slow transport | Lost records at high traffic |
@@ -80,7 +80,7 @@ This step only reads.
 
 ### Step 3: Repair
 
-Correct the transport, the rights, or the writer. If the value was wrong, change it with `helm upgrade` and your values. Roll back with `helm -n NAMESPACE rollback RELEASE REVISION`, not across a change of `keys.wraps`, `keys.entries` or `keys.dataKeys`.
+Correct the transport, the rights, or the writer. If the value was wrong, change it with `helm upgrade` and [a values file that holds all current values](sessionsitebusy.md#step-3-add-room). Roll back with `helm -n NAMESPACE rollback RELEASE REVISION`, not across a change of `keys.wraps`, `keys.entries` or `keys.dataKeys`.
 
 If the transport was only slow once, there is nothing to repair. session waits about 1 second for a best-effort record and 10 seconds for a sign-in's.
 

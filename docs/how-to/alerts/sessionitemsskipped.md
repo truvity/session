@@ -11,7 +11,7 @@ The alert has a label `kind`:
 - `ring-entry`: an entry of a **ring**, the list of signing keys of one site and purpose. The alert fires above `monitoring.rules.skippedRingEntries` (0 by default).
 - `wrap`: a wrapped **data key**, which protects stored data. None is ever expected.
 
-The alert stays for an hour after it stops. A server that has just started is watched from about an hour after its start.
+The alert ends up to about 2 hours after the last item that was counted. A server that has just started is watched from about an hour after its start.
 
 An **expected** skip is a leftover of the move to proven wraps and entries, an upgrade of older installations. See [the move](../../key-rotation.md#moving-to-proven-wraps-and-entries). Any other skipped item is unexplained: someone or something may write to the store that should not.
 
@@ -64,11 +64,11 @@ Kept logs of older runs may be in your log system. This step only reads.
 | A kid you cannot explain | Treat it as a possible write to your store by someone else. Check who may write the store. If a key or a role leaked, follow [a compromise](../../key-rotation.md#a-compromise) |
 | `wrap` | Check who may write the store. Ask the people who run it what changed. See [signing keys](../../key-rotation.md) |
 
-Set the value in your values file and run `helm upgrade`. Roll back by setting the old number. Do not delete items from the store by hand.
+Set the value in [a values file that holds all current values](sessionsitebusy.md#step-3-add-room) and run `helm upgrade`. Roll back by setting the old number. Do not delete items from the store by hand.
 
 ## 5. Afterwards
 
-- The alert ends an hour after the last item above the limit.
+- The alert ends up to about 2 hours after the last counted item above the limit.
 - Note the kids and the time, also when they were expected.
 - If you lowered or raised `skippedRingEntries`, look again in a few weeks.
 

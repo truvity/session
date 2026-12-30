@@ -81,7 +81,7 @@ This step only reads.
 
 ### Step 4: Repair
 
-Correct what step 2 and 3 found, at the issuer or in the site file. To change the site file, use `helm upgrade` with your values, or update your ConfigMap and restart:
+Correct what step 2 and 3 found, at the issuer or in the site file. To change the site file, use `helm upgrade` with [a values file that holds all current values](sessionsitebusy.md#step-3-add-room), or update your ConfigMap and restart:
 
 ```sh
 kubectl -n NAMESPACE rollout restart deploy/NAME

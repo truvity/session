@@ -1,6 +1,6 @@
 # SessionMintNotSucceeding
 
-Critical, but nothing is broken yet in a running installation. The job that makes the signing keys has not succeeded for too long. With the default settings you have at least 16 hours. Repair it today. Before you leave it until morning, check in step 1 how much time is left. [Go to the steps](#4-steps).
+Critical, but nothing is broken yet in a running installation. The job that makes the signing keys has not succeeded for too long. With the default settings you have at least 16 hours only when the alert has just begun because the last success is too old. When the series is missing, or the alert is hours old, it can be much less. Repair it today. Before you leave it until morning, check in step 1 how much time is left. [Go to the steps](#4-steps).
 
 ## 1. Purpose
 
@@ -68,7 +68,7 @@ session-mint   17 * * * *   <none>     False     0        23m             41d
 | `SUSPEND` is `True` | Ask who did it. An upgrade in stages suspends it on purpose. Otherwise resume it (below) |
 | `LAST SCHEDULE` is old or `<none>` | `kubectl -n NAMESPACE describe cronjob NAME-mint` shows the events |
 | `LAST SCHEDULE` is recent | The runs fail. Go to step 3 |
-| `NotFound` | The chart's CronJob is gone. Restore it with `helm upgrade` with your values |
+| `NotFound` | The chart's CronJob is gone. Restore it with `helm upgrade`, with [a values file that holds all current values](sessionsitebusy.md#step-3-add-room) |
 | All is well, and the log of step 3 shows successful runs | The alert lacks its metric. See "Afterwards" |
 
 To resume:

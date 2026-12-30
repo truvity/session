@@ -34,7 +34,7 @@ helm get notes RELEASE -n NAMESPACE
 | A run by hand hides a broken schedule, because a Job made from the CronJob counts as its run | [SessionMintNotSucceeding](sessionmintnotsucceeding.md) ends, and comes back hours later |
 | `mint` is suspended on purpose. An upgrade in stages suspends the CronJob | `SUSPEND` is `True` in step 1. Ask who did it |
 | The alert without a fault: `maxAgeHours` is shorter than the time between two runs of `mint` | It fires at the same hours every day, and `mint` has no `failed` line |
-| A site that a server does not serve is not watched by this alert | [SessionSiteNotServed](sessionsitenotserved.md) fires, and this one does not |
+| A site that any one replica does not serve is not watched by this alert, on any replica | [SessionSiteNotServed](sessionsitenotserved.md) fires, and this one does not |
 
 ## 4. Steps
 
@@ -144,7 +144,7 @@ This step only reads, so there is nothing to roll back.
 
 - The alert ends by itself after a server has read the new pair. If it still fires after 15 minutes, do step 4 again.
 - See the next scheduled run succeed. By default `mint` runs at minute 17 of every hour. Without this check, a broken schedule comes back later.
-- If the alert fired without a fault, set `monitoring.rules.mint.maxAgeHours` to more than the time between two runs of `mint`.
+- If the alert fired without a fault, set `monitoring.rules.mint.maxAgeHours` to more than the time between two runs of `mint`. This matters also with `monitoring.rules.mint.enabled: false`, because this alert uses the value.
 - If the pairs had ended before the repair, sign-ins failed from midnight UTC until the new pair. Say so in your incident report.
 - Related: [SessionMintNotSucceeding](sessionmintnotsucceeding.md), [SessionSiteNotServed](sessionsitenotserved.md), [SessionSignInFailing](sessionsigninfailing.md).
 

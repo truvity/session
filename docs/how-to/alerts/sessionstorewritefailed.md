@@ -11,8 +11,10 @@ The **store** keeps sessions: DynamoDB, PostgreSQL, or a driver over a socket (`
 When every write is refused:
 
 - Nobody can sign in. A person's logout answers 503 and does not end the session.
-- A route with `mode: exchange` answers 503 (reason `exchange`) once its cached token ends. So does `refresh_every_route` (reason `refresh`).
-- People are signed out at the `idle` limit. Until then their other requests pass, and so do public routes.
+- Logouts that the issuer sends fail too. session tries for 2 minutes and then gives up, so a person disabled at the issuer can stay signed in.
+- A route with `mode: exchange` answers 503 (reason `exchange`) once its cached token ends.
+- With `refresh_every_route`, every route with a session answers 503 (reason `refresh`) once the sign-in token is due.
+- People are signed out at the `idle` limit. Until then their other requests pass, unless the line above applies, and public routes pass.
 
 ## 2. Preconditions
 
@@ -26,7 +28,8 @@ When every write is refused:
 | Trap | What it looks like |
 | --- | --- |
 | The alert can end without a repair, when the last session ended and no check writes | Quiet, but sign-in fails |
-| It needs 3 failures in 10 minutes, and sites mostly of public routes never reach that | No alert although writes fail |
+| It needs 3 failures in 10 minutes | A quiet site gets no alert although writes fail |
+| It stays silent when more than about 98% of the checks are of public routes, which write nothing | No alert on a busy public site |
 | A single write slower than `storeTimeout` counts as a failure | A few failures at a busy store |
 | A restart does not make the store accept writes | Nothing better |
 

@@ -6,7 +6,7 @@ Critical. Part or all of a site's requests are answered 503, so people cannot us
 
 At the end, checks of the site are answered again. A **check** is the question that your proxy asks session for each request.
 
-The alert says that more than `monitoring.rules.unavailablePercent` (1 by default) of the site's checks are answered 503. It counts over 5 minutes, or over 20 minutes for a site with few requests. Checks whose caller went away (`reason="gone"`) are not counted.
+The alert says that more than `monitoring.rules.unavailablePercent` (1 by default) of the site's checks are answered 503. It counts over 5 minutes, or over 20 minutes for a site with few requests. Checks whose caller went away (`reason="gone"`) are not counted. On a quiet site the alert is sure only from about one failing check in 6 minutes.
 
 ## 2. Preconditions
 
@@ -85,7 +85,7 @@ session could not exchange the sign-in token for an API token. Possible causes a
 curl -sS -o /dev/null -w '%{http_code}\n' ISSUER/.well-known/openid-configuration
 ```
 
-`ISSUER` is the site file's `issuer`. Expect `200`. Your machine's network path is not the pod's: also look at the egress rules. If the store fails on writes, see [SessionStoreWriteFailed](sessionstorewritefailed.md). If the issuer refuses the client, see [SessionIssuerRefusesClient](sessionissuerrefusesclient.md). A refusal of one person is a 403, not this alert.
+`ISSUER` is the site file's `issuer`. Expect `200`. Your machine's network path is not the pod's: also look at the egress rules. If the store fails on writes, see [SessionStoreWriteFailed](sessionstorewritefailed.md). If the issuer refuses the client, see [SessionIssuerRefusesClient](sessionissuerrefusesclient.md). A refusal of one person is a 403, not this alert. Without `session.refresh_every_route`, a refresh before an exchange that the issuer refuses, other than with `invalid_grant`, also shows as `exchange`.
 
 #### refresh
 
@@ -97,7 +97,13 @@ session cannot read the issuer's keys to verify a bearer token. Check that the i
 
 #### policy
 
-The site's policy document cannot be evaluated. Look for WARN lines with the message `policy document` in the server logs. Their `error` field says why a new document was not taken. Restore the previous document.
+The policy document in force cannot be evaluated for a request. A WARN line `policy document` is not the cause: it is a document that was not taken, and the old one stays in force. Find the last line that was applied:
+
+```sh
+kubectl -n NAMESPACE logs -l app.kubernetes.io/instance=RELEASE,app.kubernetes.io/component=server --tail=-1 --prefix | grep '"msg":"policy document"' | grep '"result":"applied"'
+```
+
+Its `digest` names the document in force. Publish the document that was in force before it again.
 
 ### Step 3: Undo a recent change
 
@@ -108,7 +114,7 @@ helm -n NAMESPACE history RELEASE
 helm -n NAMESPACE rollback RELEASE REVISION
 ```
 
-Do not roll back across a change of `keys.wraps`, `keys.entries` or `keys.dataKeys`: see [signing keys](../../key-rotation.md). Roll forward again with `helm upgrade` if the rollback does not help.
+Do not roll back across a change of `keys.wraps`, `keys.entries` or `keys.dataKeys`: see [signing keys](../../key-rotation.md). Roll forward again with `helm upgrade` if the rollback does not help, with [a values file that holds all current values](sessionsitebusy.md#step-3-add-room).
 
 ## 5. Afterwards
 

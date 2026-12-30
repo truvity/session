@@ -66,7 +66,7 @@ This step only reads.
 
 ### Step 3: Repair
 
-Change the issuer's setting, or the egress rule, that step 1 pointed to. If you raise `exchangeTimeout`, change it in your values and run `helm upgrade`. The proxy's check timeout must stay longer (see [Envoy](../../install.md#envoy)).
+Change the issuer's setting, or the egress rule, that step 1 pointed to. If you raise `exchangeTimeout`, change it in [a values file that holds all current values](sessionsitebusy.md#step-3-add-room) and run `helm upgrade`. The proxy's check timeout must stay longer (see [Envoy](../../install.md#envoy)).
 
 Roll back the same way: restore the earlier value, or `helm -n NAMESPACE rollback RELEASE REVISION`, not across a change of `keys.wraps`, `keys.entries` or `keys.dataKeys`.
 
