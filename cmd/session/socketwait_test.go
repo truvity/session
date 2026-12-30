@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,6 +69,42 @@ func TestMintWaitsForTheKeyDriversSocket(t *testing.T) {
 	}
 	if len(minted(out)) == 0 {
 		t.Fatalf("nothing was minted:\n%s", out)
+	}
+}
+
+// The wait warns when its own time ran out, and not when the process is told to stop during it: that returns at once.
+func TestTheSocketWaitWarnsOnlyWhenItsTimeRanOut(t *testing.T) {
+	const warning = "does not listen on its socket"
+	sock := filepath.Join(shortDir(t), "key.sock")
+	var log bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	waitForKeySocket(context.Background(), sock, 200*time.Millisecond)
+	if !strings.Contains(log.String(), warning) {
+		t.Fatalf("no warning after the wait's own time:\n%s", log.String())
+	}
+
+	for name, after := range map[string]time.Duration{"stopped during the wait": 200 * time.Millisecond, "stopped before it": 0} {
+		t.Run(name, func(t *testing.T) {
+			log.Reset()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if after == 0 {
+				cancel()
+			} else {
+				defer time.AfterFunc(after, cancel).Stop()
+			}
+			began := time.Now()
+			waitForKeySocket(ctx, sock, time.Minute)
+			if took := time.Since(began); took > 20*time.Second {
+				t.Fatalf("the wait went on for %s after the stop", took)
+			}
+			if strings.Contains(log.String(), warning) {
+				t.Fatalf("a stop was reported as a driver that does not listen:\n%s", log.String())
+			}
+		})
 	}
 }
 
