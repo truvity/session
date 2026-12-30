@@ -42,7 +42,7 @@ just build-lambda 1.2.3                  # dist/lambda/{arm64,amd64}/session.zip
 just build-lambda-config path/to/dir     # dist/lambda/config.zip: the site file, the policy document, any error page
 ```
 
-No release publishes them yet: a deployment builds them from the tag it runs.
+A [release](https://github.com/truvity/session/releases) has `session.zip` for each architecture, as `session-lambda_<version>_linux_<arch>.zip`. The other two are not in a release: build them from the tag you run.
 
 | Zip | What is in it | Function |
 | --- | --- | --- |
@@ -61,7 +61,7 @@ A site file or policy document may instead come from AWS AppConfig: give `--sour
 | Store | `--dynamodb-table` |
 | Keys | `--root-key awskms` and `--key wrapping=awskms`: both on KMS. A software key would live in one execution environment only |
 | Audit | `--audit-sqs` with a FIFO queue: a function has no spool sidecar |
-| Sites | One ([0039](decisions/0039-several-sites-as-tenants-of-one-installation.md), D8) |
+| Sites | One ([0039](decisions/0039-several-sites-as-tenants-of-one-installation.md)) |
 | Architecture | `arm64` or `amd64`, the same as the zip |
 
 Behind the API (the HTTP API is the default, [0030](decisions/0030-lambda-handlers-step-5-choices.md)):

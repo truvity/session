@@ -1,6 +1,6 @@
 # Sites in an installation: adding, moving and offboarding
 
-For operators of a deployment. How an installation that serves several sites as tenants is run: how a site file is delivered, how a site is added, promoted to an installation of its own, offboarded, and how an installation deployed before several sites moves to the layout. The reasoning is in decision record [0039](decisions/0039-several-sites-as-tenants-of-one-installation.md) (D9 and D11 are the procedures below); the flags are in [design.md](design.md#several-sites-in-one-installation); the signing keys are in [key-rotation.md](key-rotation.md).
+For operators of a deployment. How an installation that serves several sites as tenants is run: how a site file is delivered, how a site is added, promoted to an installation of its own, offboarded, and how an installation deployed before several sites moves to the layout. The reasoning is in decision record [0039](decisions/0039-several-sites-as-tenants-of-one-installation.md); the flags are in [design.md](design.md#several-sites-in-one-installation); the signing keys are in [key-rotation.md](key-rotation.md).
 
 An installation is one `session serve` and its replicas, one table, one wrapping key and one role. It serves the sites that `--site NAME` names, each behind its own host. Everything a site keeps is under `<site>/` in the store and under the seal scope `<site>`; that is what makes a site one prefix to move, copy or delete.
 
@@ -34,7 +34,7 @@ Nothing session loads is signed ([0051](decisions/0051-no-configuration-is-signe
 
 ## Moving an installation deployed before several sites
 
-An installation that was deployed with one site and no `--site` moves to the layout of 0039 (D11) at the release that builds it, **with no data carried over**.
+An installation that was deployed with one site and no `--site` moves to the layout of [0039](decisions/0039-several-sites-as-tenants-of-one-installation.md) with v0.3.0 or later, **with no data carried over**.
 
 - Nothing to do in KMS for the wrapping key and an anchor key: with the default prefix, `--installation` defaulting to the site's name and the aliases `alias/session/<site>/<slot>`, every key is found under today's alias. A deployment that sets `--kms-alias-prefix` names `alias/X/<site>/<slot>` instead of `alias/X/<slot>`: make the aliases, or name the keys with `--key SITE/SLOT=awskms:KEY`. The root (`--root-installation`, `--root-key`) is needed in either shape.
 - The live sessions end once, because the new store keys and the seal scope have nothing in them: people sign in again. Sessions live 8 hours at most.
@@ -58,7 +58,7 @@ A site leaves an installation when its contract ends, or when it is promoted to 
 **The command.** `session site erase` takes the flags of `session serve` of the installation **after** the site left it (the same `--dynamodb-table` or `--store-socket`, `--installation`, `--key wrapping=...`, `--key-dir`, `--wraps` and `--entries` when the installation sets them, audit switch and `--site` for the sites that stay), and `--erase-site NAME`. It runs where the service runs, with its role, so it needs no new right.
 
 ```text
-session site erase --erase-site docs --installation vendor --site wiki \
+session site erase --erase-site docs --installation example --site wiki \
   --dynamodb-table sessions --key wrapping=awskms --audit-nats ...
 ```
 
@@ -90,9 +90,9 @@ Run it again with `--confirm docs` to erase. It then needs the wrapping key and 
 
 ## Promoting a site to an installation of its own
 
-A site is promoted when it needs a boundary one installation cannot give (its own wrapping key, role, table, account or audit tenant), when its load or failures would hurt its siblings, or when it runs on another shape; nothing else promotes it (0039, D9). The demotion of a site into a shared installation is the same procedure the other way.
+A site is promoted when it needs a boundary one installation cannot give (its own wrapping key, role, table, account or audit tenant), when its load or failures would hurt its siblings, or when it runs on another shape; nothing else promotes it ([0039](decisions/0039-several-sites-as-tenants-of-one-installation.md)). The demotion of a site into a shared installation is the same procedure the other way.
 
-1. **Make the new installation**: its table, its wrapping key and its role, with the site's file and policy document. Give it the installation's root (its own, or the old one if the key policy allows the new role and `--root-installation`; the pairs are wrapped under the root and its context, so a new root cannot open the old pairs: run `session mint` for the new installation) and, for an anchor site, grant the new role on the site's **existing** anchor key: its alias is the site's, so the kid stays and no issuer changes. A move to another AWS account needs a new anchor key: an issuer that holds keys inline (sluis v1) needs it registered first ([0038](decisions/0038-signing-key-rotation-on-the-token-blocks-ring.md), R5 A); Keycloak reads the new ring's keys from the JWKS URL. Start it with the site, and check `session_site_up` there before the route moves.
+1. **Make the new installation**: its table, its wrapping key and its role, with the site's file and policy document. Give it the installation's root (its own, or the old one if the key policy allows the new role and `--root-installation`; the pairs are wrapped under the root and its context, so a new root cannot open the old pairs: run `session mint` for the new installation) and, for an anchor site, grant the new role on the site's **existing** anchor key: its alias is the site's, so the kid stays and no issuer changes. A move to another AWS account needs a new anchor key: an issuer that holds keys inline (sluis v1) needs it registered first ([0038](decisions/0038-signing-key-rotation-on-the-token-blocks-ring.md)); Keycloak reads the new ring's keys from the JWKS URL. Start it with the site, and check `session_site_up` there before the route moves.
 2. **Move the site's route** from the old installation's session to the new one, at the Gateway. The site's sessions end, because their data keys are bound to the old installation: people sign in again. The new store has its own rings, so the old installation's signing pairs are no longer published: an issuer must read the key set again before it accepts the new client assertion.
 3. **Offboard it from the old installation**: restart the old installation without the site's `--site`, then run `session site erase` there ([above](#offboarding-a-site)): the dry run first, then `--confirm`. Do not remove an anchor key: the new installation uses it.
 

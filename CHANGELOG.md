@@ -1,7 +1,7 @@
 # Changelog
 
-What changed in session, newest first. Each entry names the pull request's step of the
-[plan](docs/design.md#16-status-and-next-steps).
+What changed in session, newest first. What is built and what is not is in the
+[design](docs/design.md#16-status-and-next-steps).
 
 ## v0.12.0 - 2026-12-30
 
@@ -170,7 +170,7 @@ Not breaking for a deployment: the flags, the keys, the store layout, the wire a
 ### Upgrade (breaking): wrapped signing rings, `session mint` and the root
 
 - **A new KMS key and two roles.** The deployment makes the installation's root (symmetric, `alias/<prefix>/<installation>/root`, or named by `--root-key awskms:KEY`) with a key policy that gives the role of `session mint` `kms:GenerateDataKeyPairWithoutPlaintext` and the role of `session serve`, `authorizer` and `ring` `kms:Decrypt`, each only under the encryption context of exactly five fields: `domain` (`token`), `installation`, `scope` (the site's name), `purpose` (`client-assertion` or `identity-header`) and `generation`.
-- **`--root-installation` (new, required).** The `installation` of that context is the string the operator gives, used verbatim, in the form `<env>/<vendor>-session-<customer>` (for example `devel/shared-session-internal`), and it must equal what the platform's key policy pins. It has no default and is never derived from `--installation` or a site. `serve`, `mint`, `authorizer` and `ring` refuse to start without it and without `--root-key`.
+- **`--root-installation` (new, required).** The `installation` of that context is the string the operator gives, used verbatim, in the form `<env>/<vendor>-session-<customer>` (for example `test/example-session-acme`), and it must equal what the root's key policy pins. It has no default and is never derived from `--installation` or a site. `serve`, `mint`, `authorizer` and `ring` refuse to start without it and without `--root-key`.
 - **`session mint` (new).** One pass that makes the generations that are missing and exits 0 (idempotent; a run with nothing to make calls no KMS key). Run it by a scheduler **every hour** (it must run at least every 22 hours 45 minutes), as a workload of its own. Flags: those of `serve` for the site, the installation, the store, the source and the root; the listener and audit flags are accepted and ignored. It prints and logs one line for each pair made. It writes no audit record (the minter holds no pseudonym key).
 - **`session mint` makes one attempt for each ring that is due and never retries in a run** (its KMS client's own retries are off). A ring that fails is reported (`failed site=... purpose=... generation=... request_id=...`, and at ERROR in the log), the other rings go on, and the exit status is non-zero. Each pair made is logged at INFO with its generation, purpose, site and the KMS request id of the call (`request_id`, which joins CloudTrail one to one; `unavailable` for a root on a key driver over a socket, whose KMS client session cannot see).
 - **`session serve` does not start when a ring has no active generation:** it exits non-zero and names the site and purpose and says to run `session mint` first. It logs at ERROR, with the site, purpose and generation, each Decrypt of the root that the root refuses (an invalid ciphertext, an access denial).
@@ -406,7 +406,7 @@ atoom 0.12.0 under every module and the audit catalogue's record accepted (0036,
 
 ## v0.1.0 - 2026-11-27
 
-The first release: the version the first site runs. The demo site on devel (`session-demo.devel.truvity.xyz`, issuer Keycloak's `staff-truvity`) passes the remote conformance suite (`just test-remote`), which was the tag's done-line ([0025](docs/decisions/0025-first-version-for-the-first-sites.md), [0028](docs/decisions/0028-the-image.md), owner D80 A). The image is `ghcr.io/truvity/session:0.1.0`.
+The first release. The remote conformance suite (`just test-remote`) passes against a deployed test site with Keycloak as the issuer ([0025](docs/decisions/0025-first-version-for-the-first-sites.md), [0028](docs/decisions/0028-the-image.md)). The image is `ghcr.io/truvity/session:0.1.0`.
 
 ### The claim `idp`
 
