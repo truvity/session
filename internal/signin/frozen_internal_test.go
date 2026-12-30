@@ -92,6 +92,11 @@ func TestTheIssuersKeysAgeWhileTheProcessStandsStill(t *testing.T) {
 	if _, fresh := k.cached(); fresh {
 		t.Fatal("keys of a time ahead of the clock are trusted")
 	}
+	// Nor does the last fetch, now ahead of the clock, hold the next one.
+	if _, err := k.refresh(context.Background()); err != nil || fetches.Load() != 3 {
+		t.Fatalf("after a step back: %v, %d fetch(es)", err, fetches.Load())
+	}
+	clock.t = start.Add(-2 * time.Hour)
 	srv.Close()
 	if keys, err := k.refresh(context.Background()); !errors.Is(err, core.ErrBearerUnavailable) {
 		t.Fatalf("with the issuer away: %d key(s), %v", len(keys), err)
