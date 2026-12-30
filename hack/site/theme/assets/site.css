@@ -1,0 +1,13 @@
+/* The website's own rules, on top of the theme (mkdocs.yaml). */
+
+/* A diagram is drawn at its natural size and scrolls sideways where the page is narrower. */
+.diagram { overflow-x: auto; margin: 1em 0; padding: .6rem; border: .05rem solid var(--md-default-fg-color--lightest); border-radius: .2rem; }
+.diagram svg { display: block; max-width: none !important; height: auto; margin: 0 auto; }
+.diagram-failed { white-space: pre; font-family: var(--md-code-font-family); font-size: .7rem; }
+
+/* The three cards of the start page stand side by side where there is room. */
+.md-typeset .grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
+
+/* A long word in a table, such as a flag or a path, breaks before the table grows past a phone. */
+.md-typeset table:not([class]) td code { overflow-wrap: anywhere; }
+.md-typeset table:not([class]) td { min-width: 6rem; }

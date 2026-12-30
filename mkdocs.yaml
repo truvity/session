@@ -1,0 +1,124 @@
+# The website of session, built from docs/. The pages are plain Markdown that reads the same on GitHub; this file adds the
+# navigation, the search and the look. `just site` builds it, `just site-serve` shows it on your machine (hack/site.sh), and
+# .github/workflows/site.yaml builds it for every pull request and puts master's online.
+#
+# A new page: put it in docs/, and add its line to docs/.nav.yaml. The build fails on a page that has no place there.
+site_name: session
+site_url: https://truvity.github.io/session/
+site_description: session signs people in to the websites behind your gateway, and keeps their tokens on the server
+repo_url: https://github.com/truvity/session
+repo_name: truvity/session
+edit_uri: edit/master/docs/
+docs_dir: docs
+strict: true
+
+# Findings of finished experiments and superseded records. They stay in git, and a link to one goes there.
+exclude_docs: |
+  /archive/
+  /decisions/archive/
+  /spike-*.md
+
+# Strict: each of these fails the build.
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
+
+theme:
+  name: material
+  custom_dir: hack/site/theme
+  font: false # the reader's own fonts, not a font server's
+  favicon: assets/favicon.svg
+  icon:
+    logo: material/login-variant
+    repo: fontawesome/brands/git-alt
+  palette:
+    - media: "(prefers-color-scheme)"
+      toggle:
+        icon: material/brightness-auto
+        name: Switch to light mode
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: Switch to the system setting
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.indexes
+    - navigation.footer
+    - navigation.top
+    - toc.follow
+    - content.code.copy
+    - content.action.edit
+    - content.action.view
+    - search.suggest
+    - search.highlight
+
+plugins:
+  - search
+  - awesome-nav:
+      filename: .nav.yaml
+
+hooks:
+  - hack/site/hooks.py
+
+watch:
+  - CHANGELOG.md
+  - hack/site
+
+extra_css:
+  - assets/site.css
+
+extra_javascript:
+  - assets/diagrams.js
+
+extra:
+  # Whether the word atoom on the start page is a link to atoom_url. Off unless SITE_ATOOM_LINK is "true" when the site is built;
+  # the workflow takes it from the repository variable of the same name. The start page is the only place that has the link, and
+  # while this is off the build fails on any link to that address (hack/site/hooks.py).
+  atoom_link: !ENV [SITE_ATOOM_LINK, false]
+  atoom_url: https://atoom.id
+  # What a search engine shows under a page's title. A page that is not here gets its first sentences.
+  descriptions:
+    README.md: session signs people in to the websites behind your gateway (Envoy, nginx or AWS API Gateway) and keeps their tokens on the server.
+    install.md: What an installation of session needs, the first start, the Helm chart, and the settings of Envoy, Envoy Gateway and nginx.
+    lambda.md: The packaging of session for AWS Lambda behind an API Gateway, its settings, and what is not proven there yet.
+    one-machine.md: session as a systemd service on one Linux machine, with PostgreSQL on the same machine and nginx or Envoy in front.
+    sites.md: How one installation of session serves several sites, and how a site is added, moved and offboarded.
+    policy.md: Who may reach a route, decided by a Cedar policy, what a decision reads and how the policy document is loaded.
+    apps.md: What an app behind session gets, what its front end calls, and how its back end verifies the signed identity header.
+    agents.md: How AI agents, MCP clients and robots call a site behind session with an access token of your issuer.
+    key-rotation.md: The root key, the signing pairs made for every day, how a key is revoked, and the move from earlier releases.
+    migrating-from-envoy-gateway-oidc.md: Moving a site from Envoy Gateway's OIDC filter to session with a generator, field by field, and going back.
+    replacing-oauth2-proxy.md: What session does in place of each oauth2-proxy feature, what it does not do, and the order of the move.
+    design.md: How session works, from sign-in, tokens for each API and logout to keys, sites and the threat model.
+    decisions/README.md: Every design decision of session, one record for each subject, with the reasons and the roads not taken.
+    changelog.md: What changed in each release of session, newest first, and what a deployment must change.
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - footnotes
+  - tables
+  - toc:
+      permalink: true
+      # GitHub's heading ids, so that a link to a heading works in both places.
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds:
+          case: lower
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
+  - pymdownx.superfences:
+      custom_fences:
+        # Not the class "mermaid": the theme would fetch Mermaid from another host for it. assets/diagrams.js draws these.
+        - name: mermaid
+          class: diagram-source
+          format: !!python/name:pymdownx.superfences.fence_code_format
