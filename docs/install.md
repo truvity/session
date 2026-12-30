@@ -161,6 +161,8 @@ extraEnv: [{name: AWS_REGION, value: eu-example-1}]
 - A pod gets its role when it starts: pods that were there before the associations need a `kubectl rollout restart`. A new alias can take KMS up to five minutes to honour in a policy, and until then the calls are refused.
 - **The key policy.** Without `aws.keys.root.policy` a key gets KMS's default policy: the account's IAM decides, and the two roles' own policies are enough. A key with a stricter policy, made here or elsewhere, must itself allow the two roles the calls of [key-rotation.md](key-rotation.md#what-the-deployment-provides). To take a policy back, write KMS's default policy out: ACK ignores a policy that was emptied and leaves the last one in force.
 - **Several installations may share a pair of keys.** The encryption context separates them on the root. Nothing separates them on the wrapping key. The chart `session` finds the wrapping key by its alias alone, so a shared one needs one more alias for each installation, `alias/session/<installation>/wrapping`. The root can be named instead: `keys.root.key`.
+- **Try the chart without a key.** The roles always name a root. For a trial that shall reach no key, name one that does not exist (`aws.keys.root.key: 00000000-0000-0000-0000-000000000000`) and set `aws.keys.wrapping.enabled: false`: IAM does not check it, and the roles then open nothing.
+- An admission policy of your cluster may ask for a prefix in the names of the objects, also in an association's `roleRef`: `fullnameOverride` sets it for all of them. Set it before the first install, because a new name makes new objects.
 - The roles do not cover an anchor client assertion (`--anchor-client-assertion`) or a site file in AppConfig: add a policy with `aws.roles.server.policyArns` and `aws.roles.minter.policyArns`. **Never give one role a policy that has the other one's call on the root.**
 
 ### Without AWS: PostgreSQL
@@ -211,7 +213,7 @@ To remove them by hand, for good:
 | What | How |
 | --- | --- |
 | The PostgreSQL cluster | `kubectl -n session delete cluster.postgresql.cnpg.io/session-infra-db`: this deletes its volumes too |
-| The table | Delete the `Table` object, which leaves the table in AWS (ACK's `deletion-policy: retain`). Then `aws dynamodb update-table --table-name session --no-deletion-protection-enabled` and `aws dynamodb delete-table --table-name session` |
+| The table | Delete the `Table` object, which leaves the table in AWS (ACK's `deletion-policy: retain`). Then `aws dynamodb update-table --table-name session --no-deletion-protection-enabled` and `aws dynamodb delete-table --table-name session`. Or let ACK delete it, before you delete the object: turn `store.dynamodb.deletionProtection` off with an upgrade while the chart is still installed, uninstall, then `kubectl -n session annotate tables.dynamodb.services.k8s.aws/session-infra services.k8s.aws/deletion-policy=delete --overwrite`, and delete the `Table` object: the table goes with it |
 | A key | Delete the `Alias` and `Key` objects, which leaves both in AWS. Then `aws kms delete-alias` and `aws kms schedule-key-deletion` (7 to 30 days). Without the root no signing pair opens; without the wrapping key no session does |
 
 To take over what exists in AWS:
