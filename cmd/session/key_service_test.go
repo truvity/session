@@ -67,9 +67,17 @@ func TestSessionWithItsRootAtAKeyService(t *testing.T) {
 		{"one bad value in a gathered open", keyServiceOneBadValue},
 		{"the calls of a cold start of serve, 1 site", func(t *testing.T) { keyServiceColdStart(t, "docs") }},
 		{"the calls of a cold start of serve, 3 sites", func(t *testing.T) { keyServiceColdStart(t, "docs", "wiki", "blog") }},
-		// The limit is lowered, so that the test is quick: 18 and 36 calls against 8 and 24 in a few seconds.
-		{"a start over the limit of calls waits", func(t *testing.T) { startsOverTheLimit(t, 1, 3, 8, 3*time.Second) }},
-		{"two pods that start together over the limit wait", func(t *testing.T) { startsOverTheLimit(t, 2, 3, 24, 5*time.Second) }},
+		{"a refused call does not count", keyServiceRefusedDoesNotCount},
+		// The limit is lowered, so that the test is quick: 18 and 36 calls against 8, 24 and 12 in a few seconds. A service that
+		// names a time is waited for by the program; one that names none is left to session's own pauses once the window is longer
+		// than a call of the start (keyCallTimeout).
+		{"a start over the limit of calls waits", func(t *testing.T) { startsOverTheLimit(t, 1, 3, 8, 3*time.Second, true) }},
+		{"two pods that start together over the limit wait", func(t *testing.T) { startsOverTheLimit(t, 2, 3, 24, 5*time.Second, true) }},
+		{"a start over a limit that names no time waits", func(t *testing.T) { startsOverTheLimit(t, 1, 3, 12, 12*time.Second, false) }},
+		{"a mint over a limit that names a time finishes", func(t *testing.T) { mintOverTheLimit(t, 4, 12, 5*time.Second, 0, true) }},
+		{"a mint over a limit that names no time is repaired by the next run", func(t *testing.T) {
+			mintOverTheLimit(t, 4, 12, 25*time.Second, 0, false)
+		}},
 		{"the real limit of calls", keyServiceRealLimit},
 	} {
 		t.Run(c.name, c.run)
@@ -714,12 +722,8 @@ func keyServiceColdStart(t *testing.T, sites ...string) {
 
 // startsOverTheLimit is the start of the pods of an installation together, each a program and a `session serve`, under the one
 // identity of the server, against a service that allows rate calls in per. The first pods of a day: no entry of a ring has a proof.
-func startsOverTheLimit(t *testing.T, pods, sites, rate int, per time.Duration) {
-	names := make([]string, sites)
-	for i := range names {
-		names[i] = fmt.Sprintf("site%d", i)
-	}
-	s := newKeyStand(t, names...)
+func startsOverTheLimit(t *testing.T, pods, sites, rate int, per time.Duration, retryAfter bool) {
+	s := newKeyStand(t, siteNames(sites)...)
 	// The wrapping key of the pods is one, and is made before they start.
 	keys, err := atoomx.OpenKeys(atoomx.KeyOptions{Slots: sealer.KeySlots("vendor"), StateDir: s.keyDir})
 	if err != nil {
@@ -731,7 +735,7 @@ func startsOverTheLimit(t *testing.T, pods, sites, rate int, per time.Duration) 
 	}
 	keys.Stop()
 	s.minted()
-	s.service.limit(rate, per)
+	s.service.limit(rate, per, retryAfter)
 	s.service.forget()
 	flags := make([]serveFlags, pods)
 	for i := range flags {
@@ -760,8 +764,9 @@ func startsOverTheLimit(t *testing.T, pods, sites, rate int, per time.Duration) 
 	for _, w := range waits {
 		pauses = append(pauses, w.attrs["pause"])
 	}
-	t.Logf("LIMIT %d pod(s), %d site(s), %d calls in %s: started after %v; %d calls reached the service, %d refused over the limit; "+
-		"%d pauses of session %v; errors %v", pods, sites, rate, per, took, len(calls), limited, len(waits), pauses, errors.Join(errs...))
+	t.Logf("LIMIT %d pod(s), %d site(s), %d calls in %s, a time named %t: started after %v; %d calls taken by the service, %d refused over "+
+		"the limit; %d pauses of session %v; errors %v", pods, sites, rate, per, retryAfter, took, len(calls), limited, len(waits), pauses,
+		errors.Join(errs...))
 	for i := range pods {
 		if apps[i] != nil {
 			t.Cleanup(apps[i].close)
@@ -782,9 +787,111 @@ func keyServiceRealLimit(t *testing.T) {
 	if os.Getenv("SESSION_TEST_KEY_SERVICE_LIMIT") != "real" {
 		t.Skip("set SESSION_TEST_KEY_SERVICE_LIMIT=real")
 	}
-	for _, c := range []struct{ pods, sites int }{{2, 3}, {1, 10}, {2, 6}} {
-		t.Run(fmt.Sprintf("%d pods %d sites", c.pods, c.sites), func(t *testing.T) {
-			startsOverTheLimit(t, c.pods, c.sites, serviceRate, time.Minute)
-		})
+	for _, named := range []bool{false, true} {
+		form := map[bool]string{false: "no time named", true: "a time named"}[named]
+		for _, c := range []struct{ pods, sites int }{{2, 3}, {1, 10}, {2, 6}} {
+			t.Run(fmt.Sprintf("%s, %d pods %d sites", form, c.pods, c.sites), func(t *testing.T) {
+				startsOverTheLimit(t, c.pods, c.sites, serviceRate, time.Minute, named)
+			})
+		}
+		// The mint of 10 sites alone is under 60 calls, so 50 of the minute are taken before it begins.
+		t.Run(form+", mint of 10 sites", func(t *testing.T) { mintOverTheLimit(t, 10, serviceRate, time.Minute, 50, named) })
+	}
+}
+
+func siteNames(n int) []string {
+	names := make([]string, n)
+	for i := range names {
+		names[i] = fmt.Sprintf("site%d", i)
+	}
+	return names
+}
+
+// keyServiceRefusedDoesNotCount holds the stand-in to the limit of a service: a refused call takes none of the rate, and the
+// refusal names a time only when the stand-in is told to.
+func keyServiceRefusedDoesNotCount(t *testing.T) {
+	s := newKeyStand(t)
+	client := s.service.client("server-token")
+	ask := func() error {
+		_, err := client.Capabilities(t.Context(), connect.NewRequest(&sealv1alpha1.CapabilitiesRequest{}))
+		return err
+	}
+	for _, named := range []bool{false, true} {
+		s.service.limit(2, 2*time.Second, named)
+		began := time.Now()
+		for i := range 8 {
+			err := ask()
+			switch {
+			case i < 2 && err != nil:
+				t.Fatalf("call %d: %v", i, err)
+			case i >= 2:
+				var refused *connect.Error
+				reason, _ := refusal.Reason(err)
+				if !errors.As(err, &refused) || refused.Code() != connect.CodeResourceExhausted || reason != "rate" {
+					t.Fatalf("call %d: %v", i, err)
+				}
+				if got := refused.Meta().Get("Retry-After"); got != map[bool]string{false: "", true: "2"}[named] {
+					t.Errorf("Retry-After %q, a time named %t", got, named)
+				}
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		// Both slots are free when the two calls that were taken leave the window, whatever was refused after them.
+		time.Sleep(time.Until(began.Add(2*time.Second + 100*time.Millisecond)))
+		if err := errors.Join(ask(), ask()); err != nil {
+			t.Errorf("after the window: %v", err)
+		}
+	}
+}
+
+// mintOverTheLimit is one run of `session mint` for the sites against a service that allows rate calls in per, of which used are
+// taken when the run begins, and, when a ring failed, a next run with the whole rate, as the next run of the scheduler has.
+func mintOverTheLimit(t *testing.T, sites, rate int, per time.Duration, used int, retryAfter bool) {
+	s := newKeyStand(t, siteNames(sites)...)
+	s.service.limit(rate, per, retryAfter)
+	p := s.start("mint")
+	program := len(s.service.seen("minter"))
+	minter := s.service.client("minter-token")
+	for range used {
+		if _, err := minter.Capabilities(t.Context(), connect.NewRequest(&sealv1alpha1.CapabilitiesRequest{})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.service.forget()
+	run := func(name string) error {
+		began := time.Now()
+		out, err := s.mint(p.socket)
+		var made, failed int
+		for _, line := range strings.Split(out, "\n") {
+			switch {
+			case strings.HasPrefix(line, "minted "):
+				made++
+			case strings.HasPrefix(line, "failed "):
+				failed++
+			}
+		}
+		_, limited := s.service.limits()
+		t.Logf("MINT %s run, %d site(s), %d calls in %s (%d used before, %d of them the program's check), a time named %t: %s; %d pairs "+
+			"made, %d rings failed; %d calls taken by the service, %d refused over the limit", name, sites, rate, per, used+program, program,
+			retryAfter, time.Since(began).Round(100*time.Millisecond), made, failed, len(s.service.seen("minter")), limited)
+		return err
+	}
+	err := run("first")
+	switch {
+	case retryAfter && err != nil:
+		t.Errorf("the run with a time named: %v", err)
+	case !retryAfter && err == nil:
+		if _, limited := s.service.limits(); limited > 0 {
+			t.Log("the run finished although calls were refused")
+		}
+	}
+	if err != nil {
+		// limit forgets the calls of the window: the next run of the scheduler is long after it.
+		s.service.limit(rate, per, retryAfter)
+		s.service.forget()
+		used, program = 0, 0
+		if err := run("next"); err != nil {
+			t.Errorf("the next run: %v", err)
+		}
 	}
 }
