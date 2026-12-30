@@ -22,12 +22,13 @@ Every step is still tried. The flag accepts only the step `dumpable`, only with 
 
 - **The function carries only the extensions `session` itself names.** That is one: the Lambda Web Adapter 1.1.0, in the sign-in function, taken from the image that [`lambda/web-adapter.image`](../lambda/web-adapter.image) pins by digest (its checksum):
 
-  | Architecture | Image digest (`public.ecr.aws/awsguru/aws-lambda-adapter`) |
-  | --- | --- |
-  | `arm64` | `sha256:98d6d1dc9ad3f18c6af7baaa397fb033a57d82f5bffb58ff33bef1c2e1f4f0fe` |
-  | `amd64` | `sha256:9d6b29a45b14a4a70f88d53c68b6d5bab1b22d75baca733958fee59308c509b8` |
+    | Architecture | Image digest (`public.ecr.aws/awsguru/aws-lambda-adapter`) |
+    | --- | --- |
+    | `arm64` | `sha256:98d6d1dc9ad3f18c6af7baaa397fb033a57d82f5bffb58ff33bef1c2e1f4f0fe` |
+    | `amd64` | `sha256:9d6b29a45b14a4a70f88d53c68b6d5bab1b22d75baca733958fee59308c509b8` |
 
-  The authorizer has no extension.
+    The authorizer has no extension.
+
 - **No monitoring agent, tracing layer or other extension is added later**, by hand or by account-wide tooling. `session` cannot see or prevent one: control the functions' layers where you control the account.
 - **The flag is meant for short-lived keys that are made again**, such as the daily signing pairs that `session mint` makes. Keep the root and the wrapping key on KMS (`--root-key awskms`, `--key wrapping=awskms`), where they never enter the process. When the step was refused and accepted, a start with any key slot on the software driver, named or by default, is refused. A driver over `--key-socket` is a process of its own that `session` cannot judge: do not put a long-lived software key behind it.
 
@@ -68,8 +69,18 @@ Behind the API (the HTTP API is the default, [0030](decisions/0030-lambda-handle
 
 - `/_session/{proxy+}` goes to the sign-in function, a proxy integration on payload 2.0, with no authorizer.
 - Every other route has the authorizer function, a `REQUEST` authorizer with simple responses, the `Cookie` header as identity source and a cache of 0 seconds.
-- The integration behind the authorizer maps the context to headers, by the table of 0030. Without it a browser's own `X-Session-Identity` reaches the site.
+- The integration behind the authorizer maps the context to headers, by the table below ([0030](decisions/0030-lambda-handlers-step-5-choices.md#the-context-and-the-integrations-parameter-mapping)). Without it a browser's own `X-Session-Identity` reaches the site.
 - Routes with bearer callers, and `email_header`, are refused by the authorizer: use Envoy or nginx.
+
+Map all three headers on every route behind the authorizer. Every key is present on every allow, empty when the route sets nothing, so the mapping overwrites what a browser sent.
+
+| Header to the site | REST API integration request | HTTP API parameter mapping |
+| --- | --- | --- |
+| The token of an `exchange` route | `integration.request.header.Authorization` = `context.authorizer.authorization` | `overwrite:header.x-session-token` = `$context.authorizer.authorization` |
+| The identity header | `integration.request.header.X-Session-Identity` = `context.authorizer.identity` | `overwrite:header.x-session-identity` = `$context.authorizer.identity` |
+| `Cookie`, without session's cookies | `integration.request.header.Cookie` = `context.authorizer.cookie` | `overwrite:header.cookie` = `$context.authorizer.cookie` |
+
+The HTTP API reserves `Authorization`, so the token goes in `X-Session-Token` there, as `Bearer <token>`. **Behind the HTTP API your site must read only `X-Session-Token`, and behind the REST API only `Authorization`:** a browser can send the other one itself. The mapping is not yet tried on a real API Gateway, so check in yours that the three mapped headers do not arrive when a browser sends them.
 
 ## Memory and timeout
 

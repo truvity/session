@@ -40,14 +40,15 @@ An issuer that only vouches for tokens, such as a fleet's own, is `login: false`
 
 - **A resource row for the URL**, byte for byte, trailing slash included, with a short `ttl_cap`:
 
-  ```yaml
-  resources:
-    https://app.example.com/mcp:
-      requires: [app:mcp:user]
-      ttl_cap: 10m
-  ```
+    ```yaml
+    resources:
+      https://app.example.com/mcp:
+        requires: [app:mcp:user]
+        ttl_cap: 10m
+    ```
 
-  `ttl_cap` of 15 minutes or less is **required**: sluis gives an agent-class access token 30 minutes by default, and session refuses a token that lives longer than the route's `max_ttl` (15 minutes at most). The audit reason is `ttl`.
+    `ttl_cap` of 15 minutes or less is **required**: sluis gives an agent-class access token 30 minutes by default, and session refuses a token that lives longer than the route's `max_ttl` (15 minutes at most). The audit reason is `ttl`.
+
 - **For clients nobody registered**, `client_documents`: the hosts that may serve a document and the groups that may use such a client. See the sluis documentation on clients that describe themselves and on agent-class sessions.
 - **For robots**, an exchange client that the workload's own token is exchanged for. sluis exchanges a token for a declared client, not for a resource URL, which is why the route above lists it as a second audience.
 

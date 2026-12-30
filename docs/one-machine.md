@@ -31,7 +31,7 @@ The rest of this guide is the AWS KMS root, but for [the self-hosted key service
 - For the [key service form](#the-root-at-a-self-hosted-key-service), read that section in place of the AWS KMS line below. It needs a release **after 0.14.1**: the archives up to 0.14.1 lack the files of `key-service/`, and `session mint` of those releases does not wait for the socket of its driver.
 - **The one-machine archive of a [release](https://github.com/truvity/session/releases)**, `session-one-machine_<version>_linux_<arch>.tar.gz`: the binary and the files below. Install the binary as `/usr/local/bin/session`, owned by root, mode 0755. The archives up to 0.12.0 lack one file, [sysusers.conf](../deploy/one-machine/sysusers.conf): take it from the repository. Check the archive first: `sha256sum -c --ignore-missing SHA256SUMS`.
 - An issuer with a confidential client for session, `private_key_jwt`, PKCE S256 and pushed authorization requests ([install.md](install.md#register-the-client-at-the-issuer)). An issuer without pushed authorization requests needs `client.par: unavailable` in the site file.
-- In AWS KMS, the root under `alias/session/<site>/root`, and two identities: one that may only make pairs under it (`mint`), one that may only open them (`serve`). The key spec, the calls and the encryption context are in [key-rotation.md](key-rotation.md#what-the-deployment-provides).
+- In AWS KMS, the root under `alias/session/<site>/root` (with `--installation NAME`, `alias/session/NAME/root`), and two identities: one that may only make pairs under it (`mint`), one that may only open them (`serve`). The files as shipped hold an access key for each (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`), which belongs to an IAM user. The key spec, the calls and the encryption context are in [key-rotation.md](key-rotation.md#what-the-deployment-provides).
 - A TLS certificate for the site, and a place for the audit records.
 
 ## The files
@@ -126,7 +126,7 @@ systemctl enable --now session-mint.timer session.service
 curl -f --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:9090/healthz
 ```
 
-The first mint of an installation is a custody step ([key-rotation.md](key-rotation.md#moving-a-running-site-off-the-slots)). It prints a `minted` line for each ring. `serve` does not start before it has run, and says so. It also does not start while the issuer or the database does not answer; systemd tries again every 10 seconds.
+The first mint makes the first signing pairs under the root key. It prints a `minted` line for each ring. `serve` does not start before it has run, and says so. It also does not start while the issuer or the database does not answer; systemd tries again every 10 seconds.
 
 A machine that holds data of an earlier release moves in stages ([the move](key-rotation.md#moving-to-proven-wraps-and-entries)): the flags go into `SESSION_FLAGS` in `/etc/session/common.env`, which both units read. For stage B, stop `session-mint.timer` and `session.service`, change the flags, start `session-mint.service` once, then `session.service` and the timer.
 
@@ -169,36 +169,37 @@ With the AWS KMS root, a disk, a backup or a snapshot of the machine holds:
 
 - the two AWS identities in `serve.env` and `mint.env`. The root key itself never leaves KMS;
 - the database, with the sessions and the wrapped signing pairs;
-- the **wrapping key**, a file in `/var/lib/session/keys`, which opens what the database seals. To keep no key on the disk, make an `ECC_NIST_P384` key agreement key under `alias/session/<site>/wrapping`, add `--key wrapping=awskms` to `SESSION_SERVE_FLAGS`, and give `serve`'s identity the calls of [key-rotation.md](key-rotation.md#what-the-deployment-provides).
+- the **wrapping key**, a file in `/var/lib/session/keys`, which opens what the database seals. To keep no key on the disk, make an `ECC_NIST_P384` key agreement key under `alias/session/<site>/wrapping` (with `--installation NAME`, `alias/session/NAME/wrapping`), add `--key wrapping=awskms` to `SESSION_SERVE_FLAGS`, and give `serve`'s identity the calls of [key-rotation.md](key-rotation.md#what-the-deployment-provides).
 
 **Until you revoke the two AWS identities, the thief can unwrap the signing pairs** in the copy, and sign as your site. A pair that was unwrapped stays usable as long as your key set publishes it, so all of these steps are needed, in this order:
 
 1. Deactivate both identities at AWS, make new ones and put them in `serve.env` and `mint.env`.
 2. Revoke **every** kid that `ring show` lists, the ones not yet active too, then mint ([key-rotation.md](key-rotation.md#a-compromise)). For each kid:
 
-   ```
-   sh -c 'set -a; . /etc/session/common.env; . /etc/session/serve.env; set +a; set -f
-     exec runuser -u session -- /usr/local/bin/session ring revoke --purpose "$1" --kid "$2" $SESSION_FLAGS $SESSION_SERVE_FLAGS' \
-     revoke identity-header KID
-   ```
+    ```
+    sh -c 'set -a; . /etc/session/common.env; . /etc/session/serve.env; set +a; set -f
+      exec runuser -u session -- /usr/local/bin/session ring revoke --purpose "$1" --kid "$2" $SESSION_FLAGS $SESSION_SERVE_FLAGS' \
+      revoke identity-header KID
+    ```
 
-   and the same with `client-assertion`. Then `systemctl start session-mint.service`.
+    and the same with `client-assertion`. Then `systemctl start session-mint.service`.
+
 3. End every session. There is no command for that, so stop `serve`, drop session's tables and the wrapping key file, mint and start. This removes the rings too, and `mint` makes new pairs:
 
-   ```
-   systemctl stop session.service
-   ```
+    ```
+    systemctl stop session.service
+    ```
 
-   <!-- check: end-sessions -->
-   ```
-   runuser -u postgres -- psql -d session -qc 'DROP SCHEMA atoom_store CASCADE'
-   rm -f /var/lib/session/keys/*.p8
-   ```
+    <!-- check: end-sessions -->
+    ```
+    runuser -u postgres -- psql -d session -qc 'DROP SCHEMA atoom_store CASCADE'
+    rm -f /var/lib/session/keys/*.p8
+    ```
 
-   ```
-   systemctl start session-mint.service
-   systemctl start session.service
-   ```
+    ```
+    systemctl start session-mint.service
+    systemctl start session.service
+    ```
 
 4. End the sessions at your issuer as well: the copy holds their tokens, sealed under a key the thief may have.
 
@@ -210,7 +211,7 @@ The units run without capabilities, with a read-only system, a system call filte
 
 ## The root at a self-hosted key service
 
-**Not production ready.** The root and the data keys stay in a key service of your own, on another machine, and this machine needs no cloud. atom's driver for it, the program `atoom-key-service`, runs twice beside session, each time as a unit of its own, and proves who the caller is with an identity token from **a file that you provide**. How the machine gets that token, and renews it, is not solved here. Why it is not production ready:
+**Not production ready.** The root and the data keys stay in a key service of your own, on another machine, and this machine needs no cloud. atoom's driver for it, the program `atoom-key-service`, runs twice beside session, each time as a unit of its own, and proves who the caller is with an identity token from **a file that you provide**. How the machine gets that token, and renews it, is not solved here. Why it is not production ready:
 
 - the token is a plain file, and whoever copies the disk has it ([below](#a-thief-of-the-disk-while-the-token-is-a-plain-file));
 - these units have never run under systemd in a test;
@@ -221,7 +222,7 @@ It is for a new installation, or one whose sessions may be lost: the data keys l
 
 ### What the key service must do
 
-It offers atom's seal contract `atoom.seal.v1alpha1` over TLS, and it needs neither this machine nor this installation in order to start. It gives these rights and no others, to two callers. A scope is where the service keeps one of its keys; the names are examples for the site `app`:
+It offers atoom's seal contract `atoom.seal.v1alpha1` over TLS, and it needs neither this machine nor this installation in order to start. It gives these rights and no others, to two callers. A scope is where the service keeps one of its keys; the names are examples for the site `app`:
 
 | Caller | Seal purpose and scope | Rights |
 | --- | --- | --- |
@@ -305,10 +306,10 @@ Then [mint first](#start-mint-first): the drivers start with the units that need
 - `ls -l /run/session-keys/key.sock /run/session-mint-keys/key.sock`: mode `srw-------`, each owned by its user. A socket appears only after its driver has checked its rights at the service.
 - The rings. Every command that you run by hand takes the three flags of the drop-in:
 
-  ```
-  sh -c 'set -a; . /etc/session/common.env; . /etc/session/serve.env; set +a; set -f
-    exec runuser -u session -- /usr/local/bin/session ring show $SESSION_FLAGS $SESSION_SERVE_FLAGS --root-key socket --data-keys under-root --key-socket /run/session-keys/key.sock'
-  ```
+    ```
+    sh -c 'set -a; . /etc/session/common.env; . /etc/session/serve.env; set +a; set -f
+      exec runuser -u session -- /usr/local/bin/session ring show $SESSION_FLAGS $SESSION_SERVE_FLAGS --root-key socket --data-keys under-root --key-socket /run/session-keys/key.sock'
+    ```
 
 - Sign in once.
 
@@ -387,7 +388,7 @@ Then [mint first](#start-mint-first).
 `just test-one-machine`, a job of CI:
 
 - `systemd-analyze verify` of the units and drop-ins, and an exposure score of at most 1.5 (`systemd-analyze security --offline`);
-- in containers: the marked command blocks above, as written; peer authentication for both users; the `ExecStart` lines with the environment files; `serve` refusing to start before the first mint; `mint`, `serve`, `ring show` and `ring revoke`; `serve` refusing to start on an emptied database until the next mint; a browser's request through the nginx example sent to the issuer; and the two key drivers of the test machine;
+- in containers: the command blocks above that install the files (of both forms), set up PostgreSQL and empty the database after a theft, as written; peer authentication for both users; the `ExecStart` lines with the environment files; `serve` refusing to start before the first mint; `mint`, `serve`, `ring show` and `ring revoke`; `serve` refusing to start on an emptied database until the next mint; a browser's request through the nginx example sent to the issuer; and the two key drivers of the test machine;
 - the [key service form](#the-root-at-a-self-hosted-key-service), with the built `atoom-key-service` against a stand-in of a key service (the one of `just test-key-service`), no AWS setting: the `ExecStart` lines of both drivers and both drop-ins, the sockets' mode and owner, `mint`, `serve`, `ring show` and `ring revoke`; then the service away (a driver that starts ends with the status 75, a `serve` that starts waits) and back.
 
 It does **not** check:
@@ -396,6 +397,6 @@ It does **not** check:
 - a real key service, its rules or its tokens;
 - AWS KMS, its key policy, or `--key wrapping=awskms`: an emulator holds the root;
 - a sign-in against a real issuer (`just test-conformance` does that, not with these files), any audit transport or writer (`--audit-stdout` stands in), or Envoy with these files;
-- the command blocks that are not marked, `systemd-sysusers` and `systemd-run` among them.
+- the other command blocks, `systemd-sysusers` and `systemd-run` among them.
 
 Try the first start on a test machine before you rely on it, and look at `journalctl -u session -u session-mint` for a refusal by the sandbox.

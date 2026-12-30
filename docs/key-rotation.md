@@ -18,7 +18,7 @@ The table is for data keys in the default mode, `wrapped`. With `--data-keys und
 
 ### The root's encryption context
 
-Every call on the root carries an encryption context of exactly five fields, and no other: `domain` (`token`), `installation`, `scope` (the site's name), `purpose` (`client-assertion` or `identity-header`) and `generation` (the number of the day's pair). The **`installation` is the string given by `--root-installation`, used exactly as given**: there is no default and it is never derived from `--installation` or a site. The form is `<env>/<vendor>-session-<customer>` (for example `test/example-session-acme`). It must equal the string that the root's key policy pins in its conditions on the context, or every call is refused. `serve`, `mint`, `authorizer` and `ring` refuse to start without `--root-installation` and `--root-key`.
+Every call on the root carries an encryption context of exactly five fields, and no other: `domain` (`token`), `installation`, `scope` (the site's name), `purpose` (`client-assertion` or `identity-header`) and `generation` (the number of the day's pair). The **`installation` is the string given by `--root-installation`, used exactly as given**: there is no default and it is never derived from `--installation` or a site. The custom is the form `<env>/<vendor>-session-<customer>` (for example `test/example-session-acme`); session accepts any printable ASCII of 1 to 1024 characters without a space. Choose it once: a pair made under one string does not open under another. It must equal the string that the root's key policy pins in its conditions on the context, or every call is refused. `serve`, `mint`, `authorizer` and `ring` refuse to start without `--root-installation` and `--root-key`.
 
 With `--data-keys under-root` the root is used for the data keys as well. Their calls have the domain `seal`, the same five field names and the same `installation`; `purpose`, `scope` and `generation` are the data key's. `serve`, the authorizer and `ring` make them (`GenerateDataKey`) and open them (`Decrypt`); `session site erase` then needs `--root-installation` and `--root-key` too, and calls nothing on the root. With a key driver over `--key-socket`, the data keys are under a second purpose, the data root `data-root-<installation>`, beside `root-<installation>`; on AWS KMS both are the one key.
 
@@ -33,7 +33,7 @@ session serve ... --installation <name> --root-installation <env>/<vendor>-sessi
 
 - `--root-installation STRING` is the installation of the root's encryption context (above).
 - `--root-key awskms|awskms:KEY|socket` is the driver of the root. `awskms` is the key under `alias/<prefix>/<installation>/root`; `socket` is a key driver over `--key-socket` that declares the root purpose (`session purposes --root-for mint|serve` lists it). `lab` is atoom's lab root in `--key-dir`, accepted only with `--memory-store-loses-everything` ([0065](decisions/0065-the-lab-root-on-a-developers-local-run.md)). `software` is refused: the software driver inside session holds no root. atoom's `key/software` thin main holds one with `--lab-root`, for development and tests only.
-- `--key wrapping=...` is as before. The four slots `client-assertion-a|b` and `identity-header-a|b` are retired for the wrapped rings: `--key identity-header-a=...`, `--key SLOT=none` and `--signing-slot` are refused, and the message says they are retired. The one slot left is `client-assertion-a` of an **anchor** site (below).
+- `--key wrapping=...` is as before. The four slots `client-assertion-a|b` and `identity-header-a|b` are retired for the wrapped rings: `--key identity-header-a=...` and `--key SLOT=none` for a retired slot are refused, and the message says the slot is retired. `--signing-slot` is not a flag any more: it is refused as an unknown flag. The one slot left is `client-assertion-a` of an **anchor** site (below).
 - `--anchor-client-assertion SITE` (repeatable) keeps one key of the key port for the client assertion of a site whose issuer holds the key inline (sluis v1). That key never rotates. It is a named exception: it ends when the issuer can read a key set (the flag is then dropped and the site moves onto the wrapped ring). The identity header of the site is wrapped like every site's.
 - `--overlap-key [SITE/]PURPOSE=awskms:KEY` publishes the public key of a retired slot of a site for the switch, as a key that signs nothing (below).
 - `--wraps proven|first-form` is the form of wrap of the data keys. `proven` is the default, and what a new installation uses. `first-form` is only for the [move](#moving-to-proven-wraps-and-entries) of an installation that holds data of an earlier release.
@@ -232,11 +232,11 @@ There is none to do. Every day's generation is another pair, made by `mint` and 
 
 ## A compromise
 
-A leak of a pair means a dump of the process or a leaked `Decrypt` permission on the root, and can forge a site's tokens until the next generation or a revocation.
+A leak of a pair means a dump of the process or a leaked `Decrypt` permission on the root, and can forge a site's tokens until the next generation or a revocation. Do the steps in this order.
 
-1. `session ring revoke --ring-site SITE --purpose <purpose> --kid <kid>`. The revoked pair stops signing at once on every replica (the ring is read at every signature) and leaves the served key set within 10 seconds; the purpose then answers `unavailable: not_active` and the identity header and the sign-in answer 503.
-2. **`session mint`** at once. It replaces the revoked pair under the same generation, and the new pair is active at once, with no wait for the lead.
-3. If the cause is a leaked permission, change the key policy of the root and the roles first.
+1. **Close the access first.** Deactivate a leaked access key, revoke the sessions of a leaked role, or correct the key policy of the root and the roles. The new pair is wrapped under the same root, so whoever still has the access opens it too. A dump of the process also holds its credentials, so do this for a dump too.
+2. `session ring revoke --ring-site SITE --purpose <purpose> --kid <kid>`, for each pair that may have leaked: with a leaked permission, every kid that `ring show` lists, the ones not yet active too. The revoked pair stops signing at once on every replica (the ring is read at every signature) and leaves the served key set within 10 seconds; the purpose then answers `unavailable: not_active` and the identity header and the sign-in answer 503.
+3. **`session mint`** at once. It replaces the revoked pair under the same generation, and the new pair is active at once, with no wait for the lead.
 
 Readers' copies of the JWKS may hold the revoked key for up to `max-age` (300 seconds). A revocation of the anchor key's kid is the same command; it is followed by a new KMS key for the slot and a registration at the issuer.
 
@@ -253,7 +253,7 @@ Run it where `session serve` runs, with the same image, role and flags: in the s
 
 With `--entries proven`, `ring show` lists the entries that the ring accepts, and the log names the kid of any other (`item skipped`). What to expect there after the move is in [the move](#moving-to-proven-wraps-and-entries).
 
-Each change of a ring, whichever instance or command made it, is one security-audit record of the action `session.signing-key` (API Activity, activity "Key Ring"): the site, the purpose, the kid, the change (`joined`, `activated`, `retired`, `dropped`, `forgotten`, `revoked`), and the state after it. `session ring revoke` sends its record through the audit switch before it exits. A pair that `session mint` makes is not audited (above).
+Each change of a ring, whichever instance or command made it, is one security-audit record of the action `session.signing-key` (API Activity, activity "Key Ring"): the site, the purpose, the kid, the change (`joined`, `activated`, `retired`, `dropped`, `forgotten`, `revoked`; the schema also has `confirmed`, which session does not cause), and the state after it. `session ring revoke` sends its record through the audit switch before it exits. A pair that `session mint` makes is not audited (above).
 
 ## Several sites in one installation
 

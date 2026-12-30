@@ -15,6 +15,8 @@ For operators: what an installation needs, how each kind of proxy asks session, 
 | An audit transport | One of `--audit-socket`, `--audit-nats`, `--audit-sqs`; `--audit-stdout` for local development | [design section 9](design.md#9-built-on-atoom-ports-blocks-policy-audit) |
 | A client at the issuer | Confidential, `private_key_jwt`, PKCE S256, no client secret | below |
 
+The audit writer must have session's catalogue (`session catalogue` makes it), or it quarantines every record of session ([design, Audit](design.md#audit)).
+
 The image runs `session serve` as a non-root user. It needs `RLIMIT_MEMLOCK` unlimited or `CAP_IPC_LOCK`, or a node without swap, because `serve` and `mint` lock their memory and do not start otherwise.
 
 Check the site file before you deploy it: `session check --site site.yaml`.
@@ -29,10 +31,11 @@ The connection string is a libpq connection string, keyword/value or URL, in a f
 - The start makes the tables when they are absent. `session ring` and `session site erase` never make them.
 - A role without the right to make them needs them made before by another role, with the SQL that atoom's `store-postgres schema --schema NAME` prints. That SQL has no grants, so add them:
 
-  ```sql
-  GRANT USAGE ON SCHEMA atoom_store TO session;
-  GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA atoom_store TO session;
-  ```
+    ```sql
+    GRANT USAGE ON SCHEMA atoom_store TO session;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA atoom_store TO session;
+    ```
+
 - The start gives the server one minute to answer and to have its tables, and one connection 10 seconds unless the string has a `connect_timeout`.
 - The server must be a primary with `fsync` on.
 - session's lines name a failure by its SQLSTATE and leave the server's text out, which may name the user, the database or the host; the server's own log has it.
@@ -110,7 +113,7 @@ Start `serve` on the UTC day of the first `mint` ([key-rotation.md](key-rotation
 
 **An installation that holds data of an earlier release** does not upgrade on the defaults: it moves in stages, with `--wraps` and `--entries`, or `keys.wraps` and `keys.entries` of the chart ([the move](key-rotation.md#moving-to-proven-wraps-and-entries)). With the chart, stage A is a `helm upgrade` with `keys.wraps: first-form` and `keys.entries: unproven`. For stage B, suspend the CronJob and stop the service with `replicaCount: 0` in the values (a manual scale is reverted under GitOps); then upgrade with `keys.wraps: proven`, `keys.entries: unproven` and the replicas back, run one `mint` Job, and resume the CronJob.
 
-Where the server and the minting job are applied together, the server fails and restarts until the first mint has run. Do not wait for the next hourly run: start the job by hand.
+Where the server and the minting job are applied together, the server fails and restarts until the first mint has run. With the chart you start no job by hand: it runs `mint` as a Job at install (`mint.firstRun`). Start one only when that Job failed ([When the first mint has failed](#when-the-first-mint-has-failed)). In manifests of your own, do not wait for the next hourly run: start the job by hand.
 
 ## Kubernetes with the charts: what must exist first
 
@@ -125,7 +128,7 @@ The chart `session` takes the names of things that exist: a store, a root key, a
 
 Everything is off by default, and any subset works: what this chart does not make, you name (`store.dynamodb.table`, `aws.keys.root.key`, `aws.keys.wrapping.key`), by name or ARN, a key also by its alias. **Why keep the roles and the keys outside: whoever controls this chart's ACK controller could change who may use the root key.** [charts/testdata/session-infra](../charts/testdata/session-infra) has an example of each combination, and [values.yaml](../charts/session-infra/values.yaml) says what each value is.
 
-Install it first. Its notes print the values to add to those of `session` (`helm get notes session-infra -n session` shows them again).
+Install it first. Its notes print the values to add to those of `session` (`helm get notes session-infra -n session` shows them again). In the commands, replace `X.Y.Z` with a version from the [releases](https://github.com/truvity/session/releases).
 
 ### On AWS: KMS and DynamoDB
 
@@ -157,6 +160,9 @@ keys: {rootInstallation: devel/example-session-internal, wrapping: awskms, root:
 extraEnv: [{name: AWS_REGION, value: eu-example-1}]
 ```
 
+These three lines are not a complete file. A complete one is [the example for DynamoDB and KMS](../examples/kubernetes/kms-dynamodb/values.yaml): put your names in it. `keys.rootInstallation` must be the same string as in `infra.yaml`. With `aws.roles.create`, leave out its `serviceAccount` and `mint` blocks, because Pod Identity gives the roles.
+
+- **The audit queue.** With `audit.transport: sqs` and the roles of this chart, set `aws.roles.server.auditQueueArn` in `infra.yaml` to the ARN of the queue. The server's role then has `sqs:SendMessage` on it. Without that right every sign-in is answered 503.
 - **Helm replaces a list, it does not join two.** When your values already have an `extraEnv` (`SSL_CERT_FILE`, or `PGSSLMODE` and `PGSSLROOTCERT` for PostgreSQL), add the `AWS_REGION` entry to that list. The notes' values as a second `--values` file would drop yours without a word, and with it `verify-full`.
 - A pod gets its role when it starts: pods that were there before the associations need a `kubectl rollout restart`. A new alias can take KMS up to five minutes to honour in a policy, and until then the calls are refused.
 - **The key policy.** Without `aws.keys.root.policy` a key gets KMS's default policy: the account's IAM decides, and the two roles' own policies are enough. A key with a stricter policy, made here or elsewhere, must itself allow the two roles the calls of [key-rotation.md](key-rotation.md#what-the-deployment-provides). To take a policy back, write KMS's default policy out: ACK ignores a policy that was emptied and leaves the last one in force.
@@ -217,13 +223,14 @@ store: {type: postgres, postgres: {existingSecret: session-infra-db-app, key: ur
 
 - **TLS.** The operator's connection string names no `sslmode`. The connection is then encrypted, because the operator's servers offer TLS, but session does not check who answers, and would go on in clear text with a server that offers none. For `verify-full` add the operator's CA (`ca.crt` alone: the same Secret holds the CA's private key) to `extraVolumes`, `extraVolumeMounts` and `extraEnv`, beside what is there:
 
-  ```yaml
-  extraVolumes: [{name: postgres-ca, secret: {secretName: session-infra-db-ca, items: [{key: ca.crt, path: ca.crt}]}}]
-  extraVolumeMounts: [{name: postgres-ca, mountPath: /etc/postgres-ca, readOnly: true}]
-  extraEnv: [{name: PGSSLMODE, value: verify-full}, {name: PGSSLROOTCERT, value: /etc/postgres-ca/ca.crt}]
-  ```
+    ```yaml
+    extraVolumes: [{name: postgres-ca, secret: {secretName: session-infra-db-ca, items: [{key: ca.crt, path: ca.crt}]}}]
+    extraVolumeMounts: [{name: postgres-ca, mountPath: /etc/postgres-ca, readOnly: true}]
+    extraEnv: [{name: PGSSLMODE, value: verify-full}, {name: PGSSLROOTCERT, value: /etc/postgres-ca/ca.crt}]
+    ```
 
-  session reads the CA when it starts, and the operator renews it in the last 7 of its 90 days. **With `verify-full`, restart session twice a week** (`kubectl -n session rollout restart deployment/session`), because a weekly restart can miss those 7 days by an hour. Or give the operator a longer `EXPIRING_CHECK_THRESHOLD`, such as 30 days, and restart every week. A pod that has only the old CA cannot open a new connection once that one has ended.
+    session reads the CA when it starts, and the operator renews it in the last 7 of its 90 days. **With `verify-full`, restart session twice a week** (`kubectl -n session rollout restart deployment/session`), because a weekly restart can miss those 7 days by an hour. Or give the operator a longer `EXPIRING_CHECK_THRESHOLD`, such as 30 days, and restart every week. A pod that has only the old CA cannot open a new connection once that one has ended.
+
 - **Three instances, and a write waits for one replica** (`store.postgres.durability: required`). A sign-out that is answered and then lost in a failover would bring the session back, so only a replica that has every answered write takes over. With three instances the loss of one stops nothing. With two, writes stop until the second one is back; `preferred` goes on without it and may lose the last writes. One instance is for trials, with `durability: none`.
 - Put the instances on different nodes: `store.postgres.podAntiAffinity: required`.
 
@@ -265,7 +272,7 @@ You must say: `store.type`, `keys.rootInstallation`, `keys.wrapping` (not with [
 - The server and `mint` must have two different ServiceAccounts. `mint.extraEnv`, `mint.extraVolumes` and `mint.extraVolumeMounts` add to the minter's pods only.
 - A change in a Secret or in a ConfigMap of your own does not restart the pods: `kubectl rollout restart`.
 - With `keys.wrapping: software`, every replica must mount the same claim: make it `ReadWriteMany`, and prepare it before the install (writable by uid 65532, not setgid). The chart adds no step that prepares it, and refuses an `fsGroup` with it.
-- After `session ring revoke`, make a new pair at once: `kubectl create job --from=cronjob/<name>-mint mint-now`. Until then sign-in and the identity header answer 503.
+- After `session ring revoke`, make a new pair at once: `kubectl -n session create job --from=cronjob/session-mint mint-now`. Until then sign-in and the identity header answer 503.
 
 A store, key or audit driver as a sidecar (`store.type: socket`, `keys.*: socket`, `audit.transport: socket`) is a container you describe, its image by digest, sharing a volume for the socket with session. The store sidecar has a default image; a key sidecar and the audit sidecar have none. You always give the arguments of the store and key drivers. The pod runs as uid 65532; a driver that runs as another user needs `--allow-uid 65532` or `--socket-gid`. **The driver's atoom version must be session's** (the version of the atoom modules in [go.mod](../go.mod)): before atoom 1.0 nothing but the key and seal contracts is promised to stay compatible.
 
@@ -402,11 +409,13 @@ networkPolicy:
 - **Two kinds of 503 are not in `session_checks_total`.** The requests over a site's `siteMaxInflight` are answered `site_busy` ([SessionSiteBusy](#sessionsitebusy)). The requests of a site that is not served are counted in `session_site_unavailable_total`; [SessionSiteNotServed](#sessionsitenotserved) fires for the site.
 - A rollout whose new servers do not start leaves the old ones serving, and no alert of session fires. The alerts on Deployments that come with most Prometheus installations show it.
 
-What to do when an alert fires. The logs are `kubectl -n NAMESPACE logs -l app.kubernetes.io/instance=RELEASE,app.kubernetes.io/component=server` (`component=mint` for `mint`).
+What to do when an alert fires. The logs are `kubectl -n session logs -l app.kubernetes.io/instance=session,app.kubernetes.io/component=server` (`component=mint` for `mint`).
+
+The commands on this page are for a release `session` in the namespace `session`. The chart names its objects after the release when the release name contains `session`, and `RELEASE-session` otherwise; `helm get notes RELEASE -n NAMESPACE` prints commands with the real names.
 
 ### SessionDown
 
-Critical. No series of a server for 5 minutes. Look at the pods first. A server that restarts says why in the last lines of its log; `run session mint first` means that a ring has no pair for today ([SessionMintNotSucceeding](#sessionmintnotsucceeding)). When the pods are ready, the scrape is what fails: look at the target in Prometheus, at `networkPolicy.metricsFrom`, and at the labels by which your Prometheus selects PodMonitors.
+Critical. No series of a server for 5 minutes. Look at the pods first. A server that restarts says why in the last lines of its log; ``run `session mint` first`` means that a ring has no pair for today ([SessionMintNotSucceeding](#sessionmintnotsucceeding)). When the pods are ready, the scrape is what fails: look at the target in Prometheus, at `networkPolicy.metricsFrom`, and at the labels by which your Prometheus selects PodMonitors.
 
 ### SessionSiteNotServed
 
