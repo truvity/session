@@ -5,6 +5,8 @@
       "handler": "serve",
       "zip": "session.zip",
       "layers": ["web-adapter.zip", "config.zip"],
+      "memory_mb": 512,
+      "timeout_seconds": 25,
       "environment": {
         "AWS_LWA_PORT": "8080",
         "AWS_LWA_READINESS_CHECK_PORT": "9090",
@@ -16,6 +18,8 @@
       "handler": "authorizer",
       "zip": "session.zip",
       "layers": ["config.zip"],
+      "memory_mb": 512,
+      "timeout_seconds": 8,
       "environment": {
         "SESSION_FLAGS": "--config-dir /opt/session --dynamodb-table session --root-installation example/session --root-key awskms --key wrapping=awskms --audit-sqs https://sqs.eu-west-1.amazonaws.com/111122223333/session-audit.fifo"
       }

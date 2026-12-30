@@ -245,7 +245,8 @@ build-lambda-config dir out="dist/lambda/config.zip":
 
 # The Lambda functions in AWS's runtime interface emulator (docs/lambda.md): the zips of this tree, unpacked as Lambda lays
 # them out, with their settings from lambda/functions.json, on DynamoDB Local, a test Keycloak and session's KMS double. The
-# test signs a person in through the sign-in function, asks the authorizer in both API Gateway shapes, and signs out. All
+# test signs a person in through the sign-in function, asks the authorizer in both API Gateway shapes, and signs out; then, in
+# each data key mode, `session serve` in a plain container and the authorizer on one table and one set of keys. All
 # containers on the host network, listening on the loopback, removed at the end. The functions run under the refusal of
 # PR_SET_DUMPABLE that AWS Lambda gives. No AWS account: it does not prove that the functions run on AWS Lambda.
 test-lambda:
@@ -353,25 +354,64 @@ test-lambda:
     # The sign-in function, then the authorizer, both with the flag, which a deployment adds to SESSION_FLAGS (docs/lambda.md).
     # The adapter's ports are moved: every container shares the host's network.
     mapfile -t signin_env < <(function_env signin)
-    ids+=("$(docker run -d "${like_lambda[@]}" "${aws_env[@]}" "${signin_env[@]}" \
+    # A function's memory and timeout, from lambda/functions.json: the container's memory limit, and what the emulator says.
+    limits() { printf '%s\n' --memory "$(def "$1" memory_mb)m" -e "AWS_LAMBDA_FUNCTION_MEMORY_SIZE=$(def "$1" memory_mb)" -e "AWS_LAMBDA_FUNCTION_TIMEOUT=$(def "$1" timeout_seconds)"; }
+    mapfile -t signin_limits < <(limits signin)
+    mapfile -t authz_limits < <(limits authorizer)
+    ids+=("$(docker run -d "${like_lambda[@]}" "${aws_env[@]}" "${signin_env[@]}" "${signin_limits[@]}" \
       -e AWS_LWA_PORT="$app" -e AWS_LWA_READINESS_CHECK_PORT="$admin" \
       -e SESSION_FLAGS="$(flags signin) $endpoints $allow --listen 127.0.0.1:$app --admin 127.0.0.1:$admin" \
       -v "$work/task:/var/task:ro" -v "$work/opt-signin:/opt:ro" "${refused[@]}" {{ lambda_image }} /usr/local/bin/aws-lambda-rie \
       --runtime-interface-emulator-address "127.0.0.1:$signin" --runtime-api-address "127.0.0.1:$signinapi" \
       /var/task/bootstrap "$(def signin handler)")")
-    ids+=("$(docker run -d "${like_lambda[@]}" "${aws_env[@]}" -e SESSION_FLAGS="$(flags authorizer) $endpoints $allow" \
+    ids+=("$(docker run -d "${like_lambda[@]}" "${aws_env[@]}" "${authz_limits[@]}" -e SESSION_FLAGS="$(flags authorizer) $endpoints $allow" \
       -v "$work/task:/var/task:ro" -v "$work/opt-authz:/opt:ro" "${refused[@]}" {{ lambda_image }} /usr/local/bin/aws-lambda-rie \
       --runtime-interface-emulator-address "127.0.0.1:$authz" --runtime-api-address "127.0.0.1:$authzapi" \
       /var/task/bootstrap "$(def authorizer handler)")")
+    functions=("${ids[@]: -2}")
 
-    SESSION_TEST_KEYCLOAK="http://127.0.0.1:$kc" SESSION_TEST_KEYCLOAK_ADMIN_PASSWORD="$password" \
+    # The other shape: `session serve` in a plain container and the authorizer in the emulator, on one table and one set of keys,
+    # once in each data key mode. Each has a table, a realm, a site file and an authorizer of its own. The test starts serve.
+    shared="$work/shared.json" shared_authorizers=()
+    n=11
+    for mode in wrapped under-root; do
+        sport=$((base + n)) sadmin=$((base + n + 1)) aport=$((base + n + 2)) aapi=$((base + n + 3)) n=$((n + 4))
+        name="session-lambda-$$-serve-$mode"
+        sed "s/127.0.0.1:8000/127.0.0.1:$ddb/; s/\"session\"/\"session-$mode\"/g" examples/stack/table.sh | sh
+        cp -r "$work/config" "$work/config-$mode"
+        sed -i "s|/realms/lambda\$|/realms/lambda-$mode|" "$work/config-$mode/site.jws"
+        just_ build-lambda-config "$work/config-$mode" "$work/config-$mode.zip"
+        unzip -q "$work/config-$mode.zip" -d "$work/opt-$mode"
+        chmod -R go+rX "$work"
+        modeflags="$(flags authorizer | sed "s/--dynamodb-table session/--dynamodb-table session-$mode/") $endpoints"
+        [ "$mode" = wrapped ] || modeflags="$(sed 's/ --key wrapping=awskms//' <<<"$modeflags") --data-keys under-root"
+        grep -q -- "--dynamodb-table session-$mode" <<<"$modeflags" || { echo "test-lambda: the table's flag was not replaced" >&2; exit 1; }
+        run_session="$(printf '%q ' "${like_lambda[@]}" "${aws_env[@]}") --entrypoint /var/task/session -v $(printf %q "$work/task"):/var/task:ro -v $(printf %q "$work/opt-$mode"):/opt:ro {{ lambda_image }}"
+        printf '#!/usr/bin/env bash\nexec docker run --rm %s mint %s\n' "$run_session" "$(sed 's/--audit-stdout//' <<<"$modeflags")" > "$work/mint-$mode.sh"
+        # Its arguments are the options of `docker run` for this run.
+        printf '#!/usr/bin/env bash\nexec docker run "$@" %s serve %s --check-grpc= --listen 127.0.0.1:%s --admin 127.0.0.1:%s\n' \
+          "$run_session" "$modeflags" "$sport" "$sadmin" > "$work/serve-$mode.sh"
+        chmod +x "$work/mint-$mode.sh" "$work/serve-$mode.sh"
+        ids+=("$name")
+        a=$(docker run -d "${like_lambda[@]}" "${aws_env[@]}" "${authz_limits[@]}" -e SESSION_FLAGS="$modeflags $allow" \
+          -v "$work/task:/var/task:ro" -v "$work/opt-$mode:/opt:ro" "${refused[@]}" {{ lambda_image }} /usr/local/bin/aws-lambda-rie \
+          --runtime-interface-emulator-address "127.0.0.1:$aport" --runtime-api-address "127.0.0.1:$aapi" \
+          /var/task/bootstrap "$(def authorizer handler)")
+        ids+=("$a") shared_authorizers+=("$a")
+        jq -n --arg mode "$mode" --arg name "$name" --arg mint "$work/mint-$mode.sh" --arg serve "$work/serve-$mode.sh" \
+          --arg url "http://127.0.0.1:$sport" --arg admin "http://127.0.0.1:$sadmin" \
+          --arg authorizer "http://127.0.0.1:$aport/2015-03-31/functions/function/invocations" \
+          '{mode: $mode, name: $name, mint: $mint, serve: $serve, url: $url, admin: $admin, authorizer: $authorizer}' >> "$shared"
+    done
+
+    SESSION_TEST_LAMBDA_SHARED="$shared" SESSION_TEST_KEYCLOAK="http://127.0.0.1:$kc" SESSION_TEST_KEYCLOAK_ADMIN_PASSWORD="$password" \
     SESSION_TEST_LAMBDA_SIGNIN="http://127.0.0.1:$signin/2015-03-31/functions/function/invocations" \
     SESSION_TEST_LAMBDA_AUTHORIZER="http://127.0.0.1:$authz/2015-03-31/functions/function/invocations" \
     SESSION_TEST_LAMBDA_MINT="$work/mint.sh" SESSION_TEST_LAMBDA_GATEWAY="127.0.0.1:$gw" SESSION_TEST_LAMBDA_KMS="127.0.0.1:$kms" \
       go test -count=1 -v ./lambda/ 2>&1 \
       | awk '!/^=== (RUN|PAUSE|CONT|NAME)/ && !/^[[:space:]]*--- PASS/ && !/^PASS$/' ; test "${PIPESTATUS[0]}" -eq 0
     # Both started without the one step, and their start line says so.
-    for c in "${ids[@]: -2}"; do
+    for c in "${functions[@]}" "${shared_authorizers[@]}"; do
         line=$(docker logs "$c" 2>&1 | grep '"process hardened"') || { echo "no hardening line in $c" >&2; exit 1; }
         echo "$line"
         grep -q '"missing":\["dumpable"\]' <<<"$line" || { echo "test-lambda: $c does not report the missing step" >&2; exit 1; }

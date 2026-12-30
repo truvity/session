@@ -307,7 +307,7 @@ type Options struct {
 	// Observe receives the token block's facts, the changes of its rings among them (decision 0038, audit action signing-key). It
 	// is called on the path of a signature, so it must not wait. Nil observes nothing.
 	Observe func(context.Context, token.Event)
-	// Clock is the token block's time; nil is time.Now. For tests.
+	// Clock is the time of the seal and token blocks; nil is time.Now. On AWS Lambda it is the wall clock alone (decision 0075).
 	Clock func() time.Time
 	// Wraps is the form of wrap the seal block writes and uses (--wraps); required when the data keys are wrapped, and not used
 	// under the root.
@@ -364,7 +364,7 @@ func Open(ctx context.Context, o Options) (*Block, error) {
 	}
 	proofs := ProofScopes(installation, o.Site, RingPrefix(o.Site), o.Tokens)
 	so := seal.Options{Keys: o.Keys, Items: o.Items, Purposes: purposes, Rules: Rules(o.Site, proofs, signing...), Installation: installation,
-		KeyPrefix: SealPrefix(o.Site), Observe: o.SealObserve}
+		KeyPrefix: SealPrefix(o.Site), Now: o.Clock, Observe: o.SealObserve}
 	setDataKeys(&so, o.DataKeys, strings.TrimPrefix(o.Installation, InstallationPrefix), o.Wraps)
 	b, err := seal.New(ctx, so)
 	if err != nil {

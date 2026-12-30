@@ -932,7 +932,7 @@ func (h *Handler) keySet(ctx context.Context) ([]byte, error) {
 	}
 	h.jwks.mu.Lock()
 	defer h.jwks.mu.Unlock()
-	t := now()
+	t := now().Round(0) // the wall clock: the copy ages also while the process stands still (decision 0075)
 	if h.jwks.body != nil && t.Sub(h.jwks.at) < JWKSCopyAge && !t.Before(h.jwks.at) {
 		return h.jwks.body, nil
 	}

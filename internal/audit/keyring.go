@@ -90,7 +90,9 @@ type KeyRing struct {
 	mu      sync.Mutex
 	auditor *Auditor
 	pending []KeyChange
-	wg      sync.WaitGroup
+	// sending is the number of records that are under way; idle is closed when it falls to none, and nil while nobody waits.
+	sending int
+	idle    chan struct{}
 }
 
 // NewKeyRing returns the observer of the rings of a site.
@@ -113,9 +115,9 @@ func (k *KeyRing) Observe(_ context.Context, e token.Event) {
 
 // send emits one change in the background; k.mu is held.
 func (k *KeyRing) send(a *Auditor, c KeyChange) {
-	k.wg.Add(1)
+	k.sending++
 	go func() {
-		defer k.wg.Done()
+		defer k.sent()
 		// Best effort: the emitter counts a failure as lost, and its next record carries the total.
 		if err := a.EmitKey(context.Background(), c); err != nil && k.Lost != nil {
 			k.Lost(c, err)
@@ -134,5 +136,37 @@ func (k *KeyRing) Attach(a *Auditor) {
 	k.pending = nil
 }
 
+// sent counts one record as done.
+func (k *KeyRing) sent() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.sending--
+	if k.sending == 0 && k.idle != nil {
+		close(k.idle)
+		k.idle = nil
+	}
+}
+
 // Wait returns when every change handed to the emitter has been sent or lost: a command that exits waits for its records.
-func (k *KeyRing) Wait() { k.wg.Wait() }
+func (k *KeyRing) Wait() { _ = k.Flush(context.Background()) }
+
+// Flush is Wait that gives up when ctx ends, with its error: a process that may be frozen after its answer finishes its records
+// inside the request (decision 0075). The records that are left go on.
+func (k *KeyRing) Flush(ctx context.Context) error {
+	k.mu.Lock()
+	if k.sending == 0 {
+		k.mu.Unlock()
+		return nil
+	}
+	if k.idle == nil {
+		k.idle = make(chan struct{})
+	}
+	idle := k.idle
+	k.mu.Unlock()
+	select {
+	case <-idle:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}

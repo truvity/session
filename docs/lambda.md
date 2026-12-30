@@ -71,17 +71,130 @@ Behind the API (the HTTP API is the default, [0030](decisions/0030-lambda-handle
 - The integration behind the authorizer maps the context to headers, by the table of 0030. Without it a browser's own `X-Session-Identity` reaches the site.
 - Routes with bearer callers, and `email_header`, are refused by the authorizer: use Envoy or nginx.
 
+## Memory and timeout
+
+`lambda/functions.json` says both for each function, as `memory_mb` and `timeout_seconds`. Lambda's own defaults, 128 MB and 3 seconds, do not suit.
+
+| Function | Memory | Timeout |
+| --- | --- | --- |
+| `authorizer` | 512 MB | 8 s |
+| `signin` | 512 MB | 25 s |
+
+**None of the figures is measured on AWS Lambda.** They are a first setting; the first run on an account measures the cold start and the checks, and changes them.
+
+- **Memory.** Lambda gives processor time in proportion to memory, one vCPU at [1,769 MB](https://docs.aws.amazon.com/lambda/latest/dg/configuration-memory.html). At 128 MB a function has under a tenth of one, and a cold start has a Go binary to start, TLS connections to the store and KMS to open, and keys to open. 512 MB is under a third of a vCPU. session needs far less memory than that.
+- **The authorizer's timeout.** An HTTP API waits [10 seconds](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-quotas.html) for a Lambda authorizer and then answers an error. 8 seconds lets the function end first, so that the failure is in its own log. A check takes far less: a store call is bounded by `--store-timeout` (1.5 s), the wait for the audit record of a key's change by 1.5 s. The [init phase](https://docs.aws.amazon.com/lambda/latest/dg/lambda-runtime-environment.html) of a cold start has a limit of its own, 10 seconds, and is waited for by the same caller.
+- **The sign-in function** calls the issuer and works on a back-channel logout for a while after it answered, so it has more.
+
+## The roles
+
+Each function has a role of its own, or both have the same: their rights are those of `session serve`, which the chart `session-infra` gives a `serve` in a cluster ([`roles.yaml`](../charts/session-infra/templates/roles.yaml)). **The authorizer needs no less than `serve`**: it reads and touches sessions, deletes one whose refresh the issuer refused, opens pairs and data keys, moves a ring's states, lists the store at its start (the looks at earlier data), and sends audit records. A test holds the statements below to the chart's, so the two cannot drift apart. The names are examples: the table, the queue and the two keys are the deployment's, and a key named by its alias has the conditions that the chart renders for one.
+
+`--data-keys wrapped`, the default:
+
+<!-- rights: wrapped -->
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {"Sid": "Table", "Effect": "Allow", "Resource": "arn:aws:dynamodb:eu-west-1:111122223333:table/session",
+     "Action": ["dynamodb:GetItem", "dynamodb:BatchGetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:ConditionCheckItem"]},
+    {"Sid": "OpenPairs", "Effect": "Allow", "Action": ["kms:Decrypt"],
+     "Resource": "arn:aws:kms:eu-west-1:111122223333:key/11111111-1111-4111-8111-111111111111",
+     "Condition": {
+       "StringEquals": {"kms:EncryptionContext:domain": "token", "kms:EncryptionContext:installation": "example/session",
+                        "kms:EncryptionContext:purpose": ["client-assertion", "identity-header"]},
+       "ForAllValues:StringEquals": {"kms:EncryptionContextKeys": ["domain", "installation", "scope", "purpose", "generation"]}}},
+    {"Sid": "FindTheRoot", "Effect": "Allow", "Action": ["kms:DescribeKey"],
+     "Resource": "arn:aws:kms:eu-west-1:111122223333:key/11111111-1111-4111-8111-111111111111"},
+    {"Sid": "WrapDataKeys", "Effect": "Allow", "Action": ["kms:DescribeKey", "kms:GetPublicKey", "kms:DeriveSharedSecret"],
+     "Resource": "arn:aws:kms:eu-west-1:111122223333:key/22222222-2222-4222-8222-222222222222"},
+    {"Sid": "Audit", "Effect": "Allow", "Resource": "arn:aws:sqs:eu-west-1:111122223333:session-audit.fifo", "Action": ["sqs:SendMessage"]}
+  ]
+}
+```
+
+`--data-keys under-root`, with no wrapping key:
+
+<!-- rights: under-root -->
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {"Sid": "Table", "Effect": "Allow", "Resource": "arn:aws:dynamodb:eu-west-1:111122223333:table/session",
+     "Action": ["dynamodb:GetItem", "dynamodb:BatchGetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:ConditionCheckItem"]},
+    {"Sid": "OpenPairs", "Effect": "Allow", "Action": ["kms:Decrypt"],
+     "Resource": "arn:aws:kms:eu-west-1:111122223333:key/11111111-1111-4111-8111-111111111111",
+     "Condition": {
+       "StringEquals": {"kms:EncryptionContext:domain": "token", "kms:EncryptionContext:installation": "example/session",
+                        "kms:EncryptionContext:purpose": ["client-assertion", "identity-header"]},
+       "ForAllValues:StringEquals": {"kms:EncryptionContextKeys": ["domain", "installation", "scope", "purpose", "generation"]}}},
+    {"Sid": "FindTheRoot", "Effect": "Allow", "Action": ["kms:DescribeKey"],
+     "Resource": "arn:aws:kms:eu-west-1:111122223333:key/11111111-1111-4111-8111-111111111111"},
+    {"Sid": "DataKeys", "Effect": "Allow", "Action": ["kms:Decrypt", "kms:GenerateDataKey"],
+     "Resource": "arn:aws:kms:eu-west-1:111122223333:key/11111111-1111-4111-8111-111111111111",
+     "Condition": {
+       "StringEquals": {"kms:EncryptionContext:domain": "seal", "kms:EncryptionContext:installation": "example/session"},
+       "ForAllValues:StringEquals": {"kms:EncryptionContextKeys": ["domain", "installation", "scope", "purpose", "generation"]},
+       "Null": {"kms:EncryptionContext:scope": "false", "kms:EncryptionContext:purpose": "false", "kms:EncryptionContext:generation": "false"}}},
+    {"Sid": "Audit", "Effect": "Allow", "Resource": "arn:aws:sqs:eu-west-1:111122223333:session-audit.fifo", "Action": ["sqs:SendMessage"]}
+  ]
+}
+```
+
+Beside them:
+
+- **Who may take the role** is Lambda, not EKS Pod Identity as in the chart's roles: the trust policy allows `sts:AssumeRole` to `lambda.amazonaws.com`.
+- **The function's log**: `logs:CreateLogStream` and `logs:PutLogEvents` on its own log group, as AWS's `AWSLambdaBasicExecutionRole` gives.
+- **Not covered**, as in the chart: an anchor client assertion (`kms:Sign`), `--overlap-key` (`kms:GetPublicKey` of the retired keys), and documents from AppConfig.
+- **A permissions boundary.** When the account requires one on every role (in the chart, `aws.roles.permissionsBoundary`), the boundary must allow every action above and the log's two. A boundary that lacks one looks in the log like a refusal of the role.
+- **The root's key policy.** KMS's default policy leaves the decision to IAM, and the role is enough. A stricter policy must itself allow the role, with the same conditions. A policy that pins the domain `token` refuses the data keys under the root, whatever the role allows. The statements to add, for `under-root`; `wrapped` has the first two, and a strict policy of the wrapping key allows the three calls of `WrapDataKeys`:
+
+<!-- key-policy: under-root -->
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {"Sid": "OpenPairs", "Effect": "Allow", "Principal": {"AWS": "arn:aws:iam::111122223333:role/session-authorizer"},
+     "Action": ["kms:Decrypt"], "Resource": "*",
+     "Condition": {
+       "StringEquals": {"kms:EncryptionContext:domain": "token", "kms:EncryptionContext:installation": "example/session",
+                        "kms:EncryptionContext:purpose": ["client-assertion", "identity-header"]},
+       "ForAllValues:StringEquals": {"kms:EncryptionContextKeys": ["domain", "installation", "scope", "purpose", "generation"]}}},
+    {"Sid": "FindTheRoot", "Effect": "Allow", "Principal": {"AWS": "arn:aws:iam::111122223333:role/session-authorizer"},
+     "Action": ["kms:DescribeKey"], "Resource": "*"},
+    {"Sid": "DataKeys", "Effect": "Allow", "Principal": {"AWS": "arn:aws:iam::111122223333:role/session-authorizer"},
+     "Action": ["kms:Decrypt", "kms:GenerateDataKey"], "Resource": "*",
+     "Condition": {
+       "StringEquals": {"kms:EncryptionContext:domain": "seal", "kms:EncryptionContext:installation": "example/session"},
+       "ForAllValues:StringEquals": {"kms:EncryptionContextKeys": ["domain", "installation", "scope", "purpose", "generation"]},
+       "Null": {"kms:EncryptionContext:scope": "false", "kms:EncryptionContext:purpose": "false", "kms:EncryptionContext:generation": "false"}}}
+  ]
+}
+```
+
+## A function that was frozen
+
+Lambda freezes an execution environment between requests, and the monotonic clock of a Go process need not count that time ([0075](decisions/0075-the-authorizer-on-lambda-before-a-first-run.md)). On Lambda session therefore times what it keeps by the wall clock: the reuse of an identity header, the JWKS and the issuer's keys, and the opened data keys, opened pairs and remembered proofs of atoom's seal and token blocks.
+
+One thing still runs on the monotonic clock: **the refresh of a policy document from AppConfig** is a timer of atoom's policy loader, so a function that is rarely run reads a changed document late by the time it stood still. A document in the configuration layer does not change.
+
+The authorizer also opens the day's signing pair at its cold start, so that the first request makes no call on the root; it makes one attempt, and a key store that is not available ends the start. And a request that changed a signing key's ring waits, at most 1.5 seconds, for the audit record of the change, which `serve` sends after its answer.
+
 ## What a deployment still has to supply
 
 - **The stages of the move**, when the installation holds data of an earlier release ([key-rotation.md](key-rotation.md#moving-to-proven-wraps-and-entries)): `--wraps` and `--entries` go into `SESSION_FLAGS` of both functions and into the flags of `mint`. The authorizer's role writes to the store as `serve`'s does, under `<site>/seal-wrapped/` and `<site>/token-ring-wrapped/`.
 - **`session mint` on a schedule.** The signing keys are made by `session mint` ([key-rotation.md](key-rotation.md)). It is a command that runs once and ends, not a Lambda handler, and no zip here runs it: run the binary on a scheduler of your own, with its own role.
-- **The table, the keys, the queue, the roles and the API.** There is no CloudFormation or other template here.
+- **The table, the keys, the queue, the roles and the API.** There is no CloudFormation or other template here; [the roles' rights](#the-roles) are above.
 - **The sign-in function between invocations.** Lambda freezes an execution environment, so the timers of `session serve` (the policy refresh and the rings' reconcile, every 60 seconds) run only while a request is served. The authorizer runs no reconcile. How a ring behaves in a function with no timer has not been tested.
 - **A key store that is not available at a cold start.** The functions do not wait for it: the start fails, and Lambda starts the function again ([0070](decisions/0070-a-start-waits-for-a-key-store-that-is-temporarily-not-available.md)). Elsewhere `session serve` waits up to 2 minutes.
 - **Monitoring.** On Lambda session sends no telemetry, also when the address of a collector is set, and says so once at its start; nothing scrapes `/metrics` there ([telemetry.md](telemetry.md#on-aws-lambda)). What is left is the log in CloudWatch and AWS's own metrics of the functions, the table, the keys and the queue.
 
 ## The test
 
-`just test-lambda` builds the zips, unpacks them into two containers of AWS's `provided:al2023` image as Lambda lays them out, and runs them as a user that is not root on a read-only file system. Beside them: DynamoDB Local, a test Keycloak, and in the test itself session's KMS double over HTTP and a small HTTP API. It runs `session mint`, signs a person in through the sign-in function behind the Web Adapter, asks the authorizer for the HTTP API's and the REST API's event, signs out and asks again. It needs `zip`, `unzip` and a container runtime.
+`just test-lambda` builds the zips, unpacks them into two containers of AWS's `provided:al2023` image as Lambda lays them out, and runs them as a user that is not root on a read-only file system. Beside them: DynamoDB Local, a test Keycloak, and in the test itself session's KMS double over HTTP and a small HTTP API. It runs `session mint`, signs a person in through the sign-in function behind the Web Adapter, asks the authorizer for the HTTP API's and the REST API's event, signs out and asks again. Then, once with each of `--data-keys wrapped` and `under-root`, it runs the shape of a first run: `session serve` as a plain container and the authorizer on one table and one set of keys, with a sign-in and a logout at `serve` and the checks at the authorizer. The functions run with the memory limit and are told the timeout of `lambda/functions.json`. It needs `zip`, `unzip` and a container runtime.
 
 What differs from Lambda: whatever else its sandbox refuses (only `PR_SET_DUMPABLE` is imitated, above); the memory lock, which the containers may take and a Lambda function may not (there the process needs the host to have no swap); no API Gateway, so no parameter mapping and no authorizer cache; no IAM; audit on stdout in place of SQS. The real-account checks are `spike/scripts/aws-check.sh` and the open points of [0030](decisions/0030-lambda-handlers-step-5-choices.md).

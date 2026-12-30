@@ -31,7 +31,9 @@ type identityCache struct {
 
 type identityEntry struct {
 	header string
-	reuse  time.Time // the end of reuse: half the header's life
+	// made and reuse are the start and the end of reuse (half the header's life), by the wall clock alone: the monotonic clock of a
+	// process that stood still does not count that time, and the header's exp does (decision 0075).
+	made, reuse time.Time
 }
 
 func newIdentityCache(s Signer) *identityCache {
@@ -42,7 +44,8 @@ func (ic *identityCache) get(key string, now time.Time) (string, bool) {
 	ic.mu.Lock()
 	defer ic.mu.Unlock()
 	e, ok := ic.m[key]
-	if !ok || !now.Before(e.reuse) {
+	now = now.Round(0)
+	if !ok || !now.Before(e.reuse) || now.Before(e.made) {
 		return "", false
 	}
 	return e.header, true
@@ -51,6 +54,7 @@ func (ic *identityCache) get(key string, now time.Time) (string, bool) {
 func (ic *identityCache) put(key, header string, reuse, now time.Time) {
 	ic.mu.Lock()
 	defer ic.mu.Unlock()
+	now = now.Round(0)
 	if len(ic.m) >= identityCacheSize {
 		for k, e := range ic.m {
 			if !now.Before(e.reuse) {
@@ -61,7 +65,7 @@ func (ic *identityCache) put(key, header string, reuse, now time.Time) {
 			clear(ic.m)
 		}
 	}
-	ic.m[key] = identityEntry{header: header, reuse: reuse}
+	ic.m[key] = identityEntry{header: header, made: now, reuse: reuse.Round(0)}
 }
 
 // Origin is the site's own origin: the iss of the identity header, and its aud when the route names no audience.
