@@ -50,6 +50,7 @@ cleanup() {
         sleep 5
     done
     [ -z "$(docker ps -aq --filter "name=^$name-")" ] || echo "chart-in-kind $what: containers named $name-... are left, remove them by hand" >&2
+    [ -z "${ecr_cache:-}" ] || docker network disconnect "$name" "$ecr_cache" >/dev/null 2>&1 || true
     docker network rm "$name" >/dev/null 2>&1 || true
     rm -rf "$work"
 }
@@ -83,6 +84,18 @@ kind create cluster --config "$work/kind.yaml" --name "$name" --image "$KIND_NOD
 docker exec -i "$name-control-plane" sh -ec 'mkdir -p /etc/containerd/certs.d/session-registry:5000; cat >/etc/containerd/certs.d/session-registry:5000/hosts.toml' <<'EOF'
 [host."http://session-registry:5000"]
 EOF
+# In CI a registry keeps what is pulled from public.ecr.aws (hack/public-ecr-cache.sh; PUBLIC_ECR is its address on the loopback). The
+# node asks it first, for the same digest, and public.ecr.aws when it does not answer.
+if [ -n "${PUBLIC_ECR:-}" ]; then
+    ecr_cache=$(docker ps -q --filter "publish=${PUBLIC_ECR##*:}")
+    [ -n "$ecr_cache" ] || fail "PUBLIC_ECR is $PUBLIC_ECR, and no container listens there"
+    docker network connect --alias public-ecr-cache "$name" "$ecr_cache"
+    docker exec -i "$name-control-plane" sh -ec 'mkdir -p /etc/containerd/certs.d/public.ecr.aws; cat >/etc/containerd/certs.d/public.ecr.aws/hosts.toml' <<'EOF'
+server = "https://public.ecr.aws"
+[host."http://public-ecr-cache:5000"]
+capabilities = ["pull", "resolve"]
+EOF
+fi
 wait "$build" || { cat "$work/ko.log"; fail "the image does not build"; }
 digest=$(sed 's/.*@//' "$work/image")
 say "a cluster of $(kubectl get nodes -o jsonpath='{.items[0].status.nodeInfo.kubeletVersion}'), and the image of this tree, $digest"
@@ -303,7 +316,7 @@ metadata: {name: aws-local}
 stringData: {credentials: "[default]\naws_access_key_id = local\naws_secret_access_key = local\n"}
 EOF
     k wait --for=condition=Ready --timeout=180s pod/dynamodb pod/issuer >/dev/null || fail "DynamoDB Local and the fixed STS answer"
-    helm install ack-dynamodb "$ACK_DYNAMODB_CHART" -n "$ns" --wait --timeout 3m \
+    helm install ack-dynamodb "${ACK_DYNAMODB_CHART/public.ecr.aws/${PUBLIC_ECR:-public.ecr.aws}}" ${PUBLIC_ECR:+--plain-http} -n "$ns" --wait --timeout 3m \
         --set "image.tag=${ACK_DYNAMODB_IMAGE#*:}" --set aws.region=eu-west-1 --set aws.credentials.secretName=aws-local \
         --set aws.endpoint_url="http://dynamodb.$ns:8000" --set aws.identity_endpoint_url="http://issuer.$ns" \
         --set aws.allow_unsafe_aws_endpoint_urls=true >"$work/ack.log" 2>&1 || { cat "$work/ack.log"; fail "ACK's controller"; }
