@@ -3,7 +3,7 @@
 What changed in session, newest first. Each entry names the pull request's step of the
 [plan](docs/design.md#16-status-and-next-steps).
 
-## Unreleased
+## v0.12.0 - 2026-12-30
 
 - **Breaking**: atoom 0.38.0 (before: v0.37.0), a security fix: please update ([decision 0068](docs/decisions/0068-atoom-0.38.0-and-the-stages-of-the-move.md), proposed). What a deployment must change:
   - **An installation that holds data of an earlier release moves in three stages** ([the move](docs/key-rotation.md#moving-to-proven-wraps-and-entries)): upgrade with `--wraps first-form --entries unproven`; then `--wraps proven --entries unproven`, with a short stop, after which everybody signs in once more and pseudonyms in audit records are new; then, at least 10 minutes later, the defaults. Started on the defaults over such data, `serve`, `authorizer` and `ring` do not start and say so (`mint` has no such check). Every start in an earlier stage logs a warning. Until the move is complete the update is not fully in effect.
