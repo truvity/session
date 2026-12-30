@@ -549,6 +549,14 @@ test-oidf:
       go test -count=1 -timeout 20m -v ./conformance/oidf/ 2>&1 \
       | awk '!/^=== (RUN|PAUSE|CONT|NAME)/ && !/^PASS$/ && !/INFO key made/' ; test "${PIPESTATUS[0]}" -eq 0
 
+# The root at a key service (cmd/session/key_service_test.go): the built program atoom-key-service on the key socket of
+# `session mint` and of `session serve`, each with its own token and rights, against a stand-in of the service in the test (atoom's
+# seal block over TLS, with faults). No container. The program locks its memory: the host has no swap, or an unlimited memlock;
+# `just test` skips the test on a host that has neither.
+test-key-service:
+    SESSION_TEST_KEY_SERVICE=required go test -count=1 -v -run '^TestSessionWithItsRootAtAKeyService$' ./cmd/session 2>&1 \
+      | awk '!/^=== (RUN|PAUSE|CONT|NAME)/ && !/^PASS$/ && !/INFO / && !/^\{/' ; test "${PIPESTATUS[0]}" -eq 0
+
 # The off-node proof of the tier-0 core-node shape (decision 0044): session on drivers that are processes of their own, reached over
 # UNIX sockets with --store-socket and --key-socket. A three-node rqlite cluster, atoom's store-rqlite thin main in front of one
 # follower, atoom's store-postgres thin main in front of a PostgreSQL server, and atoom's key-software thin main twice over one state

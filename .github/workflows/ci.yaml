@@ -149,6 +149,8 @@ jobs:
       - run: devbox run -- just test-socket-drivers
         env:
           SESSION_TEST_REPORT_OUT: ${{ runner.temp }}/socket-drivers-figures.md
+      # The root at a key service: atoom's key service driver hardens itself too, so it runs here, with the swap off.
+      - run: devbox run -- just test-key-service
       - name: Figures on the summary
         if: ${{ always() }}
         run: |
