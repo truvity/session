@@ -42,7 +42,8 @@ default:
     @just --list
 
 # Where the images pinned from public.ecr.aws are pulled from. CI sets PUBLIC_ECR to a registry on the loopback that keeps them between
-# runs (public-ecr-cache). The digest of the pin is asked for and checked in both cases.
+# runs (public-ecr-cache). The digest of the pin is asked for and checked in both cases. When that registry cannot be filled, PUBLIC_ECR
+# stays unset and nothing fails; when it ends later, the Docker pulls of build-lambda and test-lambda do fail.
 public_ecr := env("PUBLIC_ECR", "public.ecr.aws")
 
 # AWS's base image of the runtime provided.al2023, which carries the runtime interface emulator (aws-lambda-rie).
