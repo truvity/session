@@ -198,6 +198,12 @@ grep -q 'process hardened' "$work/serve.log" || fail "serve did not say that it 
 # `session ring show`, as the guide runs it.
 on "$(command_of session serve.env '/usr/local/bin/session ring show $SESSION_FLAGS $SESSION_SERVE_FLAGS')" >"$work/ring.log" 2>&1 || fail "ring show"
 grep -q 'active' "$work/ring.log" || fail "ring show has no active key"
+# `session data-keys rotate` with the environment files, user and memory lock of docs/key-rotation.md (there is no systemd-run here), beside
+# the serve that runs: it has sealed a sign-in, and goes on.
+on "$(command_of session serve.env '/usr/local/bin/session data-keys rotate $SESSION_FLAGS $SESSION_SERVE_FLAGS')" >"$work/rotate.log" 2>&1 || { cat "$work/rotate.log"; fail "data-keys rotate"; }
+grep -q '^rotated site=app purpose=signin-record generation=2 finished=yes$' "$work/rotate.log" || { cat "$work/rotate.log"; fail "data-keys rotate made no new key"; }
+grep -q 'process hardened' "$work/rotate.log" || { cat "$work/rotate.log"; fail "data-keys rotate did not say that it is hardened"; }
+front
 # `session ring revoke` as the guide runs it, then the next mint replaces the pair.
 kid=$(grep identity-header "$work/ring.log" | grep -w active | tail -1 | awk '{print $NF}')
 [ -n "$kid" ] || { cat "$work/ring.log"; fail "no kid to revoke"; }
@@ -205,7 +211,7 @@ on "$(command_of session serve.env "/usr/local/bin/session ring revoke --purpose
 docker exec "$host" sh -c "$mint_cmd" >"$work/mint3.log" 2>&1 || fail "mint after a revocation"
 grep -q '^minted site=app purpose=identity-header' "$work/mint3.log" || fail "mint did not replace the revoked pair"
 stop_serve
-say "serve: healthy behind nginx, sends a browser to the issuer, serves its key set; a revoked pair is replaced"
+say "serve: healthy behind nginx, sends a browser to the issuer, serves its key set, goes on after data-keys rotate; a revoked pair is replaced"
 
 # The guide's end of every session, which is also a lost database: serve does not start again until mint has run.
 block end-sessions
@@ -320,7 +326,10 @@ start_serve "$ks_serve" "$work/ks-serve.log"
 front
 ks_ring show >"$work/ks-ring.log" 2>&1 || fail "ring show at the key service"
 grep -q 'active' "$work/ks-ring.log" || fail "ring show at the key service has no active key"
-say "key service: both drivers listen, mint and serve work at it, ring show"
+on "$(command_of session serve.env "/usr/local/bin/session data-keys rotate \$SESSION_FLAGS \$SESSION_SERVE_FLAGS $key_flags")" >"$work/ks-rotate.log" 2>&1 || { cat "$work/ks-rotate.log"; fail "data-keys rotate at the key service"; }
+grep -q '^rotated site=app purpose=signin-record generation=2 finished=yes$' "$work/ks-rotate.log" || { cat "$work/ks-rotate.log"; fail "data-keys rotate at the key service made no new key"; }
+front
+say "key service: both drivers listen, mint and serve work at it, ring show, data-keys rotate"
 
 # Away while everything of this form is down: a driver that starts ends with 75 (its unit starts it again), a serve that starts
 # without its driver waits for its key store; then back, the drivers are started as their units would, and serve goes on.

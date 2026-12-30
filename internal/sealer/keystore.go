@@ -74,9 +74,12 @@ func (s *Sealer) failedSoFar() keyFailures {
 // key port or the root did not answer or refused, or the call ran out of time (or was refused as stale) while a call for a data key
 // was running or had just failed. A key call that was cancelled counts too, unless it is the caller of the block (ctx) that
 // cancelled: a caller that cancelled says nothing about the key store.
+// A refusal that ends with a restart or a rotation is marked with core.ErrRotate instead.
 func (s *Sealer) told(ctx context.Context, before keyFailures, err error) error {
 	word, refused := refusal.Reason(err)
 	switch {
+	case refused && word == seal.ReasonRotate:
+		return fmt.Errorf("%w: %w", core.ErrRotate, err)
 	case refused && (word == seal.ReasonKey || word == seal.ReasonRoot || word == seal.ReasonDenied):
 	case s.keys == nil:
 		return err

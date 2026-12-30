@@ -16,6 +16,7 @@
 //	session authorizer --config-dir DIR|--source-appconfig APP/ENV[/PROFILE] --dynamodb-table NAME [...]   the API Gateway Lambda authorizer (a Lambda function only)
 //	session ring show [--ring-site NAME] [serve flags]           the signing keys' rings (decisions 0038, 0039 and 0052)
 //	session ring revoke --purpose PURPOSE --kid KID [--ring-site NAME] [serve flags]  revoke one signing key, at once and for good
+//	session data-keys rotate [--rotate-site NAME] [--time-limit 5m] [serve flags]  make a new data key for what the sites seal; what is sealed still opens (decision 0077)
 //	session site erase --erase-site NAME [--confirm NAME] [serve flags]  offboard a site: a dry run, or with --confirm erase its seal scope and its store items (decision 0039, D9)
 //	session check --site FILE [--site FILE ...]  validate site files (plain YAML), and that no host or name is used twice
 //	session purposes [--installation NAME] --site NAME ... [--site-file FILE ...] [--data-keys under-root --root-for mint|serve] [--slot PURPOSE=HH ...]    the key purposes a key driver over a socket declares (decision 0044)
@@ -75,6 +76,8 @@ func main() {
 		err = mint(os.Args[2:], os.Stdout)
 	case "ring":
 		err = ring(os.Args[2:], os.Stdout)
+	case "data-keys":
+		err = dataKeysCommand(os.Args[2:], os.Stdout)
 	case "site":
 		err = siteCommand(os.Args[2:], os.Stdout)
 	case "check":
@@ -97,7 +100,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: session serve|mint|authorizer|ring|site|check|catalogue|purposes|from-securitypolicy|version (session <command> -h for its flags)")
+	fmt.Fprintln(os.Stderr, "usage: session serve|mint|authorizer|ring|data-keys|site|check|catalogue|purposes|from-securitypolicy|version (session <command> -h for its flags)")
 	os.Exit(2)
 }
 

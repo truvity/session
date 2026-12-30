@@ -263,8 +263,8 @@ func (c *Core) refreshOnce(ctx context.Context, s *Session) error {
 		return nil
 	}
 	// The holder needs the lock for the issuer's call and for the writes after it, each of which has a time of its own, and
-	// for the write of the lock, the read under it and an audit event.
-	ttl := c.rules.ExchangeTimeout + c.saveTimeout() + 2*c.rules.StoreTimeout + time.Second
+	// for the write of the lock, the read under it, the proof that the session can be sealed and an audit event.
+	ttl := c.rules.ExchangeTimeout + c.saveTimeout() + 3*c.rules.StoreTimeout + time.Second
 	for {
 		held, version, err := c.lock(ctx, lockKey, ttl)
 		if err != nil {
@@ -306,8 +306,6 @@ func (c *Core) refresh(ctx context.Context, s *Session) error {
 	// has the whole exchange timeout however long this check waited, the writes have their own time after it, and a caller that
 	// goes away stops neither.
 	detached := context.WithoutCancel(ctx)
-	call, cancelCall := context.WithTimeout(detached, c.rules.ExchangeTimeout)
-	defer cancelCall()
 	end := func(reason string) error {
 		ctx, cancel := context.WithTimeout(detached, c.saveTimeout())
 		defer cancel()
@@ -324,6 +322,11 @@ func (c *Core) refresh(ctx context.Context, s *Session) error {
 	if err != nil {
 		return err
 	}
+	if err := c.provePut(detached, s); err != nil {
+		return err
+	}
+	call, cancelCall := context.WithTimeout(detached, c.rules.ExchangeTimeout)
+	defer cancelCall()
 	call, endSpan := c.span(call, SpanRefresh)
 	r, err := iss.Refresh(call, s.RefreshToken)
 	c.countRefresh(err, r.AccessToken != "", endSpan)
@@ -372,6 +375,18 @@ func (c *Core) refresh(ctx context.Context, s *Session) error {
 	save, cancelSave := context.WithTimeout(detached, c.saveTimeout())
 	defer cancelSave()
 	return c.saveTokens(save, s, apply)
+}
+
+// provePut makes the put of the session as it is and drops it: a server that cannot seal the session must not spend its refresh token,
+// because it could not store the new one, and an issuer that rotates them ends the session at the next try. The data keys it needs
+// are those of the write that follows, and stay open for it: what the block reads for them here, the write does not read again.
+func (c *Core) provePut(ctx context.Context, s *Session) error {
+	ctx, cancel := c.bound(ctx)
+	defer cancel()
+	if _, err := c.sessionPut(ctx, s.key, s.Created, c.now(), s.Expires, &s.Record); err != nil {
+		return fmt.Errorf("session: the session cannot be sealed, so its refresh token is not used: %w", err)
+	}
+	return nil
 }
 
 // saveTries bounds the writes of refreshed tokens that lose a race with an idle refresh or do not get through.

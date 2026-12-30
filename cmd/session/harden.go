@@ -21,7 +21,7 @@ import (
 // refuses the step "dumpable" with EPERM, and `serve` and `authorizer` go on without it when they run on Lambda and have
 // --allow-memory-read-by-same-user, which is off by default. Then every other process of the function, every extension included,
 // can read what the process holds. The other three steps stay required. A start that went on without the step opens no key on the
-// software driver (refuseSoftwareKeys): its keys last long. `mint`, `ring` and `site erase` accept the flag and ignore it.
+// software driver (refuseSoftwareKeys): its keys last long. `mint`, `data-keys rotate`, `ring` and `site erase` accept the flag and ignore it.
 //
 // The two variables are the seams of the tests: a test must not harden the process that runs it.
 var (

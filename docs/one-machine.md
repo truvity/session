@@ -139,6 +139,8 @@ sh -c 'set -a; . /etc/session/common.env; . /etc/session/serve.env; set +a; set 
   exec runuser -u session -- /usr/local/bin/session ring show $SESSION_FLAGS $SESSION_SERVE_FLAGS'
 ```
 
+`session data-keys rotate` makes new data keys, after an update whose release notes ask for it: install the new binary, restart `session.service`, then run the command once. It locks its memory as `serve` does, so run it with `systemd-run`, as in [key-rotation.md](key-rotation.md#rotating-the-data-keys), and not with `runuser`.
+
 ## In front: nginx or Envoy
 
 session is not a reverse proxy. The proxy ends TLS, sends `/_session/` to session, asks it before every other request, and only then calls your app. Keep the listeners of session and of the app on the loopback. Every local user of the machine can reach the loopback, so give no account on it to anyone who must not reach the app unchecked.
@@ -411,8 +413,8 @@ Then [mint first](#start-mint-first).
 `just test-one-machine`, a job of CI:
 
 - `systemd-analyze verify` of the units and drop-ins, and an exposure score of at most 1.5 (`systemd-analyze security --offline`);
-- in containers: the command blocks above that install the files (of both forms), set up PostgreSQL and empty the database after a theft, as written; peer authentication for both users; the `ExecStart` lines with the environment files; `serve` refusing to start before the first mint; `mint`, `serve`, `ring show` and `ring revoke`; `serve` refusing to start on an emptied database until the next mint; a browser's request through the nginx example sent to the issuer; and the two key drivers of the test machine;
-- the [key service form](#the-root-at-a-self-hosted-key-service), with the built `atoom-key-service` against a stand-in of a key service (the one of `just test-key-service`), no AWS setting: the `ExecStart` lines of both drivers and both drop-ins, the sockets' mode and owner, `mint`, `serve`, `ring show` and `ring revoke`; then the service away (a driver that starts ends with the status 75, a `serve` that starts waits) and back.
+- in containers: the command blocks above that install the files (of both forms), set up PostgreSQL and empty the database after a theft, as written; peer authentication for both users; the `ExecStart` lines with the environment files; `serve` refusing to start before the first mint; `mint`, `serve`, `ring show`, `ring revoke` and `data-keys rotate`; `serve` refusing to start on an emptied database until the next mint; a browser's request through the nginx example sent to the issuer; and the two key drivers of the test machine;
+- the [key service form](#the-root-at-a-self-hosted-key-service), with the built `atoom-key-service` against a stand-in of a key service (the one of `just test-key-service`), no AWS setting: the `ExecStart` lines of both drivers and both drop-ins, the sockets' mode and owner, `mint`, `serve`, `ring show`, `ring revoke` and `data-keys rotate`; then the service away (a driver that starts ends with the status 75, a `serve` that starts waits) and back.
 
 It does **not** check:
 

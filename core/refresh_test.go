@@ -2,6 +2,7 @@ package core_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -254,6 +255,55 @@ func TestARefreshIsStoredAfterASlowWrite(t *testing.T) {
 	s, err := e.core.Load(context.Background(), id)
 	if err != nil || s.RefreshToken != "refresh-token-rotated" || flaky.armed.Load() {
 		t.Fatalf("the rotated refresh token was not stored: %v %v", s, err)
+	}
+}
+
+// refusingSealer opens and hashes as the env's sealer does, and refuses to seal while err is set.
+type refusingSealer struct {
+	core.Sealer
+	err atomic.Pointer[error]
+}
+
+func (s *refusingSealer) Seal(ctx context.Context, purpose string, aad, plaintext []byte) ([]byte, error) {
+	if err := s.err.Load(); err != nil {
+		return nil, *err
+	}
+	return s.Sealer.Seal(ctx, purpose, aad, plaintext)
+}
+
+// A server that cannot seal the session does not spend the refresh token: the issuer may take each one only once, and the new one
+// could not be stored. The check says why, the session stays, and the refresh works when the server seals again.
+func TestARefreshIsNotSpentWhenTheSessionCannotBeSealed(t *testing.T) {
+	for reason, mark := range map[string]error{core.ReasonRotate: core.ErrRotate, core.ReasonKeyStore: core.ErrKeyStore} {
+		for path, opt := range map[string]func(*fakeIssuer) option{
+			"/app":           everyRoute,
+			"/api/billing/x": func(iss *fakeIssuer) option { return withExchange(iss, &fakeSigner{}) },
+		} {
+			t.Run(reason+path, func(t *testing.T) {
+				iss := &fakeIssuer{expiresIn: 5 * time.Minute}
+				sealer := &refusingSealer{}
+				e := newEnv(t, "storetest", opt(iss), func(o *core.Options) { sealer.Sealer, o.Seal = o.Seal, sealer })
+				id := e.signInWith(t, e.clock.Now(), "refresh-token")
+				err := fmt.Errorf("%w: refused", mark)
+				sealer.err.Store(&err)
+				for range 3 {
+					if d := e.core.Check(context.Background(), req("GET", path, "Cookie", e.cookie(id))); d.Outcome != core.Unavailable || d.Reason != reason {
+						t.Fatalf("outcome %v reason %q", d.Outcome, d.Reason)
+					}
+				}
+				if n := iss.refreshes.Load(); n != 0 {
+					t.Fatalf("%d refreshes at the issuer, want 0", n)
+				}
+				sealer.err.Store(nil)
+				if d := e.core.Check(context.Background(), req("GET", path, "Cookie", e.cookie(id))); d.Outcome != core.Allow {
+					t.Fatalf("after the repair: outcome %v reason %q", d.Outcome, d.Reason)
+				}
+				s, err := e.core.Load(context.Background(), id)
+				if err != nil || s.RefreshToken != "refresh-token-rotated" || iss.refreshes.Load() != 1 {
+					t.Fatalf("after the repair: %v, %v, %d refreshes", s, err, iss.refreshes.Load())
+				}
+			})
+		}
 	}
 }
 

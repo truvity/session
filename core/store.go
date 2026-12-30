@@ -24,19 +24,27 @@ var (
 	// or opened, because the key store did not answer or refused. It is still a 503; only the word of its reason differs
 	// (decision 0076).
 	ErrKeyStore = errors.New("session: the key store did not give a key")
+	// ErrRotate marks a refusal of the Sealer that does not end by itself: the store no longer holds the newest data key that this
+	// server has used. Both stores answer. A restart of the servers ends it (decision 0077).
+	ErrRotate = errors.New("session: the newest data key is gone from the store")
 )
 
-// The words for what failed, in a log line and in the label reason: the session store, or the key store behind the Sealer.
+// The words for what failed, in a log line and in the label reason: the session store, the key store behind the Sealer, or a data key
+// that is gone from the store.
 const (
 	ReasonStore    = "store"
 	ReasonKeyStore = "key_store"
+	ReasonRotate   = "rotate"
 )
 
-// FailedStore is the word for the error of a store operation: ReasonKeyStore when the Sealer says so (ErrKeyStore), else
-// ReasonStore.
+// FailedStore is the word for the error of a store operation: ReasonKeyStore or ReasonRotate when the Sealer says so (ErrKeyStore,
+// ErrRotate), else ReasonStore.
 func FailedStore(err error) string {
-	if errors.Is(err, ErrKeyStore) {
+	switch {
+	case errors.Is(err, ErrKeyStore):
 		return ReasonKeyStore
+	case errors.Is(err, ErrRotate):
+		return ReasonRotate
 	}
 	return ReasonStore
 }

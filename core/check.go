@@ -38,7 +38,7 @@ var OwnedHeaders = []string{"authorization", "x-session-token", "x-session-ident
 type Decision struct {
 	Outcome     Outcome
 	Status      int
-	Reason      string // a short machine word: login_required, invalid_token, csrf, forbidden, no_route, no_site, site_unavailable, site_busy, bad_path, store, key_store, policy,exchange_refused, exchange, refresh, identity, bearer, gone
+	Reason      string // a short machine word: login_required, invalid_token, csrf, forbidden, no_route, no_site, site_unavailable, site_busy, bad_path, store, key_store, rotate, policy,exchange_refused, exchange, refresh, identity, bearer, gone
 	Location    string
 	ContentType string
 	Body        []byte
@@ -177,6 +177,8 @@ func failed(ctx context.Context, err error, reason string) Decision {
 		reason = OutcomeGone
 	case errors.Is(err, ErrKeyStore):
 		reason = ReasonKeyStore
+	case errors.Is(err, ErrRotate):
+		reason = ReasonRotate
 	}
 	return unavailable(reason)
 }

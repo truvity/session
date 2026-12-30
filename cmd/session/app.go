@@ -609,7 +609,7 @@ func (a *app) openSigning(ctx context.Context, s *siteApp, bundle string) (*sign
 	observe := ringFacts(s.name, s.site, kr.Observe)
 	sb, err := sealer.Open(ctx, sealer.Options{Keys: a.routed, Items: a.store.Items, Installation: sealer.InstallationPrefix + a.installation, Site: s.name,
 		Tokens: anchorPurposes, Observe: observe, Wraps: a.f.wrapForm(), Entries: a.f.ringEntries(), Revoked: a.f.revokedKids,
-		SealObserve: sealFacts(s.name, s.site), Clock: a.f.clock, DataKeys: a.f.dataKeyMode(), RootInstallation: a.f.rootInstallation})
+		SealObserve: sealFacts(s.name, s.site, a.f.clock), Clock: a.f.clock, DataKeys: a.f.dataKeyMode(), RootInstallation: a.f.rootInstallation})
 	if err != nil {
 		return nil, a.ringHint(err)
 	}
@@ -630,7 +630,7 @@ func (a *app) openSigning(ctx context.Context, s *siteApp, bundle string) (*sign
 	}
 	wb, err := sealer.OpenWrapped(ctx, sealer.WrappedOptions{Keys: a.routed, Items: a.store.Items, Site: s.name, LocalInstallation: a.installation,
 		Installation: a.f.rootInstallation, Purposes: wrappedPurposes, Observe: observe, Entries: a.f.ringEntries(), Revoked: a.f.revokedKids,
-		SealObserve: sealFacts(s.name, s.site), Clock: a.f.clock, DataKeys: a.f.dataKeyMode()})
+		SealObserve: sealFacts(s.name, s.site, a.f.clock), Clock: a.f.clock, DataKeys: a.f.dataKeyMode()})
 	if err != nil {
 		return nil, a.ringHint(err)
 	}

@@ -163,6 +163,7 @@ func (l *storeLog) put(t *testing.T, key, value string) {
 // wrapping key is on software.
 func dataKeysStand(t *testing.T, mode string, sites ...string) (*mintStand, *storeLog) {
 	t.Helper()
+	noHardening(t)
 	issuer := discovery(t)
 	files := map[string]string{}
 	for _, s := range sites {
@@ -912,6 +913,9 @@ func allows(t *testing.T, a *app, host string, cookies []*http.Cookie) bool {
 		values = append(values, c.Name+"="+c.Value)
 	}
 	d := a.table.Check(t.Context(), core.Request{Method: http.MethodGet, Host: host, Path: "/app", Header: http.Header{"Cookie": {strings.Join(values, "; ")}}})
+	if d.Outcome != core.Allow {
+		t.Logf("the check of %s: outcome %v, status %d, reason %q", host, d.Outcome, d.Status, d.Reason)
+	}
 	return d.Outcome == core.Allow
 }
 

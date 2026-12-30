@@ -331,8 +331,39 @@ func TestTheEraseRulesAllowTheOneSitesEraseOnly(t *testing.T) {
 			t.Fatalf("%s was allowed", op)
 		}
 	}
-	if _, err := sealer.Erase(ctx, sealer.EraseOptions{Site: "Docs"}); err == nil {
+	if _, err := sealer.Erase(ctx, sealer.SiteOptions{Site: "Docs"}); err == nil {
 		t.Fatal("a site name that is not one")
+	}
+}
+
+// Decision 0077: the block of `session data-keys rotate` rotates the sealing purposes of its site, and nothing else. The server's own
+// rules refuse Rotate.
+func TestTheRotateRulesAllowTheOneSitesRotationOnly(t *testing.T) {
+	ctx := context.Background()
+	r := sealer.RotateRules("docs")
+	for _, purpose := range sealer.RotatedPurposes() {
+		rotate := seal.Request{Op: seal.OpRotate, Purpose: purpose, Scope: "docs"}
+		if _, err := r.Decide(ctx, rotate); err != nil {
+			t.Fatalf("rotate %s of the site: %v", purpose, err)
+		}
+		if _, err := sealer.Rules("docs", nil).Decide(ctx, rotate); err == nil {
+			t.Fatalf("the server's rules allow to rotate %s", purpose)
+		}
+		for _, scope := range []string{"", "wiki", "docs-2"} {
+			if _, err := r.Decide(ctx, seal.Request{Op: seal.OpRotate, Purpose: purpose, Scope: scope}); err == nil {
+				t.Fatalf("rotate %s of the scope %q", purpose, scope)
+			}
+		}
+		for _, op := range []seal.Op{seal.OpSeal, seal.OpOpen, seal.OpMac, seal.OpSign, seal.OpErase, seal.OpMark} {
+			if _, err := r.Decide(ctx, seal.Request{Op: op, Purpose: purpose, Scope: "docs"}); err == nil {
+				t.Fatalf("%s was allowed", op)
+			}
+		}
+	}
+	for _, purpose := range sealer.KeptPurposes() {
+		if _, err := r.Decide(ctx, seal.Request{Op: seal.OpRotate, Purpose: purpose, Scope: "docs"}); err == nil {
+			t.Fatalf("rotate %s, whose keys must stay", purpose)
+		}
 	}
 }
 

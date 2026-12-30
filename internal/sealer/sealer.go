@@ -163,8 +163,8 @@ func ProofScopes(installation, entryScope, ringPrefix string, purposes []token.P
 // Rules are session's rules for the block of one site: Seal, Open and Mac in the scope of the site and in no other, making a
 // missing data key on first need; Mac of the proofs of the rings in the rings' own scopes (ProofScopes) and in no other; Sign and
 // PublicKey under the signing purposes named (the slots of the token purposes' rings), which only the token block calls and which
-// take no scope. Rotate, Erase, Rewrap and MarkCompromised are not session's, and are refused on its client (decision 0039, D6:
-// `session site erase` is the one that calls Erase, through EraseRules).
+// take no scope. Rotate, Erase, Rewrap and MarkCompromised are not the server's, and are refused on its client: `session site erase`
+// calls Erase through EraseRules (decision 0039, D6), and `session data-keys rotate` calls Rotate through RotateRules (decision 0077).
 func Rules(site string, proofScopes []string, signing ...string) seal.Rules {
 	return seal.RulesFunc(func(_ context.Context, r seal.Request) (seal.Decision, error) {
 		if r.Op == seal.OpMac && r.Purpose == token.DefaultEntryPurpose {
@@ -205,9 +205,9 @@ func EraseRules(site string) seal.Rules {
 	})
 }
 
-// EraseOptions are what Erase needs: the key client that holds the installation's wrapping key, the store of the seal block's wraps,
-// the installation's name as the sites' blocks were made with it, and the site.
-type EraseOptions struct {
+// SiteOptions are what Erase and OpenRotator need: the key client that holds the installation's wrapping key, the store of the seal
+// block's wraps, the installation's name as the sites' blocks were made with it, and the site.
+type SiteOptions struct {
 	Keys         keyv1alpha1connect.KeyStoreServiceClient
 	Items        storev1alpha1connect.ItemServiceClient
 	Installation string
@@ -218,37 +218,57 @@ type EraseOptions struct {
 	// DataKeys and RootInstallation are as in Options.
 	DataKeys         seal.DataKeys
 	RootInstallation string
+	// SealObserve and Clock are as in Options.
+	SealObserve func(context.Context, seal.Event)
+	Clock       func() time.Time
 }
+
+// bare is a site's seal block with session's own purposes and no token block: what a command mounts for one operation, which its
+// rules name.
+type bare struct {
+	client sealv1alpha1connect.SealServiceClient
+	stop   func()
+}
+
+func openBare(ctx context.Context, o SiteOptions, rules seal.Rules) (*bare, error) {
+	if !core.ValidSiteName(o.Site) {
+		return nil, fmt.Errorf("sealer: %q is not a site name", o.Site)
+	}
+	purposes, err := Purposes()
+	if err != nil {
+		return nil, err
+	}
+	installation, err := contextInstallation(o.DataKeys, o.Installation, o.RootInstallation)
+	if err != nil {
+		return nil, err
+	}
+	so := seal.Options{Keys: o.Keys, Items: o.Items, Purposes: purposes, Rules: rules, Installation: installation,
+		KeyPrefix: SealPrefix(o.Site), Observe: o.SealObserve, Now: o.Clock}
+	setDataKeys(&so, o.DataKeys, strings.TrimPrefix(o.Installation, InstallationPrefix), o.Wraps)
+	b, err := seal.New(ctx, so)
+	if err != nil {
+		return nil, err
+	}
+	path, h := b.Handler()
+	hc, stop := atoomx.Mount(path, h)
+	return &bare{client: sealv1alpha1connect.NewSealServiceClient(hc, "http://seal", call.ClientOptions()...),
+		stop: func() { stop(); b.Close() }}, nil
+}
+
+// Stop unmounts the block and wipes its cache.
+func (b *bare) Stop() { b.stop() }
 
 // Erase deletes every wrap of the site's seal scope, every purpose, generation and recipient (the seal block's Erase): what the site
 // sealed, its sessions, sign-in transactions and cached tokens, no longer opens, whoever still holds a copy of the store. It returns
 // the number of wraps deleted. Another instance that still serves the site stops opening within the cache's life (15 minutes), which
 // is why the site must not be served any more; the command that calls it refuses a site that is.
-func Erase(ctx context.Context, o EraseOptions) (int, error) {
-	if !core.ValidSiteName(o.Site) {
-		return 0, fmt.Errorf("sealer: %q is not a site name", o.Site)
-	}
-	purposes, err := Purposes()
+func Erase(ctx context.Context, o SiteOptions) (int, error) {
+	b, err := openBare(ctx, o, EraseRules(o.Site))
 	if err != nil {
 		return 0, err
 	}
-	installation, err := contextInstallation(o.DataKeys, o.Installation, o.RootInstallation)
-	if err != nil {
-		return 0, err
-	}
-	so := seal.Options{Keys: o.Keys, Items: o.Items, Purposes: purposes, Rules: EraseRules(o.Site), Installation: installation,
-		KeyPrefix: SealPrefix(o.Site)}
-	setDataKeys(&so, o.DataKeys, strings.TrimPrefix(o.Installation, InstallationPrefix), o.Wraps)
-	b, err := seal.New(ctx, so)
-	if err != nil {
-		return 0, err
-	}
-	defer b.Close()
-	path, h := b.Handler()
-	hc, stop := atoomx.Mount(path, h)
-	defer stop()
-	client := sealv1alpha1connect.NewSealServiceClient(hc, "http://seal", call.ClientOptions()...)
-	res, err := client.Erase(ctx, connect.NewRequest(&sealv1.EraseRequest{Scope: o.Site}))
+	defer b.Stop()
+	res, err := b.client.Erase(ctx, connect.NewRequest(&sealv1.EraseRequest{Scope: o.Site}))
 	if err != nil {
 		return 0, err
 	}
