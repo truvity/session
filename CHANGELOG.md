@@ -3,6 +3,11 @@
 What changed in session, newest first. What is built and what is not is in the
 [design](docs/design.md#16-status-and-next-steps).
 
+## Unreleased
+
+- atoom 0.40.1 (before: 0.38.0), a security fix: please update. Not breaking: an ordinary rolling update of every process, with no change of data, flags or rights. The driver images of atoom, where a deployment runs them as processes of their own, move to 0.40.1.
+- The WARN line `item skipped` for an entry of a signing ring says the entry's `state` ([after the move](docs/key-rotation.md#moving-to-proven-wraps-and-entries)). Not breaking.
+
 ## v0.13.0 - 2026-12-30
 
 - `session serve` waits for its key store when it starts ([decision 0070](docs/decisions/0070-a-start-waits-for-a-key-store-that-is-temporarily-not-available.md), proposed; [what to expect](docs/key-rotation.md#when-the-key-store-is-not-available)). While the store is temporarily not available (not reached, throttled, sealed, busy or locked), the start tries again for up to 2 minutes, with at most 12 attempts, and logs a warning at each pause. Before, it ended at once, or it started with a site that answered 503 until a restart, or with signatures that failed. An access denial, a missing or disabled key and a value that does not open are still final at once. No new flag, and the chart is unchanged. Not breaking; what a deployment may notice:

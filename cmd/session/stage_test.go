@@ -431,13 +431,16 @@ func TestTheDroppedEntriesOfPastDaysAreSkippedAfterTheMove(t *testing.T) {
 	skipped := map[string]bool{}
 	for _, line := range strings.Split(out.String(), "\n") {
 		var l struct {
-			Msg, Kid string
+			Msg, Kid, State string
 		}
 		if line == "" || json.Unmarshal([]byte(line), &l) != nil || l.Msg != "item skipped" {
 			continue
 		}
 		if !dropped[l.Kid] {
 			t.Errorf("skipped %s, which was not dropped", l.Kid)
+		}
+		if l.State != "dropped" {
+			t.Errorf("the log says the state %q of %s", l.State, l.Kid)
 		}
 		skipped[l.Kid] = true
 	}
@@ -447,6 +450,29 @@ func TestTheDroppedEntriesOfPastDaysAreSkippedAfterTheMove(t *testing.T) {
 	want := fmt.Sprintf("session_items_skipped_total{site=\"docs\",kind=\"ring-entry\"} %d\n", len(skipped))
 	if got := metricsOf(t, a); !strings.Contains(got, want) {
 		t.Errorf("no %q in\n%s", want, got)
+	}
+}
+
+// The seal block's warning about a generation is logged with its reason, and is no skipped item; a fact that is neither is not logged.
+func TestAGenerationWarningIsLogged(t *testing.T) {
+	out := logs(t)
+	observe := sealFacts("docs", nil)
+	observe(context.Background(), seal.Event{Action: seal.EventMake, Purpose: core.PurposeLookupKey, Scope: "docs", Generation: 1})
+	if out.String() != "" {
+		t.Fatalf("logged: %s", out.String())
+	}
+	observe(context.Background(), seal.Event{Action: seal.EventWarning, Purpose: core.PurposeLookupKey, Scope: "docs", Generation: 2,
+		Reason: seal.WarningNotWrapped})
+	var l struct {
+		Level, Msg, Event, Site, Purpose, Scope, Reason string
+		Generation                                      uint32
+	}
+	if err := json.Unmarshal([]byte(out.String()), &l); err != nil {
+		t.Fatalf("%v in %q", err, out.String())
+	}
+	if l.Level != "WARN" || l.Msg == "item skipped" || l.Event != seal.EventWarning || l.Site != "docs" ||
+		l.Purpose != core.PurposeLookupKey || l.Scope != "docs" || l.Generation != 2 || l.Reason != seal.WarningNotWrapped {
+		t.Errorf("logged %+v", l)
 	}
 }
 
