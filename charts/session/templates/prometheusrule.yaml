@@ -213,10 +213,11 @@ spec:
             sum by (namespace, site) (increase(session_logout_unfinished_total{ {{- $match -}} }[1h])) > 0
           labels: {severity: warning}
           annotations:
-            summary: {{ `session gave up a sign-out from the issuer for the site {{ $labels.site }}` }}
+            summary: {{ `session gave up a sign-out for the site {{ $labels.site }}` }}
             description: >-
-              {{ `In the last hour at least one back-channel logout of the site {{ $labels.site }} was given up before the sessions
-              had ended. The person's session may go on. The ERROR line "back-channel logout: ..." says why.` }}
+              {{ `In the last hour at least one sign-out of the site {{ $labels.site }}, from the issuer or a person's own, was given
+              up before the sessions had ended. The person's session may go on. The ERROR line "back-channel logout: ..." or
+              "person's logout: ..." says why.` }}
             runbook_url: {{ $doc }}#sessionlogoutunfinished
         # Not increase(): it extrapolates, and the number of ring entries is compared with an exact one. A server counts an entry
         # at most once an hour, so 55 minutes hold each at most once, and the alert is kept over the gap. It counts a wrap at most

@@ -3,6 +3,7 @@ package signin_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -53,7 +54,8 @@ type ownSite struct {
 
 func newOwnSite(t *testing.T) *ownSite {
 	t.Helper()
-	s := &ownSite{issuersSite: newIssuersSite(t, 0, newFakeIssuer(t, true, http.StatusOK)), log: &syncLog{}}
+	// None of these tests is about the store's timeout: a long one keeps a slow machine from failing a read.
+	s := &ownSite{issuersSite: newIssuersSiteWithin(t, 30*time.Second, 0, newFakeIssuer(t, true, http.StatusOK)), log: &syncLog{}}
 	s.handler.SetLog(slog.New(slog.NewJSONHandler(s.log, nil)))
 	s.handler.HurryLogouts(10*time.Second, time.Minute, 10*time.Millisecond)
 	s.id = s.signInAlice(t)
@@ -69,17 +71,22 @@ func newOwnSite(t *testing.T) *ownSite {
 
 func (s *ownSite) signInAlice(t *testing.T) string {
 	t.Helper()
-	// As signedIn: on a loaded machine under -race even the double can need longer than Rules.StoreTimeout.
-	for end := time.Now().Add(10 * time.Second); ; {
-		id, err := s.core.Create(context.Background(), &core.Record{Subject: "alice", Issuer: s.fakes[0].srv.URL, SID: "sid-1",
-			IDToken: "id-token-secret", AccessToken: "access-secret", RefreshToken: "refresh-secret"}, s.core.Now())
-		if err == nil {
-			return id
-		}
-		if time.Now().After(end) {
-			t.Fatal(err)
-		}
+	id, err := s.core.Create(context.Background(), &core.Record{Subject: "alice", Issuer: s.fakes[0].srv.URL, SID: "sid-1",
+		IDToken: "id-token-secret", AccessToken: "access-secret", RefreshToken: "refresh-secret"}, s.core.Now())
+	if err != nil {
+		t.Fatal(err)
 	}
+	return id
+}
+
+// alive is whether the session is there. A read that fails says neither, and fails the test.
+func (s *ownSite) alive(t *testing.T, id string) bool {
+	t.Helper()
+	_, err := s.core.Load(context.Background(), id)
+	if err != nil && !errors.Is(err, core.ErrNotFound) {
+		t.Fatal(err)
+	}
+	return err == nil
 }
 
 // post is the person's logout of the session id, in a request that ends with ctx.
@@ -124,7 +131,7 @@ func (s *ownSite) once(t *testing.T) {
 	if rv := s.fakes[0].revocations(); len(rv) != 1 || rv[0].Get("token") != "refresh-secret" {
 		t.Fatalf("revocations %v", rv)
 	}
-	if s.alive(s.id) {
+	if s.alive(t, s.id) {
 		t.Fatal("the session is alive")
 	}
 	if n := s.core.Metrics().LogoutsUnfinished(); n != 0 {
@@ -187,7 +194,7 @@ func TestAPersonsLogoutWhoseSessionCannotBeRead(t *testing.T) {
 	s.mem.Down.Store(false)
 	s.finished(t)
 	s.nothing(t)
-	if s.log.lines("WARN", "person's logout: not done, the session could not be read") != 1 || !s.alive(s.id) ||
+	if s.log.lines("WARN", "person's logout: not done, the session could not be read") != 1 || !s.alive(t, s.id) ||
 		s.core.Metrics().LogoutsUnfinished() != 0 {
 		t.Fatalf("log %s", s.log.String())
 	}
@@ -281,7 +288,7 @@ func TestAPersonWhoSignsInAgainDuringALogoutStaysSignedIn(t *testing.T) {
 	// The new session may be made before or after the next try of the old one's delete.
 	again := s.signInAlice(t)
 	s.once(t)
-	if !s.alive(again) {
+	if !s.alive(t, again) {
 		t.Fatal("the logout ended the new session")
 	}
 }
@@ -295,13 +302,31 @@ func TestAPersonsLogoutThatIsGivenUp(t *testing.T) {
 	s.finished(t)
 	s.nothing(t)
 	if s.core.Metrics().LogoutsUnfinished() != 1 || s.log.lines("ERROR", "person's logout: given up") != 1 ||
-		s.log.lines("WARN", "person's logout") != 1 || !s.alive(s.id) {
+		s.log.lines("WARN", "person's logout") != 1 || !s.alive(t, s.id) {
 		t.Fatalf("counted %d, log %s", s.core.Metrics().LogoutsUnfinished(), s.log.String())
 	}
 	s.mem.WritesDown.Store(false)
 	s.handler.HurryLogouts(10*time.Second, time.Minute, 10*time.Millisecond)
 	signedOut(t, s.post(context.Background(), s.id))
-	if s.logouts() != 1 || len(s.fakes[0].revocations()) != 1 || s.alive(s.id) {
+	if s.logouts() != 1 || len(s.fakes[0].revocations()) != 1 || s.alive(t, s.id) {
+		t.Fatalf("the next try: %v", s.audit.kinds())
+	}
+}
+
+// A request that comes while another still holds the entry of a logout that was given up starts its own work.
+func TestAPersonsLogoutAfterOneThatIsGivenUpAndStillHeld(t *testing.T) {
+	s := newOwnSite(t)
+	s.handler.HurryLogouts(10*time.Second, 50*time.Millisecond, 10*time.Millisecond)
+	release := s.handler.HoldOwn(s.id)
+	s.mem.WritesDown.Store(true)
+	unavailable(t, s.post(context.Background(), s.id))
+	waitFor(t, "the end of the run", func() bool { running, _ := s.handler.OwnLogouts(); return running == 0 })
+	s.mem.WritesDown.Store(false)
+	s.handler.HurryLogouts(10*time.Second, time.Minute, 10*time.Millisecond)
+	signedOut(t, s.post(context.Background(), s.id))
+	release()
+	s.finished(t)
+	if s.logouts() != 1 || len(s.fakes[0].revocations()) != 1 || s.alive(t, s.id) || s.core.Metrics().LogoutsUnfinished() != 1 {
 		t.Fatalf("the next try: %v", s.audit.kinds())
 	}
 }
@@ -313,7 +338,7 @@ func TestAPersonsLogoutAboveTheLimit(t *testing.T) {
 	unavailable(t, s.post(context.Background(), s.id))
 	s.handler.SetOwnRunning(0)
 	s.nothing(t)
-	if s.core.Metrics().LogoutsUnfinished() != 1 || s.log.lines("ERROR", "person's logout: too many") != 1 || !s.alive(s.id) {
+	if s.core.Metrics().LogoutsUnfinished() != 1 || s.log.lines("ERROR", "person's logout: too many") != 1 || !s.alive(t, s.id) {
 		t.Fatalf("counted %d, log %s", s.core.Metrics().LogoutsUnfinished(), s.log.String())
 	}
 }
@@ -340,7 +365,7 @@ func TestAServerThatStopsAndAPersonsLogout(t *testing.T) {
 		}
 		close(release)
 		<-stopped
-		if s.logouts() != 1 || len(s.fakes[0].revocations()) != 1 || s.alive(s.id) {
+		if s.logouts() != 1 || len(s.fakes[0].revocations()) != 1 || s.alive(t, s.id) {
 			t.Fatalf("after the stop: %v", s.audit.kinds())
 		}
 	})

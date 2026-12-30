@@ -31,6 +31,12 @@ var issuerIDs = []string{"corp", "partner"}
 
 func newIssuersSite(t *testing.T, remember time.Duration, fakes ...*fakeIssuer) *issuersSite {
 	t.Helper()
+	return newIssuersSiteWithin(t, 0, remember, fakes...)
+}
+
+// newIssuersSiteWithin is newIssuersSite with its own Rules.StoreTimeout; 0 is the default.
+func newIssuersSiteWithin(t *testing.T, storeTimeout, remember time.Duration, fakes ...*fakeIssuer) *issuersSite {
+	t.Helper()
 	mem := storetest.New(nil)
 	items, stop := mem.Client()
 	t.Cleanup(stop)
@@ -51,7 +57,7 @@ func newIssuersSite(t *testing.T, remember time.Duration, fakes ...*fakeIssuer) 
 	}
 	ev := &events{}
 	c, err := core.New(core.Options{Items: items, Seal: blocks.Sealer, Audit: ev, Rules: core.Rules{Site: "docs", Host: "docs.example.test",
-		Issuers: urls, Routes: []core.Route{{Prefix: "/", Mode: core.ModeSession}}}})
+		Issuers: urls, Routes: []core.Route{{Prefix: "/", Mode: core.ModeSession}}, StoreTimeout: storeTimeout}})
 	if err != nil {
 		t.Fatal(err)
 	}
