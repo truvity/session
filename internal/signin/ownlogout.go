@@ -54,7 +54,7 @@ func (h *Handler) endSession(ctx context.Context, id string) (*core.Session, int
 			return nil, http.StatusOK
 		}
 		if err != nil {
-			reason := "store"
+			reason := core.FailedStore(err)
 			if core.CallerGone(ctx, err) {
 				reason = "caller_gone"
 			}
@@ -161,12 +161,12 @@ func (h *Handler) deleteOwn(ctx context.Context, id string) bool {
 		}
 		if try == 1 {
 			h.log.Warn("person's logout: not done yet, session goes on with it",
-				slog.String("step", "delete"), slog.String("reason", "store"), failure(err), slog.Int("try", try))
+				slog.String("step", "delete"), slog.String("reason", core.FailedStore(err)), failure(err), slog.Int("try", try))
 		}
 		select {
 		case <-ctx.Done():
 			h.log.Error("person's logout: given up",
-				slog.String("step", "delete"), slog.String("reason", "store"), failure(err), slog.Int("try", try))
+				slog.String("step", "delete"), slog.String("reason", core.FailedStore(err)), failure(err), slog.Int("try", try))
 			return false
 		case <-time.After(pause):
 		}

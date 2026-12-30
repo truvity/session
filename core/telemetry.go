@@ -51,7 +51,7 @@ const (
 	OutcomeError = "error"
 	// OutcomeIssuer is a sign-in that the issuer's endpoints did not serve.
 	OutcomeIssuer = "issuer"
-	// OutcomeUnavailable is a sign-in that session could not serve: the store or the audit log.
+	// OutcomeUnavailable is a sign-in that session could not serve: the store, the key store or the audit log.
 	OutcomeUnavailable = "unavailable"
 	// OutcomeGone is a sign-in or an exchange whose caller went away before what it waited for had answered (CallerGone). It is also the
 	// reason of such a check.
@@ -76,7 +76,7 @@ var (
 var signInEnds = []struct{ outcome, reason string }{
 	{OutcomeOK, ""},
 	{OutcomeIssuer, "par"}, {OutcomeIssuer, "token"},
-	{OutcomeUnavailable, "store"}, {OutcomeUnavailable, "audit"},
+	{OutcomeUnavailable, ReasonStore}, {OutcomeUnavailable, ReasonKeyStore}, {OutcomeUnavailable, "audit"},
 	{OutcomeRefused, "issuer"}, {OutcomeRefused, "state"}, {OutcomeRefused, "binding"}, {OutcomeRefused, "iss"}, {OutcomeRefused, "issuer_error"},
 	{OutcomeRefused, "code"}, {OutcomeRefused, "id_token"}, {OutcomeRefused, "nonce"}, {OutcomeRefused, "azp"}, {OutcomeRefused, "logged_out"},
 	{OutcomeGone, "store"}, {OutcomeGone, "par"}, {OutcomeGone, "token"},
@@ -99,7 +99,7 @@ type flow struct {
 	exchangeRefused [9]atomic.Int64
 	refreshes       [4]atomic.Int64
 	signInsStarted  atomic.Int64
-	signIns         [19]atomic.Int64
+	signIns         [20]atomic.Int64
 }
 
 // index is the place of a word in a short list, the last place for one that is not there.

@@ -77,6 +77,7 @@ Each record stands alone: status and date, context, decision, consequences and r
 | [0073](0073-data-keys-under-the-root-and-a-key-service.md) | An installation may keep its data keys under the root key, `--data-keys under-root`, and the root may be at a key service over the network; the key service's example and test are built, the shape not production ready (proposed) |
 | [0074](0074-session-finishes-the-persons-logout-too.md) | The person's own logout, once its session was read, is finished by session as the issuer's is: deleted, recorded once and the refresh token revoked, also when the delete's answer is lost or the browser goes away (proposed) |
 | [0075](0075-the-authorizer-on-lambda-before-a-first-run.md) | On Lambda what is kept for a time is timed by the wall clock; the authorizer finishes the audit records of a ring's change inside the request and opens the signing pair at its start; the functions' memory, timeout and rights (proposed) |
+| [0076](0076-the-minter-waits-for-its-socket-and-key-store-is-a-word.md) | `mint` waits up to 30 seconds for the socket of its key driver, and still makes one attempt for each ring; a data key that cannot be made or opened is `key_store` in logs and counters, not `store` (proposed) |
 
 ## How the records are kept
 

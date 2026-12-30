@@ -20,7 +20,26 @@ import (
 var (
 	ErrNotFound  = errors.New("session: not found")
 	ErrLoggedOut = errors.New("session: a logout arrived during the sign-in")
+	// ErrKeyStore marks a failure of the Sealer that is the key store's and not the session store's: a data key could not be made
+	// or opened, because the key store did not answer or refused. It is still a 503; only the word of its reason differs
+	// (decision 0076).
+	ErrKeyStore = errors.New("session: the key store did not give a key")
 )
+
+// The words for what failed, in a log line and in the label reason: the session store, or the key store behind the Sealer.
+const (
+	ReasonStore    = "store"
+	ReasonKeyStore = "key_store"
+)
+
+// FailedStore is the word for the error of a store operation: ReasonKeyStore when the Sealer says so (ErrKeyStore), else
+// ReasonStore.
+func FailedStore(err error) string {
+	if errors.Is(err, ErrKeyStore) {
+		return ReasonKeyStore
+	}
+	return ReasonStore
+}
 
 // Claims are the person's claims, cached at sign-in for the policy decision and whoami.
 type Claims struct {

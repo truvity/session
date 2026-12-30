@@ -4,7 +4,7 @@
 #
 # Make these first:
 #   the key service, with the rights of the two ServiceAccounts, session and session-mint
-#   the image of the key driver in place of KEY_DRIVER_IMAGE, by digest
+#   the image of the key driver in place of KEY_DRIVER_IMAGE, by digest (../README.md says where the digest is found)
 #   the ConfigMap key-service-ca with the key ca.pem: the authority of the service's certificate
 #   the ConfigMaps of purposes: kubectl -n session apply -f purposes.yaml
 #   the Secret session-postgres with the key dsn, and the queue with the audit writer that reads it
