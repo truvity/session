@@ -165,7 +165,7 @@ func TestSignInAndAuthorizerInTheEmulator(t *testing.T) {
 	k := kmstest.New()
 	k.AddRootKey("alias/session/app/root")
 	k.AddAgreementKey("alias/session/app/wrapping")
-	serveOn(t, e.kms, kmsHandler(k))
+	serveOn(t, e.kms, kmstest.Handler(k))
 	if out, err := exec.Command(e.mint).CombinedOutput(); err != nil { //nolint:gosec // G204: the script the recipe wrote
 		t.Fatalf("session mint: %v\n%s", err, out)
 	}
