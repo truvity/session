@@ -86,6 +86,9 @@ type app struct {
 	auditOut io.Writer
 	// start is the wait for a key store that is not available while `session serve` starts (startwait.go); nil in every other command.
 	start *startWait
+	// dataKeysLooked are the sites that the guard of --data-keys has looked at, and dataKeysMarked those whose marker it found or
+	// wrote (datakeys.go).
+	dataKeysLooked, dataKeysMarked map[string]bool
 }
 
 // siteRead is a site file as openInstallation read it: the document, or the reason it could not be read.
@@ -144,6 +147,10 @@ func build(ctx context.Context, f serveFlags, serve bool) (*app, error) {
 		}
 	}()
 	if err := a.openInstallation(ctx); err != nil {
+		return nil, err
+	}
+	// A store whose data keys are of the other mode stops the whole start (decision 0073).
+	if err := a.guardDataKeys(ctx); err != nil {
 		return nil, err
 	}
 	// A site that the defaults must not open stops the whole start, not only that site (decision 0068). Any other failure of the
@@ -255,9 +262,10 @@ func (a *app) openInstallation(ctx context.Context) error {
 		}
 		a.anchors[s] = true
 	}
-	// The wrapping key and the anchor keys are key-port keys that --key names; the root and the keys of the overlap are not.
+	// The wrapping key and the anchor keys are key-port keys that --key names; the root and the keys of the overlap are not. Under the
+	// root the data root stands where the wrapping key stood, and takes the root's driver and key.
 	var slots, keySlots []atoomx.KeySlot
-	keySlots = sealer.KeySlots(a.installation)
+	keySlots = sealer.KeySlotsFor(f.dataKeyMode(), a.installation)
 	for _, s := range names {
 		if a.anchors[s] {
 			keySlots = append(keySlots, signin.KeySlots(s)...)
@@ -300,10 +308,11 @@ func (a *app) openInstallation(ctx context.Context) error {
 		choices[sealer.RootPurpose(a.installation)] = rootChoice
 	}
 	// The lab root is a file beside the software keys, and the software driver refuses a state directory that holds a file of a
-	// purpose it was not declared. So the local run's minter declares the software keys too (decision 0065); it makes and uses none.
+	// purpose it was not declared. So the local run's minter declares the software keys too (decision 0065), and under the root the
+	// data root, whose file is in that directory as well; it makes and uses none.
 	if a.minter && rootChoice.Driver == atoomx.DriverLab {
 		for _, k := range keySlots {
-			if choices[k.Declaration.Name].Driver == atoomx.DriverSoftware {
+			if d := choices[k.ChoiceName()].Driver; d == atoomx.DriverSoftware || d == atoomx.DriverLab {
 				slots = append(slots, k)
 			}
 		}
@@ -579,13 +588,16 @@ func (a *app) openSigning(ctx context.Context, s *siteApp, bundle string) (*sign
 	// The next load finds that ring changed and reports nothing.
 	kr, metrics := audit.NewKeyRing(s.name), core.NewMetrics()
 	kr.Lost = lostKeyRecord(metrics)
+	if err := a.checkDataKeys(ctx, s.name); err != nil {
+		return nil, err
+	}
 	if err := a.refuseEarlierData(ctx, s.name); err != nil {
 		return nil, err
 	}
 	observe := ringFacts(s.name, s.site, kr.Observe)
 	sb, err := sealer.Open(ctx, sealer.Options{Keys: a.routed, Items: a.store.Items, Installation: sealer.InstallationPrefix + a.installation, Site: s.name,
 		Tokens: anchorPurposes, Observe: observe, Wraps: a.f.wrapForm(), Entries: a.f.ringEntries(), Revoked: a.f.revokedKids,
-		SealObserve: sealFacts(s.name, s.site), Clock: a.f.clock})
+		SealObserve: sealFacts(s.name, s.site), Clock: a.f.clock, DataKeys: a.f.dataKeyMode(), RootInstallation: a.f.rootInstallation})
 	if err != nil {
 		return nil, a.ringHint(err)
 	}
@@ -606,7 +618,7 @@ func (a *app) openSigning(ctx context.Context, s *siteApp, bundle string) (*sign
 	}
 	wb, err := sealer.OpenWrapped(ctx, sealer.WrappedOptions{Keys: a.routed, Items: a.store.Items, Site: s.name, LocalInstallation: a.installation,
 		Installation: a.f.rootInstallation, Purposes: wrappedPurposes, Observe: observe, Entries: a.f.ringEntries(), Revoked: a.f.revokedKids,
-		SealObserve: sealFacts(s.name, s.site), Clock: a.f.clock})
+		SealObserve: sealFacts(s.name, s.site), Clock: a.f.clock, DataKeys: a.f.dataKeyMode()})
 	if err != nil {
 		return nil, a.ringHint(err)
 	}

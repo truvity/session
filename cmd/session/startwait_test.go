@@ -83,6 +83,13 @@ func (k *flakyKMS) GenerateDataKeyPairWithoutPlaintext(ctx context.Context, in *
 	return k.KMS.GenerateDataKeyPairWithoutPlaintext(ctx, in, o...)
 }
 
+func (k *flakyKMS) GenerateDataKey(ctx context.Context, in *kms.GenerateDataKeyInput, o ...func(*kms.Options)) (*kms.GenerateDataKeyOutput, error) {
+	if err := k.fault(ctx, kmstest.OpGenerateDataKey); err != nil {
+		return nil, err
+	}
+	return k.KMS.GenerateDataKey(ctx, in, o...)
+}
+
 // driverText is in every error the faults answer: no message of the start may carry it.
 const driverText = "text-of-the-key-service"
 

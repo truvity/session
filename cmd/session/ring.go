@@ -142,6 +142,9 @@ func ring(args []string, w io.Writer) error {
 	if err := a.openInstallation(ctx); err != nil {
 		return err
 	}
+	if err := a.guardDataKeys(ctx); err != nil {
+		return err
+	}
 	names := a.names
 	switch {
 	case ringSite != "":

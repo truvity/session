@@ -80,7 +80,8 @@ var errEarlierData = errors.New("the store holds data of an earlier release: fol
 // it would be lost without a word (decision 0068). The stages of the move are not refused. It sees that a second stage has run at
 // some time, not that it was the last one: an installation that went back to the first stage is not refused.
 func (a *app) refuseEarlierData(ctx context.Context, site string) error {
-	if a.f.moveUnfinished() {
+	// Under the root there are no wraps of any form: the guard of --data-keys refuses a store that holds one (datakeys.go).
+	if a.f.moveUnfinished() || a.f.underRoot() {
 		return nil
 	}
 	earlier, err := sealer.HoldsOnlyFirstFormData(ctx, a.store.Items, site)
@@ -96,7 +97,7 @@ func (a *app) refuseEarlierData(ctx context.Context, site string) error {
 // firstProvenKey makes a data key with a proven wrap in the second stage, when the site has none, so that a site without traffic
 // can go on to the defaults: refuseEarlierData looks for one.
 func (a *app) firstProvenKey(ctx context.Context, b *sealer.Block) error {
-	if a.f.wrapForm() != seal.WrapsProven || a.f.ringEntries() != token.EntriesUnproven {
+	if a.f.underRoot() || a.f.wrapForm() != seal.WrapsProven || a.f.ringEntries() != token.EntriesUnproven {
 		return nil
 	}
 	if _, err := b.Mac(ctx, core.PurposeLookupKey, []byte("session/move")); err != nil {
@@ -110,6 +111,10 @@ func (a *app) ringHint(err error) error {
 	// The seal block does not make a data key that is not there.
 	if reason, ok := refusal.Reason(err); !ok || reason != seal.ReasonCreate || a.f.moveUnfinished() {
 		return err
+	}
+	if a.f.underRoot() {
+		return fmt.Errorf("%w (when this is the first start of serve and `session mint` has run since an earlier UTC day: stop serve, "+
+			"empty the store, run `session mint` and start serve the same UTC day; docs/key-rotation.md)", err)
 	}
 	return fmt.Errorf("%w (when this is the first start of serve and `session mint` has run since an earlier UTC day, or the "+
 		"move is not finished: with serve stopped, run `session ring show` once for this site (--ring-site) with --wraps proven "+
