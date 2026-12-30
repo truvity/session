@@ -28,7 +28,7 @@ The rest of this guide is the AWS KMS root, but for [the self-hosted key service
 ## What you need
 
 - A Linux machine with systemd and PostgreSQL. The unit files are written for systemd 250 or newer.
-- For the [key service form](#the-root-at-a-self-hosted-key-service), read that section in place of the AWS KMS line below.
+- For the [key service form](#the-root-at-a-self-hosted-key-service), read that section in place of the AWS KMS line below. It needs a release **after 0.14.1**: the archives up to 0.14.1 lack the files of `key-service/`, and `session mint` of those releases does not wait for the socket of its driver.
 - **The one-machine archive of a [release](https://github.com/truvity/session/releases)**, `session-one-machine_<version>_linux_<arch>.tar.gz`: the binary and the files below. Install the binary as `/usr/local/bin/session`, owned by root, mode 0755. The archives up to 0.12.0 lack one file, [sysusers.conf](../deploy/one-machine/sysusers.conf): take it from the repository. Check the archive first: `sha256sum -c --ignore-missing SHA256SUMS`.
 - An issuer with a confidential client for session, `private_key_jwt`, PKCE S256 and pushed authorization requests ([install.md](install.md#register-the-client-at-the-issuer)). An issuer without pushed authorization requests needs `client.par: unavailable` in the site file.
 - In AWS KMS, the root under `alias/session/<site>/root`, and two identities: one that may only make pairs under it (`mint`), one that may only open them (`serve`). The key spec, the calls and the encryption context are in [key-rotation.md](key-rotation.md#what-the-deployment-provides).
@@ -239,8 +239,8 @@ All are in [deploy/one-machine/key-service](../deploy/one-machine/key-service), 
 | --- | --- | --- |
 | [session-keys.service](../deploy/one-machine/key-service/session-keys.service) | `/etc/systemd/system/` | The key driver of `serve`, as the user `session`. Its socket is `/run/session-keys/key.sock`, mode 0600 |
 | [session-mint-keys.service](../deploy/one-machine/key-service/session-mint-keys.service) | `/etc/systemd/system/` | The key driver of `mint`, as the user `session-mint`, `/run/session-mint-keys/key.sock` |
-| [session.service.d/key-service.conf](../deploy/one-machine/key-service/session.service.d/key-service.conf) | `/etc/systemd/system/session.service.d/` | `--root-key socket --data-keys under-root --key-socket`, and the order after the driver |
-| [session-mint.service.d/key-service.conf](../deploy/one-machine/key-service/session-mint.service.d/key-service.conf) | `/etc/systemd/system/session-mint.service.d/` | The same for `mint`, and a new run a minute after a run that failed |
+| [session.service.d/key-service.conf](../deploy/one-machine/key-service/session.service.d/key-service.conf) | `/etc/systemd/system/session.service.d/`, as `zz-key-service.conf` | `--root-key socket --data-keys under-root --key-socket`, and the order after the driver |
+| [session-mint.service.d/key-service.conf](../deploy/one-machine/key-service/session-mint.service.d/key-service.conf) | `/etc/systemd/system/session-mint.service.d/`, as `zz-key-service.conf` | The same for `mint`, and a new run a minute after a run that failed |
 | [key-service.env](../deploy/one-machine/key-service/key-service.env) | `/etc/session/key-service/`, 0644 | The service's address, certificate name and CA, the targets, and where the two tokens are. No secret |
 | [purposes-serve.json](../deploy/one-machine/key-service/purposes-serve.json), [purposes-mint.json](../deploy/one-machine/key-service/purposes-mint.json) | `/etc/session/key-service/`, 0644 | What each driver holds, the roots only: the output of `session purposes --site app --data-keys under-root --root-for serve`, and `mint` |
 | `ca.pem` (yours) | `/etc/session/key-service/`, 0644 | The authority of the service's certificate |
@@ -250,14 +250,22 @@ The minter is run again after a failure because the service may be locked for ho
 
 ### Install this form
 
-Follow [Install](#install) first (the AWS lines of `serve.env` and `mint.env` are not needed: delete them, and keep your audit transport). Then put the program `atoom-key-service` in `/usr/local/bin`, owned by root, mode 0755. session does not ship it: build it in a clone of your release, `CGO_ENABLED=0 go build -o atoom-key-service atoom.id/key/service/cmd/service`, which takes the atoom version of [go.mod](../go.mod).
+Follow [Install](#install) first (the AWS lines of `serve.env` and `mint.env` are not needed: delete them, and keep your audit transport), with a release after 0.14.1. Then put the program `atoom-key-service` in `/usr/local/bin`, owned by root, mode 0755. session does not ship it: build it in a clone of your release, `CGO_ENABLED=0 go build -o atoom-key-service atoom.id/key/service/cmd/service`, which takes the atoom version of [go.mod](../go.mod).
+
+**On a machine where you tried the [test root](#a-test-machine-without-aws) before**, remove its two drop-ins first. The drop-ins of this form are installed as `zz-key-service.conf`, so that their `ExecStart` wins over that of a `lab-root.conf`, but a `lab-root.conf` that stays still requires the test drivers:
+
+```
+rm -f /etc/systemd/system/session.service.d/lab-root.conf /etc/systemd/system/session-mint.service.d/lab-root.conf
+systemctl daemon-reload
+systemctl stop session-lab-keys.service session-lab-mint-keys.service
+```
 
 <!-- check: key-service-files -->
 ```
 install -d -m 0755 /etc/systemd/system /etc/session/key-service
 install -m 0644 deploy/one-machine/key-service/session-keys.service deploy/one-machine/key-service/session-mint-keys.service /etc/systemd/system/
-install -D -m 0644 deploy/one-machine/key-service/session.service.d/key-service.conf /etc/systemd/system/session.service.d/key-service.conf
-install -D -m 0644 deploy/one-machine/key-service/session-mint.service.d/key-service.conf /etc/systemd/system/session-mint.service.d/key-service.conf
+install -D -m 0644 deploy/one-machine/key-service/session.service.d/key-service.conf /etc/systemd/system/session.service.d/zz-key-service.conf
+install -D -m 0644 deploy/one-machine/key-service/session-mint.service.d/key-service.conf /etc/systemd/system/session-mint.service.d/zz-key-service.conf
 install -m 0644 deploy/one-machine/key-service/key-service.env deploy/one-machine/key-service/purposes-serve.json deploy/one-machine/key-service/purposes-mint.json /etc/session/key-service/
 ```
 
@@ -267,13 +275,27 @@ Then, with your CA and the two tokens:
 install -m 0644 ca.pem /etc/session/key-service/ca.pem
 install -m 0400 -o session -g session token-of-the-server /etc/session/key-service/token-serve
 install -m 0400 -o session-mint -g session-mint token-of-the-minter /etc/session/key-service/token-mint
-systemctl enable --now systemd-time-wait-sync.service
 systemctl daemon-reload
+```
+
+Make something wait for the clock. Which unit does it depends on what keeps the time on the machine:
+
+```
+systemctl is-active chrony.service chronyd.service systemd-timesyncd.service
+systemctl list-unit-files chrony-wait.service systemd-time-wait-sync.service
+```
+
+Then enable the one that belongs to the active service; it is disabled by default:
+
+```
+systemctl enable --now chrony-wait.service              # chrony
+systemctl enable --now systemd-time-wait-sync.service   # systemd-timesyncd
 ```
 
 - Edit `/etc/session/key-service/key-service.env`. For another site than `app`, change the roots and scopes there and in the two purposes files (with several sites, the roots have the installation's name).
 - Renew a token by writing the new one beside the old file, with the same owner and mode, and renaming it over. The drivers need no restart.
-- The drivers wait for `time-sync.target`, which means something only when a unit waits for the clock: `systemd-time-wait-sync.service` with systemd-timesyncd, or the equivalent of your time service. A token carries times, and a board without a clock battery starts with a wrong one.
+- After a change of `key-service.env` or of a purposes file, or with a new driver binary, restart both drivers: `systemctl restart session-keys.service session-mint-keys.service`. A restart of `session.service` does not restart them.
+- The drivers and the mint timer wait for `time-sync.target`, which means something only when one of the units above waits for the clock. A token carries times, and a board without a clock battery starts with a wrong one. With a waiter and no reachable time server the drivers and the mint timer do not start: with `systemd-time-wait-sync.service` for as long as no server answers; `chrony-wait.service`, as Ubuntu ships it, gives up after 3 minutes, and then they start with the clock as it is.
 
 Then [mint first](#start-mint-first): the drivers start with the units that need them.
 
@@ -297,7 +319,7 @@ Nothing needs a person on this machine. The order is: the network, the clock in 
 | While the service is away or locked | What happens |
 | --- | --- |
 | Each driver | Ends with the status 75 and is started again every 10 seconds, with no limit. It has no socket |
-| `session-mint.service` | A run waits 30 seconds for its driver, fails, and is run again a minute later |
+| `session-mint.service` | A run waits 30 seconds for its driver (a release after 0.14.1), fails, and is run again a minute later |
 | `session.service` | A start waits up to 2 minutes for the key store, ends, and is started again after 10 seconds |
 | Your proxy | Refuses every request that needs session: nothing is let through unchecked |
 
@@ -314,7 +336,7 @@ A disk, a backup or a snapshot of the machine holds the two tokens, the address 
 - calls the service as the server from any machine that reaches it, opens the signing pairs of the copy, **signs as your site**, and reads the sessions with the tokens of your issuer in them;
 - calls it as the minter, and seals pairs of their own under the root. Those count only in a store that the thief can write.
 
-The root itself never leaves the service, and there is no wrapping key file. Nothing on this machine protects the tokens: **this is why the form is not production ready.** Full disk encryption narrows it to whoever can boot the machine. After a theft:
+The root itself never leaves the service, and there is no wrapping key file. Nothing on this machine protects the tokens: **this is why the form is not production ready.** Full disk encryption narrows the theft of the disk to whoever can boot the machine. It does **not** protect a backup or a snapshot taken from the running machine: in those, the token files and the database are readable. After a theft:
 
 1. Revoke both identities at the key service, and provide new tokens.
 2. Revoke every kid that `ring show` lists and mint, as [for the AWS root](#a-stolen-disk-or-a-copy-of-it), with the three flags.
@@ -337,6 +359,8 @@ A site with `--anchor-client-assertion` (a client assertion on one key that neve
 | `session-lab-mint-keys.service` | `session-mint` | `/var/lib/session-lab-mint-keys` | the root, encrypt only |
 
 One shared directory does not work: a driver does not start on a directory that holds a key of a purpose it does not declare, so once `serve`'s driver has made its wrapping key there, the minter's driver cannot start again.
+
+On a machine that had the [key service form](#the-root-at-a-self-hosted-key-service), remove the `zz-key-service.conf` of `session.service.d` and of `session-mint.service.d` first: they sort after `lab-root.conf` and win.
 
 The root is made once and copied to the second directory (`app` is the site's name):
 
