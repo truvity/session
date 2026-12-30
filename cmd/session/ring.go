@@ -22,7 +22,9 @@ import (
 	"atoom.id/blocks/token/gen/atoom/token/v1alpha1/tokenv1alpha1connect"
 	"atoom.id/common/harden"
 
+	"github.com/truvity/session/internal/signin"
 	"github.com/truvity/session/internal/site"
+	"github.com/truvity/session/internal/sites"
 )
 
 // The Reconcile loop of `session serve` (decision 0038, R6 A): both rings every minute, with up to 10 seconds of jitter, so that
@@ -34,8 +36,9 @@ const (
 
 // reconcileLoop is the runner that applies the rings' rules now and then, for an idle site: a pre-published key becomes active
 // after its lead, and a retired key is dropped after its retention, without waiting for a signature or a key set. A failed
-// Reconcile is logged and tried again at the next tick: a ring that cannot be read already fails every signature closed.
-func reconcileLoop(tokens tokenv1alpha1connect.TokenServiceClient, every, jitter time.Duration) func(context.Context) error {
+// Reconcile is logged and tried again at the next tick: a ring that cannot be read already fails every signature closed. The site
+// keeps when the last generation of each ring ends, for its metrics.
+func reconcileLoop(tokens tokenv1alpha1connect.TokenServiceClient, st *sites.Site, every, jitter time.Duration) func(context.Context) error {
 	return func(ctx context.Context) error {
 		for {
 			wait := every
@@ -57,11 +60,34 @@ func reconcileLoop(tokens tokenv1alpha1connect.TokenServiceClient, every, jitter
 				slog.Warn("ring reconcile", "error", err.Error())
 				continue
 			}
+			lastGenerations(st, res.Msg.GetRings())
 			for _, c := range res.Msg.GetChanges() {
 				slog.Info("ring", "purpose", c.GetPurpose(), "kid", c.GetKid(), "change", c.GetChange(), "state", stateName(c.GetState()),
 					"reason", c.GetReason())
 			}
 		}
+	}
+}
+
+// lastGenerations tells the site when the last generation of each ring of pairs ends: a day after the start of its interval. Both are
+// midnights in UTC, the same for every installation, so the number says how many days the minter is ahead or behind and not when it ran.
+func lastGenerations(st *sites.Site, rings []*tokenv1.PurposeRing) {
+	for _, r := range rings {
+		var last int64
+		for _, k := range r.GetKeys() {
+			if k.GetSource() != tokenv1.KeySource_KEY_SOURCE_WRAPPED_PAIR {
+				continue
+			}
+			switch k.GetState() {
+			case tokenv1.KeyState_KEY_STATE_PRE_PUBLISHED, tokenv1.KeyState_KEY_STATE_ACTIVE:
+				last = max(last, k.GetNotBeforeUnixMs())
+			}
+		}
+		var ends time.Time
+		if last > 0 {
+			ends = time.UnixMilli(last).Add(signin.Interval)
+		}
+		st.LastGenerationEnds(r.GetPurpose(), ends)
 	}
 }
 

@@ -181,12 +181,15 @@ func (c *Core) loadKey(ctx context.Context, key []byte) (*Session, error) {
 }
 
 // touch refreshes the idle time when it is due, at most once per TouchEvery: a put at the version that was read (the store port
-// has no partial update, so the value is written again). A lost race is not an error.
+// has no partial update, so the value is written again). A lost race is not an error. A caller that goes away does not end the write:
+// the session was used, and what is counted as failed is then a fault of the store and never of the caller.
 func (c *Core) touch(ctx context.Context, s *Session) {
 	now := c.now()
 	if now.Sub(s.LastSeen) < c.rules.TouchEvery {
 		return
 	}
+	ctx, release := Detached(ctx)
+	defer release()
 	ctx, cancel := c.bound(ctx)
 	defer cancel()
 	put, err := c.sessionPut(ctx, s.key, s.Created, now, s.Expires, &s.Record)

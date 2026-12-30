@@ -82,7 +82,7 @@ The process is hardened as in a real installation (above).
 | `--check-nginx` | off | nginx `auth_request`, paths `/auth` and `/error-page` | nginx |
 | `--admin` | `127.0.0.1:9090` | `/healthz` and `/metrics` | Probes and the metrics scraper |
 
-`--admin` listens on loopback only unless you set it. A probe or a scraper that comes from outside the pod needs `--admin :9090`. `/healthz` answers 200 while at least one site is served; with several sites, watch `session_site_up` for each.
+`--admin` listens on loopback only unless you set it. A probe or a scraper that comes from outside the pod needs `--admin :9090`. `/healthz` answers 200 while at least one site is served; with several sites, watch `session_site_up` for each. The metrics, and sending them, the log and traces to an OpenTelemetry collector: [telemetry.md](telemetry.md).
 
 `/healthz` does not answer before the start is complete, and a start can wait up to 2 minutes for its key store ([key-rotation.md](key-rotation.md#when-the-key-store-is-not-available)). In manifests of your own, give the container a startup probe that allows at least 145 seconds, as the chart's does (every 5 seconds, 30 failures). That is enough in the ordinary case and no bound: slow reads of the policy or of the issuers come on top, and then the kubelet restarts the service, which begins its wait again. Allow more with many sites or slow issuers. A liveness probe alone would restart the service each time it waits.
 
@@ -368,8 +368,8 @@ networkPolicy:
 
 - With the chart's NetworkPolicy on, the scrape gets through only from `networkPolicy.metricsFrom`; the chart refuses the PodMonitor without it.
 - With a scrape of your own, leave the PodMonitor off and give the label `job` of its series in `monitoring.rules.job`. The series need the label `namespace` too. Scrape at least once a minute; with the alerts on, the chart refuses a `monitoring.podMonitor.interval` of more.
-- **The alert on `mint` needs kube-state-metrics**, with the label `namespace` of its series being the CronJob's. `mint` runs and ends, so nothing scrapes it, and the servers have no metric of it. Without kube-state-metrics set `monitoring.rules.mint.enabled: false`, or the alert fires all the time, and watch the CronJob in another way. What the servers show by themselves comes too late: [SessionCheckUnavailable](#sessioncheckunavailable), when the last pairs have ended.
-- **No metric counts failed sign-ins.** The log of `serve` has a line `sign-in path refused` with the step and the reason. A sign-in from outside, on a schedule, is the check that sees them all (`session-signin check`).
+- **The alert on `mint` needs kube-state-metrics**, with the label `namespace` of its series being the CronJob's. `mint` runs and ends, so nothing scrapes it. Without kube-state-metrics set `monitoring.rules.mint.enabled: false`, or the alert fires all the time, and watch the CronJob in another way, or `session_ring_last_generation_end_timestamp_seconds` of the servers: when the last pair of each ring ends. No alert of the chart reads it. [SessionCheckUnavailable](#sessioncheckunavailable) comes too late, when the last pairs have ended.
+- **No alert reads the failed sign-ins.** `session_signins_total` counts them by outcome and reason ([telemetry.md](telemetry.md#metrics)), and the log of `serve` has a line `sign-in path refused` with the step and the reason. A sign-in from outside, on a schedule, is the check that sees them all (`session-signin check`).
 - **Two kinds of 503 are not in `session_checks_total` and have no alert.** The requests over a site's `siteMaxInflight` are answered `site_busy` and counted in `session_site_inflight_refused_total`. The requests of a site that is not served are counted in `session_site_unavailable_total`; [SessionSiteNotServed](#sessionsitenotserved) fires for the site.
 - A rollout whose new servers do not start leaves the old ones serving, and no alert of session fires. The alerts on Deployments that come with most Prometheus installations show it.
 
@@ -385,7 +385,7 @@ Critical, for an installation of several sites. For 10 minutes a server has run 
 
 ### SessionCheckUnavailable
 
-Critical. More than `monitoring.rules.unavailablePercent` of a site's checks are answered 503: counted over 5 minutes, or over 20 minutes when they have at least 3 failures, with one in each half. The second is for a site with few requests. On such a site the alert is sure only from about one failing check in 6 minutes; fewer can go unseen, and a sign-in from outside sees those. The label `reason` says where to look:
+Critical. More than `monitoring.rules.unavailablePercent` of a site's checks are answered 503: counted over 5 minutes, or over 20 minutes when they have at least 3 failures, with one in each half. The second is for a site with few requests. On such a site the alert is sure only from about one failing check in 6 minutes; fewer can go unseen, and a sign-in from outside sees those. A check whose caller went away before the answer has the reason `gone` and does not count, so that a client cannot set off the alert. **So the proxy's timeout for a check must be longer than session's own** ([Envoy](#envoy)): with a shorter one, a store that hangs shows as `gone`, and this alert is quiet. The label `reason` says where to look:
 
 | `reason` | What failed |
 | --- | --- |
@@ -407,9 +407,9 @@ Read the log of the last Job: a line `failed site=... purpose=...` names the rin
 Critical. session could not send at least one audit record in the last 15 minutes, and does not send it again. What that means depends on the record:
 
 - The record of a sign-in: the sign-in was refused with 503, so nothing happened without a record. While no record can be sent, nobody can sign in.
-- Any other record, such as of a logout or a refused request: what it is about has happened, and the record is lost. The next record that gets through carries the number of those lost since the process started.
+- Any other record, such as of a logout, a refused request or a change of a signing key: what it is about has happened, and the record is lost. The next record that gets through carries the number of those lost since the process started.
 
-Look at the transport (the NATS stream and its credentials, the queue, or the socket's driver), and at the sealing key (`keys.wrapping`): without it the pseudonym in the record cannot be made. A single one can also be a caller that went away while its record was sent.
+Look at the transport (the NATS stream and its credentials, the queue, or the socket's driver), and at the sealing key (`keys.wrapping`): without it the pseudonym in the record cannot be made. A single one can also be a transport that was slow once: session waits 1 second for it, and 10 seconds for the record of a sign-in. A caller that goes away loses no record.
 
 ### SessionStoreWriteFailed
 
@@ -423,7 +423,7 @@ When the store refuses every write:
 
 When only the write of an exchanged token fails, requests pass, and the token is exchanged again for every request.
 
-**The alert can end without a repair**: when the last session has ended, no check writes any more. Check that a sign-in works. The alert needs 3 failures in 10 minutes, so on a site with fewer it does not fire. Nor does it where more than about 98% of the checks are for public routes: they write nothing, and `session_checks_total` does not tell them from the checks of a session. A caller that goes away during the write counts as a failure too; the 2% are there for that.
+**The alert can end without a repair**: when the last session has ended, no check writes any more. Check that a sign-in works. The alert needs 3 failures in 10 minutes, so on a site with fewer it does not fire. Nor does it where more than about 98% of the checks are for public routes: they write nothing, and `session_checks_total` does not tell them from the checks of a session. A single write that takes longer than `storeTimeout` counts as a failure too; the 2% are there for that. A caller that goes away does not count: its write is finished without it.
 
 ### SessionLogoutRevocationFailed
 
@@ -445,7 +445,7 @@ The configuration the tests run is [examples/envoy/envoy.yaml](../examples/envoy
 - a route for `/_session/` with `ext_authz` disabled, and one for `/.well-known/oauth-protected-resource` and every path under it when a route takes a bearer ([an AI agent calling your site](agents.md));
 - `failure_mode_allow: false` and `status_on_error: ServiceUnavailable`;
 - `allowed_headers`: `cookie`, `authorization`, `accept`, `sec-fetch-mode`, `sec-fetch-site`, `origin`, `x-requested-with`;
-- a check timeout longer than session's store timeout plus its exchange timeout (1.5 s + 2 s by default);
+- a check timeout longer than session's store timeout plus its exchange timeout (1.5 s + 2 s by default; the example has 4 s). With a store that reads in time and is slow to write, a check can take one store timeout more, for the write of the idle time, at most once a minute for each session, or of the lock of an exchange;
 - an access log that does not print `cookie` or `authorization`.
 
 ## Envoy Gateway

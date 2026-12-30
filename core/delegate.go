@@ -124,7 +124,9 @@ func (c *Core) delegatedToken(ctx context.Context, t *bearerToken, raw string, r
 
 // delegate asks the issuer. ends is until when the token may be served from the cache: never past the caller's token.
 func (c *Core) delegate(ctx context.Context, iss Delegator, t *bearerToken, raw string, route Route) (string, time.Time, error) {
-	out, err := iss.Delegate(ctx, raw, route.Audience)
+	xctx, end := c.span(ctx, SpanExchange)
+	out, err := iss.Delegate(xctx, raw, route.Audience)
+	c.countExchange(ctx, err, out.AccessToken != "" && out.AccessToken != raw, end)
 	var refused *RefusedError
 	if errors.As(err, &refused) {
 		c.Emit(ctx, Event{Kind: EventExchange, Subject: t.subject, Issuer: t.issuer, Audience: route.Audience, Reason: refused.Code})

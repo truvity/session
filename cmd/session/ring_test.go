@@ -16,10 +16,12 @@ import (
 	tokenv1 "atoom.id/blocks/token/gen/atoom/token/v1alpha1"
 	"atoom.id/blocks/token/gen/atoom/token/v1alpha1/tokenv1alpha1connect"
 
+	"github.com/truvity/session/core"
 	"github.com/truvity/session/internal/audit"
 	"github.com/truvity/session/internal/sealer"
 	"github.com/truvity/session/internal/sealer/sealertest"
 	"github.com/truvity/session/internal/signin"
+	"github.com/truvity/session/internal/sites"
 	"github.com/truvity/session/internal/storetest"
 )
 
@@ -162,7 +164,12 @@ type reconcileCounter struct {
 
 func (r *reconcileCounter) Reconcile(context.Context, *connect.Request[tokenv1.ReconcileRequest]) (*connect.Response[tokenv1.ReconcileResponse], error) {
 	r.n.Add(1)
-	return connect.NewResponse(&tokenv1.ReconcileResponse{Changes: []*tokenv1.RingChange{{Purpose: "identity-header", Kid: "k", Change: "dropped",
+	pair := func(state tokenv1.KeyState, day int64) *tokenv1.RingKey {
+		return &tokenv1.RingKey{Source: tokenv1.KeySource_KEY_SOURCE_WRAPPED_PAIR, State: state, NotBeforeUnixMs: day * 86_400_000, AddedUnixMs: 1}
+	}
+	return connect.NewResponse(&tokenv1.ReconcileResponse{Rings: []*tokenv1.PurposeRing{{Purpose: "identity-header", Keys: []*tokenv1.RingKey{
+		pair(tokenv1.KeyState_KEY_STATE_RETIRING, 99), pair(tokenv1.KeyState_KEY_STATE_ACTIVE, 100), pair(tokenv1.KeyState_KEY_STATE_PRE_PUBLISHED, 101),
+		pair(tokenv1.KeyState_KEY_STATE_REVOKED, 102)}}, {Purpose: "client-assertion"}}, Changes: []*tokenv1.RingChange{{Purpose: "identity-header", Kid: "k", Change: "dropped",
 		State: tokenv1.KeyState_KEY_STATE_DROPPED}}}), nil
 }
 
@@ -175,7 +182,10 @@ func TestTheReconcileLoop(t *testing.T) {
 	c := &reconcileCounter{}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- reconcileLoop(c, time.Millisecond, time.Millisecond)(ctx) }()
+	st := &sites.Site{Name: "docs"}
+	st.Rings("client-assertion", "identity-header")
+	st.LastGenerationEnds("client-assertion", time.Now())
+	go func() { done <- reconcileLoop(c, st, time.Millisecond, time.Millisecond)(ctx) }()
 	deadline := time.Now().Add(5 * time.Second)
 	for c.n.Load() < 3 && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
@@ -183,5 +193,19 @@ func TestTheReconcileLoop(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil || c.n.Load() < 3 {
 		t.Fatalf("%d calls: %v", c.n.Load(), err)
+	}
+	// The end of the last pair that signs or will sign: one of a revoked pair does not count, and a ring that lost its pairs has none.
+	table, err := sites.New([]*sites.Site{st}, sites.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ends := map[string]int64{}
+	table.Samples(func(s core.Sample) {
+		if s.Name == "session_ring_last_generation_end_timestamp_seconds" {
+			ends[s.Labels[1].Value] = s.Value
+		}
+	})
+	if len(ends) != 2 || ends["identity-header"] != 102*86_400 || ends["client-assertion"] != 0 {
+		t.Fatalf("the last generations end at %v", ends)
 	}
 }

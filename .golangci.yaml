@@ -9,8 +9,14 @@ linters:
     - misspell
     - nolintlint
     - revive
+    - sloglint
     - unconvert
     - usestdlibvars
+  settings:
+    misspell:
+      ignore-rules: [signins] # part of the names of metrics
+    sloglint:
+      static-msg: true # a message is a constant: the message of a line is sent to a collector (decision 0071)
 formatters:
   enable:
     - gofmt

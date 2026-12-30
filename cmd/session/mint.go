@@ -21,6 +21,7 @@ import (
 	"github.com/truvity/session/internal/sealer"
 	"github.com/truvity/session/internal/signin"
 	"github.com/truvity/session/internal/site"
+	"github.com/truvity/session/internal/telemetry"
 )
 
 // mint is `session mint` (decision 0052): the minter of the wrapped signing rings. It is a one-shot command that a scheduler runs, at
@@ -71,6 +72,12 @@ func mint(args []string, w io.Writer) error {
 	}); err != nil {
 		return err
 	}
+	// What the run did is sent once, at its end, and a collector that is away costs a run two seconds at most (decision 0071).
+	stopTelemetry, err := startTelemetry(ctx, telemetry.ServiceMint, &f)
+	if err != nil {
+		return err
+	}
+	defer stopTelemetry()
 	return runMint(ctx, f, w)
 }
 

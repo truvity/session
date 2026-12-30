@@ -166,7 +166,9 @@ func (c *Core) exchange(ctx context.Context, s *Session, audience string, entry 
 	if err != nil {
 		return "", err
 	}
-	t, err := iss.Exchange(ctx, s.AccessToken, audience)
+	xctx, end := c.span(ctx, SpanExchange)
+	t, err := iss.Exchange(xctx, s.AccessToken, audience)
+	c.countExchange(ctx, err, t.AccessToken != "", end)
 	var refused *RefusedError
 	if errors.As(err, &refused) {
 		c.Emit(ctx, Event{Kind: EventExchange, Subject: s.Subject, Issuer: s.Issuer, Audience: audience, Reason: refused.Code})
@@ -189,7 +191,11 @@ func (c *Core) exchange(ctx context.Context, s *Session, audience string, entry 
 	return t.AccessToken, nil
 }
 
+// putExchanged caches a token. A caller that goes away does not end the write, as in touch: the token was made, and the next check
+// can use it. The time of the exchange does: the lock ends with it.
 func (c *Core) putExchanged(ctx context.Context, key []byte, token string, ends time.Time) error {
+	ctx, release := Detached(ctx)
+	defer release()
 	ctx, cancel := c.bound(ctx)
 	defer cancel()
 	plain, err := json.Marshal(exchanged{Token: token, Ends: ends.UnixMilli()})
@@ -318,7 +324,9 @@ func (c *Core) refresh(ctx context.Context, s *Session) error {
 	if err != nil {
 		return err
 	}
+	call, endSpan := c.span(call, SpanRefresh)
 	r, err := iss.Refresh(call, s.RefreshToken)
+	c.countRefresh(err, r.AccessToken != "", endSpan)
 	var refused *RefusedError
 	if errors.As(err, &refused) && refused.Code == "invalid_grant" {
 		return end(refused.Code)

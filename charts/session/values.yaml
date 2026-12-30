@@ -138,7 +138,7 @@ mint:
     name: ""
     annotations: {}
     automountToken: false
-  resources:
+  resources:             # with telemetry the server and the minter take about 10 to 15 MiB more
     requests: {cpu: 20m, memory: 64Mi}
     limits: {memory: 256Mi}
   activeDeadlineSeconds: 600
@@ -149,6 +149,22 @@ mint:
 service:
   type: ClusterIP
   annotations: {}
+
+# OpenTelemetry of the server and the minter (docs/telemetry.md). Nothing is sent without an endpoint; /metrics needs none.
+telemetry:
+  endpoint: ""           # the collector over HTTP (OTLP, http/protobuf), e.g. https://collector.example.com:4318
+  allowPlainHttp: false  # http:// to a collector in the cluster; what is sent can then be read on the network
+  logs: true             # a filtered copy; the whole log stays on stderr
+  metrics: true
+  traces: false
+  sampleRatio: 1         # the part of the traces that is sent, 0 to 1
+  headersSecret: {}      # {name: ..., key: ...}: the text NAME=VALUE[,NAME=VALUE], e.g. of an API key
+  caSecret: {}           # {name: ..., key: ...}: the CA of the collector, PEM; or caConfigMap
+  caConfigMap: {}
+  resourceAttributes: {} # further ones, e.g. deployment.environment.name: test
+  egress:                # with networkPolicy.egress.enabled: the collector
+    to: []               # NetworkPolicy peers
+    port: null           # the port of its pods, when it is not the endpoint's
 
 networkPolicy:
   enabled: true
@@ -172,7 +188,7 @@ monitoring:
     enabled: false
     labels: {}           # e.g. the label by which your Prometheus selects rules
     job: ""              # the label `job` of the series; empty is what the PodMonitor above gives, NAMESPACE/NAME
-    mint:                # the alert on `mint` reads kube-state-metrics; the servers have no metric of it
+    mint:                # the alert on `mint` reads kube-state-metrics, not session's own metrics
       enabled: true      # false without kube-state-metrics: the alert then always fires. Watch `mint` in another way
       maxAgeHours: 6     # since the last successful run; more than mint.schedule's interval, at most 22
     unavailablePercent: 1   # SessionCheckUnavailable: the share of a site's checks answered 503 for one reason

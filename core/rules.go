@@ -30,8 +30,9 @@ const (
 	DefaultTouchEvery   = time.Minute
 	DefaultStoreTimeout = 1500 * time.Millisecond
 	SignInLifetime      = 10 * time.Minute
-	// DefaultExchangeTimeout bounds the part of a check that makes an exchange: the lock, a refresh, the call to the issuer
-	// and the cache write. A check that waits for another's exchange waits as long.
+	// DefaultExchangeTimeout bounds the part of a check that makes an exchange: the wait for the lock, the call to the issuer, the
+	// audit record and the cache write. A check that waits for another's exchange waits as long. Two things that have begun are not
+	// cut short by it: a write of the lock, which has StoreTimeout, and a refresh (decision 0061).
 	DefaultExchangeTimeout = 2 * time.Second
 	// DefaultExchangeSkew is taken off a token's expiry: a cached token is not used, and a sign-in token is refreshed, this
 	// long before the token ends.
@@ -114,8 +115,8 @@ type Rules struct {
 	StoreTimeout time.Duration
 	// Routes is the route table.
 	Routes []Route
-	// ExchangeTimeout bounds the exchange of one check (lock, refresh, issuer call, cache write); a refresh that has begun has a
-	// time of its own (decision 0061). ExchangeSkew is taken off
+	// ExchangeTimeout bounds the exchange of one check (the wait for the lock, the issuer call, the audit record, the cache write); a
+	// refresh that has begun has a time of its own (decision 0061), as has a write of the lock. ExchangeSkew is taken off
 	// every token's expiry; IdentityLifetime is the life of a signed identity header.
 	ExchangeTimeout, ExchangeSkew, IdentityLifetime time.Duration
 	// RefreshEveryRoute makes every check with a session refresh the sign-in token when it is due, not only a check that makes

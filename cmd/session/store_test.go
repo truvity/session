@@ -188,8 +188,7 @@ func startServe(t *testing.T, admin string, logs *lockedBuffer, args []string) (
 	t.Setenv("AWS_REGION", "eu-west-1")
 	oldProcess, oldHook := hardenProcess, hardenOnSwapLoss
 	hardenProcess, hardenOnSwapLoss = func(harden.Options) (harden.Report, error) { return harden.Report{}, nil }, func(func(error)) {}
-	oldLog := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(logs, nil)))
+	logTo(t, slog.NewJSONHandler(logs, nil))
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	finished := false
@@ -207,7 +206,6 @@ func startServe(t *testing.T, admin string, logs *lockedBuffer, args []string) (
 	t.Cleanup(func() {
 		stop()
 		hardenProcess, hardenOnSwapLoss = oldProcess, oldHook
-		slog.SetDefault(oldLog)
 	})
 	waitFor(t, 30*time.Second, "the service", func() bool {
 		select {

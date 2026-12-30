@@ -18,7 +18,7 @@ import (
 // The digest a release would put in, made up so that the renders do not change from build to build.
 const digest = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
 
-var cases = []string{"dynamodb", "monitoring", "postgres", "socket"}
+var cases = []string{"dynamodb", "monitoring", "postgres", "socket", "telemetry"}
 
 func render(t *testing.T, values string, args ...string) (string, error) {
 	t.Helper()
@@ -126,6 +126,14 @@ func TestWhatIsRefused(t *testing.T) {
 		"an empty site document":               {"dynamodb", []string{"--set-string", "config.documents.site="}, "/config/documents/site"},
 		"a null site document":                 {"dynamodb", []string{"--set-json", `config.documents={"site":null}`}, "site"},
 		"a document that is no text":           {"dynamodb", []string{"--set-json", `config.documents={"site":{"a":"b"}}`}, "/config/documents/site"},
+		"telemetry over plain http":            {"telemetry", []string{"--set", "telemetry.endpoint=http://collector.observability:4318"}, "telemetry.allowPlainHttp=true"},
+		"a CA for plain http":                  {"telemetry", []string{"--set", "telemetry.endpoint=http://collector.observability:4318,telemetry.allowPlainHttp=true"}, "goes with an https:// endpoint"},
+		"two CAs of the collector":             {"telemetry", []string{"--set", "telemetry.caSecret.name=a,telemetry.caSecret.key=b"}, "one of telemetry.caSecret and telemetry.caConfigMap"},
+		"credentials in the endpoint":          {"telemetry", []string{"--set", "telemetry.endpoint=https://u:p@collector.example.com"}, "/telemetry/endpoint"},
+		"a collector behind the policy":        {"telemetry", []string{"--set-json", "telemetry.egress.to=[]"}, "telemetry.egress.to is required"},
+		"a secret without its key":             {"telemetry", []string{"--set", "telemetry.headersSecret.key=null"}, "/telemetry/headersSecret"},
+		"a sample ratio above one":             {"telemetry", []string{"--set", "telemetry.sampleRatio=2"}, "/telemetry/sampleRatio"},
+		"an attribute that splits the list":    {"telemetry", []string{"--set-json", `telemetry.resourceAttributes={"a":"b,c=d"}`}, "/telemetry/resourceAttributes"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			out, err := render(t, c.values, append([]string{"--set", "images.session.digest=" + digest}, c.args...)...)
@@ -166,6 +174,85 @@ func TestTheStageReachesEveryPod(t *testing.T) {
 	}
 	if found != 3 {
 		t.Errorf("want the pods of the Deployment, the CronJob and the first Job, got %d", found)
+	}
+}
+
+// Without an endpoint the telemetry leaves no trace in what is rendered, whatever else is set; and plain http in the cluster, a
+// collector in the pod, and the switches do what they say.
+func TestTheTelemetryOfTheChart(t *testing.T) {
+	plain, err := render(t, "dynamodb", "--set", "images.session.digest="+digest)
+	if err != nil {
+		t.Fatal(err, plain)
+	}
+	off, err := render(t, "dynamodb", "--set", "images.session.digest="+digest, "--set", "telemetry.traces=true,telemetry.allowPlainHttp=true",
+		"--set", "telemetry.caSecret.name=a,telemetry.caSecret.key=b")
+	if err != nil || off != plain || strings.Contains(plain, "OTEL_") || strings.Contains(plain, "--otel") {
+		t.Errorf("the telemetry is in the render without an endpoint: %v", err)
+	}
+	for name, c := range map[string]struct {
+		set        string
+		want, none []string
+	}{
+		"plain http in the cluster": {"telemetry.endpoint=http://collector.observability:4318,telemetry.allowPlainHttp=true,telemetry.caConfigMap=null",
+			[]string{"- --otel-allow-plain-http", "value: http://collector.observability:4318", "port: 4318"}, []string{"telemetry-ca", "OTEL_EXPORTER_OTLP_CERTIFICATE"}},
+		"in the pod": {"telemetry.endpoint=http://127.0.0.1:4318,telemetry.caConfigMap=null,telemetry.egress.to=null",
+			[]string{"value: http://127.0.0.1:4318"}, []string{"--otel-allow-plain-http", "port: 4318"}},
+		"the standard port": {"telemetry.endpoint=https://collector.example.com/otlp", []string{"port: 443}"}, []string{"port: 4318"}},
+		"a port of its own": {"telemetry.egress.port=14318", []string{"port: 14318"}, []string{"port: 4318"}},
+		"no logs and no traces": {"telemetry.logs=false,telemetry.traces=false",
+			[]string{"name: OTEL_LOGS_EXPORTER\n              value: none", "name: OTEL_TRACES_EXPORTER\n              value: none"}, []string{"OTEL_TRACES_SAMPLER"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, err := render(t, "telemetry", "--set", "images.session.digest="+digest, "--set", c.set)
+			if err != nil {
+				t.Fatalf("the chart does not render: %v\n%s", err, out)
+			}
+			for _, w := range c.want {
+				if !strings.Contains(out, w) {
+					t.Errorf("no %q", w)
+				}
+			}
+			for _, n := range c.none {
+				if strings.Contains(out, n) {
+					t.Errorf("%q is there", n)
+				}
+			}
+		})
+	}
+}
+
+// A variable that the installer sets is rendered once, with the installer's value, and before the variables that read it.
+func TestAVariableOfTheInstallerReplacesTheOneOfTheTelemetry(t *testing.T) {
+	out, err := render(t, "telemetry", "--set", "images.session.digest="+digest,
+		"--set", "extraEnv[0].name=POD_NAME,extraEnv[0].value=mine,extraEnv[1].name=OTEL_LOGS_EXPORTER,extraEnv[1].value=none",
+		"--set", "mint.extraEnv[0].name=OTEL_TRACES_EXPORTER,mint.extraEnv[0].value=none")
+	if err != nil {
+		t.Fatalf("the chart does not render: %v\n%s", err, out)
+	}
+	pods := 0
+	for kind, traces := range map[string]string{"Deployment": "otlp", "CronJob": "none", "Job": "none"} {
+		for _, o := range objects(t, out, kind) {
+			pods++
+			env, _ := at(podSpec(o), "containers", 0)["env"].([]any)
+			at, values := map[string]int{}, map[string]any{}
+			for i, e := range env {
+				v, _ := e.(map[string]any)
+				name, _ := v["name"].(string)
+				if _, twice := at[name]; twice {
+					t.Errorf("%s: %s is there twice", kind, name)
+				}
+				at[name], values[name] = i, v["value"]
+			}
+			if values["POD_NAME"] != "mine" || values["OTEL_LOGS_EXPORTER"] != "none" || values["OTEL_TRACES_EXPORTER"] != traces {
+				t.Errorf("%s: the variables are %v", kind, values)
+			}
+			if at["POD_NAME"] > at["OTEL_RESOURCE_ATTRIBUTES"] {
+				t.Errorf("%s: OTEL_RESOURCE_ATTRIBUTES reads POD_NAME, which comes after it", kind)
+			}
+		}
+	}
+	if pods != 3 {
+		t.Errorf("want 3 pods, got %d", pods)
 	}
 }
 

@@ -31,6 +31,8 @@ type Metrics struct {
 	// logoutIatAhead counts logout tokens whose iat was in the future, taken as issued at their arrival (decision 0053): an
 	// issuer's clock that runs ahead.
 	logoutIatAhead atomic.Int64
+	// flow are the counters that only the telemetry of the process reads (telemetry.go).
+	flow flow
 }
 
 // NewMetrics returns zeroed counters.
@@ -71,6 +73,9 @@ func (m *Metrics) CountLogoutIatAhead() { m.logoutIatAhead.Add(1) }
 
 // LogoutsIatAhead is the number of logout tokens whose iat was in the future (decision 0053).
 func (m *Metrics) LogoutsIatAhead() int64 { return m.logoutIatAhead.Load() }
+
+// CountAuditDropped counts a security-audit event that did not go through Emit and was lost: a change of a signing key's ring.
+func (m *Metrics) CountAuditDropped() { m.auditDropped.Add(1) }
 
 // AuditDropped is the number of security-audit events the Auditor refused.
 func (m *Metrics) AuditDropped() int64 { return m.auditDropped.Load() }

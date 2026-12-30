@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // Request is what an adapter hands the check: the method, the host, the path with its query as the proxy routes it, and the
@@ -37,7 +38,7 @@ var OwnedHeaders = []string{"authorization", "x-session-token", "x-session-ident
 type Decision struct {
 	Outcome     Outcome
 	Status      int
-	Reason      string // a short machine word: login_required, invalid_token, csrf, forbidden, no_route, no_site, site_unavailable, site_busy, bad_path, store, policy, exchange_refused, exchange, identity, bearer
+	Reason      string // a short machine word: login_required, invalid_token, csrf, forbidden, no_route, no_site, site_unavailable, site_busy, bad_path, store, policy, exchange_refused, exchange, refresh, identity, bearer, gone
 	Location    string
 	ContentType string
 	Body        []byte
@@ -168,6 +169,15 @@ func unavailable(reason string) Decision {
 		Headers: map[string][]string{"retry-after": {RetryAfter}}}
 }
 
+// failed is the answer when a call of the check failed. The reason says what failed, or that the caller went away and nobody reads the
+// answer: a caller must not be able to report an outage by hanging up.
+func failed(ctx context.Context, err error, reason string) Decision {
+	if CallerGone(ctx, err) {
+		reason = OutcomeGone
+	}
+	return unavailable(reason)
+}
+
 // defaultErrorPage is the page a navigation gets when the issuer refuses the exchange of its route and the site file names
 // no page of its own.
 const defaultErrorPage = `<!doctype html>
@@ -187,13 +197,32 @@ func (c *Core) exchangeRefused(r Request) Decision {
 
 // Check is the whole decision for one request. It fails closed: a store failure is 503, never allow.
 func (c *Core) Check(ctx context.Context, r Request) Decision {
+	ctx, end := c.span(ctx, SpanCheck)
+	// The real clock, not the block's: how long the check took.
+	began := time.Now()
 	d := c.check(ctx, r)
-	label := map[Outcome]string{Allow: "allow", Redirect: "deny", Deny: "deny", Unavailable: "unavailable"}[d.Outcome]
+	took := time.Since(began)
+	outcome := d.Outcome.word()
+	end(outcome, d.Reason)
+	c.metrics.countDuration(outcome, took)
+	label := outcome
 	if d.Reason != "" {
 		label += "/" + d.Reason
 	}
 	c.metrics.count(label)
 	return d
+}
+
+// word is the outcome as the counters name it.
+func (o Outcome) word() string {
+	switch o {
+	case Allow:
+		return "allow"
+	case Redirect, Deny:
+		return "deny"
+	default:
+		return "unavailable"
+	}
 }
 
 func (c *Core) check(ctx context.Context, r Request) Decision {
@@ -289,7 +318,7 @@ func (c *Core) check(ctx context.Context, r Request) Decision {
 		return unauthenticated()
 	}
 	if err != nil {
-		return unavailable("store")
+		return failed(ctx, err, "store")
 	}
 	// A site that refreshes on every route asks the issuer before anything is allowed (decision 0061): a person the issuer no
 	// longer accepts loses access when the sign-in token ends, not when the session does.
@@ -301,7 +330,7 @@ func (c *Core) check(ctx context.Context, r Request) Decision {
 			d.SetCookies = append(d.SetCookies, c.ClearSessionCookie())
 			return d
 		case err != nil:
-			return unavailable("refresh")
+			return failed(ctx, err, "refresh")
 		}
 	}
 	if c.policy != nil {
@@ -332,13 +361,13 @@ func (c *Core) check(ctx context.Context, r Request) Decision {
 		case errors.Is(err, errExchangeRefused):
 			return c.exchangeRefused(r)
 		case err != nil:
-			return unavailable("exchange")
+			return failed(ctx, err, "exchange")
 		}
 		set["authorization"] = "Bearer " + tok
 	case ModeIdentityHeader:
 		h, err := c.identityFor(ctx, s, route)
 		if err != nil {
-			return unavailable("identity")
+			return failed(ctx, err, "identity")
 		}
 		set[IdentityHeader] = h
 	}

@@ -46,6 +46,7 @@ import (
 
 	"atoom.id/common/harden"
 	"atoom.id/common/place"
+	"atoom.id/otel"
 	"atoom.id/transport/gen/atoom/transport/v1alpha1/transportv1alpha1connect"
 
 	"github.com/truvity/session/core"
@@ -53,13 +54,14 @@ import (
 	"github.com/truvity/session/internal/atoomx"
 	"github.com/truvity/session/internal/audit"
 	"github.com/truvity/session/internal/site"
+	"github.com/truvity/session/internal/telemetry"
 )
 
 // version is session's release, a semantic version: the audit records name it (metadata.product.version).
 var version = "0.0.0-dev"
 
 func main() {
-	slog.SetDefault(slog.New(quietRefusals{slog.NewJSONHandler(os.Stderr, nil)}))
+	slog.SetDefault(slog.New(quietRefusals{logHandler}))
 	if len(os.Args) < 2 {
 		usage()
 	}
@@ -196,6 +198,9 @@ type serveFlags struct {
 	// memoryReadable is set when the start went on without the step, and then no key on the software driver is opened.
 	harden         harden.Options
 	memoryReadable bool
+	// otel holds --otel-allow-plain-http; telemetry is what startTelemetry connected, nil in a command that has none (decision 0071).
+	otel      otel.Options
+	telemetry *telemetry.Telemetry
 }
 
 // auditFlags are the start-up switches of the audit transport (decisions 0024 and 0032): exactly one place for the records.
@@ -290,6 +295,7 @@ func commonFlags(fs *flag.FlagSet, f *serveFlags) {
 	fs.DurationVar(&f.storeTimeout, "store-timeout", core.DefaultStoreTimeout, "the timeout of every store call; shorter than the proxy's timeout for the check")
 	fs.DurationVar(&f.exchangeTimeout, "exchange-timeout", core.DefaultExchangeTimeout,
 		"the bound of a check's token exchange (lock, refresh, issuer call); store timeout plus this is shorter than the proxy's timeout for the check")
+	f.otel.Register(fs)
 }
 
 func (f serveFlags) required() error {
@@ -519,6 +525,11 @@ func serveContext(parent context.Context, args []string) error {
 		return err
 	}
 	f.memoryReadable = len(report.Missing) > 0
+	stopTelemetry, err := startTelemetry(ctx, telemetry.ServiceServe, &f)
+	if err != nil {
+		return err
+	}
+	defer stopTelemetry()
 	if f.memoryStore {
 		stopStore, err := startMemoryStore(ctx, &f)
 		if err != nil {
@@ -586,6 +597,11 @@ func authorizer(args []string) error {
 		return err
 	}
 	f.memoryReadable = len(report.Missing) > 0
+	stopTelemetry, err := startTelemetry(ctx, telemetry.ServiceServe, &f)
+	if err != nil {
+		return err
+	}
+	defer stopTelemetry()
 	app, err := buildApp(ctx, f, false)
 	if err != nil {
 		return err
