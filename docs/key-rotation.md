@@ -107,6 +107,17 @@ A switch moves no data: the store is emptied. **Lost:** every session, sign-ins 
 8. Check: `/healthz`, `session ring show`, one sign-in, one sign-out.
 9. When you no longer want to go back, remove the rights on the wrapping key, then delete the key.
 
+**With the charts** `session` and `session-infra`, which replaces the server's rights in one upgrade instead of adding to them:
+
+1. Upgrade both charts, still `wrapped`. If you give the root a key policy of your own (`aws.keys.root.policy`), let it allow the new rights now.
+2. Stop every `serve` and authorizer, suspend the `mint` CronJob and wait for a run that is under way.
+3. Upgrade `session-infra` with `session.dataKeys: under-root`, and wait until the roles are updated.
+4. Empty the store.
+5. Upgrade `session` with `keys.dataKeys: under-root` and `keys.wrapping: ""`. An upgrade sets the replicas back, so do it only when the store is empty, or with `replicaCount: 0`.
+6. Go on with step 6 above.
+
+Going back with the charts is the same order with `wrapped` and the earlier `keys.wrapping`, by `helm upgrade` and not by `helm rollback`: Helm 3 cannot take back the wrapping key that it kept.
+
 **Going back** to `wrapped`, while the wrapping key still exists:
 
 1. Stop every `serve` and authorizer and `mint`'s schedule.
