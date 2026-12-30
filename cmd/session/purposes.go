@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"atoom.id/blocks/seal"
 	"atoom.id/key/purpose"
 
 	"github.com/truvity/session/core"
@@ -30,7 +31,10 @@ var purposesNote io.Writer = os.Stderr
 func purposesCmd(args []string, w io.Writer) error {
 	fs := flag.NewFlagSet("purposes", flag.ContinueOnError)
 	var sites, slots, files, anchors listFlag
-	var installation, rootFor string
+	var installation, rootFor, dataKeys string
+	fs.StringVar(&dataKeys, "data-keys", dataKeysWrapped, "wrapped or under-root, as `session serve --data-keys` (decision 0073): under the root "+
+		"there is no wrapping key, the data root (data-root-NAME, with data_key and decrypt) is declared for serve beside the root, and "+
+		"--root-for is required")
 	fs.StringVar(&rootFor, "root-for", "", "mint or serve: declare the installation's root (root-NAME, decision 0052) for that process, with the one operation "+
 		"it may do under it: encrypt for mint, which declares nothing else, decrypt for serve, the authorizer and ring")
 	fs.Var(&anchors, "anchor-client-assertion", "a --site whose client assertion is on one anchor key (as `session serve --anchor-client-assertion`), repeatable")
@@ -59,7 +63,15 @@ func purposesCmd(args []string, w io.Writer) error {
 		_, _ = fmt.Fprintln(purposesNote, "session purposes: no --site-file given, so every site is taken to have an issuer people sign in at; an "+
 			"--anchor-client-assertion of a site whose issuers are all verify-only (login: false) is refused only when its --site-file is given")
 	}
-	set, err := declarations(installation, sites, slots, login, anchors, rootFor)
+	mode := serveFlags{dataKeys: dataKeys}
+	if err := mode.dataKeysChoice(); err != nil {
+		return fmt.Errorf("purposes: %w", err)
+	}
+	if mode.underRoot() && rootFor == "" {
+		return errors.New("purposes: --data-keys under-root needs --root-for mint|serve: the data root is a second purpose of the root's key, " +
+			"and which of the two a process declares depends on the process")
+	}
+	set, err := declarations(mode.dataKeyMode(), installation, sites, slots, login, anchors, rootFor)
 	if err != nil {
 		return err
 	}
@@ -111,7 +123,8 @@ func siteLogins(sites, files []string) (map[string]bool, error) {
 // declarations are the purposes of the installation of the sites, with the PIV slots that --slot names. An installation that is not
 // named is the one site's name, as `session serve` takes it (decision 0039, D11). login says for each site whether it has an issuer
 // people sign in at, and so declares the client assertion's purposes; nil is every site.
-func declarations(installation string, sites, slots []string, login map[string]bool, anchors []string, rootFor string) (*purpose.Set, error) {
+func declarations(mode seal.DataKeys, installation string, sites, slots []string, login map[string]bool, anchors []string,
+	rootFor string) (*purpose.Set, error) {
 	for _, n := range sites {
 		if !core.ValidSiteName(n) {
 			return nil, fmt.Errorf("purposes: --site %q: 1 to 32 lower-case letters, digits and '-'", n)
@@ -131,7 +144,7 @@ func declarations(installation string, sites, slots []string, login map[string]b
 			login[n] = true
 		}
 	}
-	all := sealer.KeySlots(installation)
+	all := sealer.KeySlotsFor(mode, installation)
 	for _, s := range sites {
 		if slices.Contains(anchors, s) {
 			if !login[s] {

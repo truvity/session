@@ -91,6 +91,10 @@ func runMint(ctx context.Context, f serveFlags, w io.Writer) error {
 	if err := a.openInstallation(ctx); err != nil {
 		return err
 	}
+	// A store of the other mode of --data-keys ends the run before any pair is made (decision 0073).
+	if err := a.guardDataKeys(ctx); err != nil {
+		return err
+	}
 	var failed []error
 	for _, name := range a.names {
 		if err := a.mintSite(ctx, name, w); err != nil {
@@ -103,6 +107,9 @@ func runMint(ctx context.Context, f serveFlags, w io.Writer) error {
 // mintSite makes the missing generations of one site's rings and says which it made. A ring is one site and purpose: a ring that
 // fails does not stop the site's other ring, and the errors of the rings that failed are joined.
 func (a *app) mintSite(ctx context.Context, name string, w io.Writer) error {
+	if err := a.checkDataKeys(ctx, name); err != nil {
+		return err
+	}
 	doc := a.legacyDoc
 	if doc == nil {
 		d, err := a.siteText(ctx, name)

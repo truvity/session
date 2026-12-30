@@ -25,7 +25,7 @@ var logHandler slog.Handler = slog.NewJSONHandler(os.Stderr, nil)
 func startTelemetry(ctx context.Context, service string, f *serveFlags) (stop func(), err error) {
 	onLambda := place.Here().Lambda()
 	t, err := telemetry.Start(ctx, telemetry.Options{Service: service, Version: version, Stderr: logHandler,
-		AllowPlainHTTP: f.otel.AllowPlainHTTP, OnLambda: onLambda})
+		AllowPlainHTTP: f.otel.AllowPlainHTTP, OnLambda: onLambda, DataKeysUnderRoot: f.underRoot()})
 	if err != nil {
 		// The library names its option; whoever starts the program knows the flag.
 		if !f.otel.AllowPlainHTTP && strings.Contains(err.Error(), "AllowPlainHTTP") {

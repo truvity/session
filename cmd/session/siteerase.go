@@ -46,8 +46,10 @@ func siteCommand(args []string, w io.Writer) error {
 // installation's list, as it is for `session ring`, whose --ring-site is its counterpart). It is safe by construction:
 //
 //   - Without --confirm it is a dry run: it prints what the site holds and changes nothing. It reads only the store.
-//   - With --confirm NAME, which must be the site's name typed again, it erases. It then needs the wrapping key (--key wrapping=...)
-//     and one audit switch, and it sends the record of the action site-erase.
+//   - With --confirm NAME, which must be the site's name typed again, it erases. It then needs the wrapping key (--key wrapping=...),
+//     or with --data-keys under-root the flags of the root, under which it calls nothing, and one audit switch, and it sends the
+//     record of the action site-erase.
+//   - It does not ask which mode the store is in: the seal block deletes the data keys of both, and the marker goes with the site.
 //   - It refuses while the site is still served: when --erase-site is among the --site, or, for an installation without --site, when
 //     the one site file names it.
 //   - It deletes only under <site>/, and it fails, saying so, if items are still written there after it finished: a replica that
@@ -90,6 +92,9 @@ func runSiteErase(ctx context.Context, f serveFlags, name, confirm string, w, au
 	if err := f.refuseMemoryStore("session site erase"); err != nil {
 		return err
 	}
+	if err := f.dataKeysChoice(); err != nil {
+		return fmt.Errorf("site erase: %w", err)
+	}
 	if err := f.stageChoice(); err != nil {
 		return fmt.Errorf("site erase: %w", err)
 	}
@@ -97,6 +102,11 @@ func runSiteErase(ctx context.Context, f serveFlags, name, confirm string, w, au
 	if driver, _, _ := strings.Cut(f.rootKey, ":"); driver == atoomx.DriverLab {
 		_, err := f.rootChoice()
 		return fmt.Errorf("site erase: %w", err)
+	}
+	// Under the root the seal block names the root's installation and declares the data root, which takes the root's driver: nothing
+	// is called under it.
+	if f.underRoot() && (f.rootInstallation == "" || f.rootKey == "") {
+		return errors.New("site erase: --data-keys under-root needs the service's --root-installation and --root-key")
 	}
 	// The offboarding makes no tables: a store without them holds nothing to erase.
 	f.storeCheckOnly = true
@@ -156,7 +166,7 @@ func runSiteErase(ctx context.Context, f serveFlags, name, confirm string, w, au
 		return nil
 	}
 	wraps, err := sealer.Erase(ctx, sealer.EraseOptions{Keys: a.routed, Items: a.store.Items, Installation: "session/" + a.installation, Site: name,
-		Wraps: f.wrapForm()})
+		Wraps: f.wrapForm(), DataKeys: f.dataKeyMode(), RootInstallation: f.rootInstallation})
 	if err != nil {
 		return fmt.Errorf("site erase: the seal scope of %q: %w", name, err)
 	}

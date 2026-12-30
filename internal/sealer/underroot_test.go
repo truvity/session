@@ -360,11 +360,19 @@ func TestAServerUnderTheRootMakesNoPair(t *testing.T) {
 	}
 	items, stop := storetest.New(nil).Client()
 	t.Cleanup(stop)
-	minter := process(purpose.Encrypt)
-	if _, err := sealer.OpenWrapped(ctx, sealer.WrappedOptions{Keys: minter, Items: items, Site: "docs", LocalInstallation: "docs",
+	// A root declared with decrypt and encrypt: the block refuses it for the encrypt.
+	wideRoot := sealer.RootDeclaration("docs", purpose.Decrypt)
+	wideRoot.Operations = append(slices.Clone(wideRoot.Operations), purpose.Encrypt)
+	both, err := atoomx.AWSKMSKeys(fake, append(sealer.KeyPurposesFor(underRoot, "docs"), wideRoot), "session",
+		map[string]string{wideRoot.Name: "alias/session/docs/root", sealer.DataRootPurpose("docs"): "alias/session/docs/root"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(both.Stop)
+	if _, err := sealer.OpenWrapped(ctx, sealer.WrappedOptions{Keys: both.Keys, Items: items, Site: "docs", LocalInstallation: "docs",
 		Installation: sealertest.RootInstallation, Purposes: signin.WrappedPurposes("docs", sealer.RootPurpose("docs"), true, false),
-		Entries: token.EntriesProven, DataKeys: underRoot}); err == nil {
-		t.Error("a server started over a root it could encrypt under")
+		Entries: token.EntriesProven, DataKeys: underRoot}); err == nil || !strings.Contains(err.Error(), "encrypt") {
+		t.Errorf("a server started over a root it could encrypt under: %v", err)
 	}
 	d := sealer.KeyPurposesFor(underRoot, "docs")[0]
 	d.Operations = append(slices.Clone(d.Operations), purpose.Encrypt)
@@ -410,11 +418,20 @@ func TestTheSlotsOfEachMode(t *testing.T) {
 // A block under the root needs the installation of the root's encryption context.
 func TestUnderTheRootNeedsTheRootsInstallation(t *testing.T) {
 	ctx := context.Background()
-	if _, err := sealer.Open(ctx, sealer.Options{Installation: "session/docs", Site: "docs", DataKeys: underRoot}); err == nil {
-		t.Error("a block without the root's installation")
+	fake := kmstest.New()
+	fake.AddRootKey("alias/session/docs/root")
+	keys := keysUnderRoot(t, atoomx.KeyOptions{KMS: func() (awskms.API, error) { return fake, nil }},
+		atoomx.KeyChoice{Driver: atoomx.DriverAWSKMS}, purpose.Decrypt)
+	items, stop := storetest.New(nil).Client()
+	t.Cleanup(stop)
+	const says = "need the installation of the root's encryption context"
+	if _, err := sealer.Open(ctx, sealer.Options{Keys: keys, Items: items, Installation: "session/docs", Site: "docs",
+		DataKeys: underRoot}); err == nil || !strings.Contains(err.Error(), says) {
+		t.Errorf("a block without the root's installation: %v", err)
 	}
-	if _, err := sealer.Erase(ctx, sealer.EraseOptions{Installation: "session/docs", Site: "docs", DataKeys: underRoot}); err == nil {
-		t.Error("an erasure without the root's installation")
+	if _, err := sealer.Erase(ctx, sealer.EraseOptions{Keys: keys, Items: items, Installation: "session/docs", Site: "docs",
+		DataKeys: underRoot}); err == nil || !strings.Contains(err.Error(), says) {
+		t.Errorf("an erasure without the root's installation: %v", err)
 	}
 }
 
