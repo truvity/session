@@ -8,15 +8,17 @@
     label.setAttribute("aria-label", name);
     label.setAttribute("aria-expanded", box.checked);
     label.tabIndex = 0;
-    box.addEventListener("change", function () { label.setAttribute("aria-expanded", box.checked); });
+    box.addEventListener("change", function () {
+      label.setAttribute("aria-expanded", box.checked);
+      // The search is opened to type in it, with a key or with a finger.
+      var field = label.htmlFor === "__search" && document.querySelector(".md-search__input");
+      if (field && box.checked) field.focus();
+    });
     label.addEventListener("keydown", function (e) {
       if (e.key !== "Enter" && e.key !== " ") return;
       e.preventDefault();
       e.stopPropagation();
       label.click();
-      // The search is opened to type in it.
-      var field = label.htmlFor === "__search" && document.querySelector(".md-search__input");
-      if (field && box.checked) field.focus();
     });
   }
 
