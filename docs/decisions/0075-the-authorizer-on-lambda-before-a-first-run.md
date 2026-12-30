@@ -24,7 +24,7 @@ session has not run on AWS Lambda. Before a first run of the authorizer beside a
 
 ## Consequences
 
-- A cold start of the authorizer makes the calls on the root that the first signature would have made, also in an environment that never needs one. It has no new way to fail, and one site's fault does not end the others. The load of a site can call the root before the opening, as it did before; the 5 s do not bound that.
+- A cold start of the authorizer makes the calls on the root that the first signature would have made, also in an environment that never needs one. A failed call does not end the start, and one site's fault does not end the others. But the opening can add up to 5 s, and a start that takes longer than Lambda's 10 s in total is ended by Lambda, where it was not before. The load of a site can call the root before the opening, as it did before; the 5 s do not bound that.
 - A request that changes a ring is slower by the time the record takes.
 - A wall clock that steps changes how long a copy lives. A step back ends the reuse of an identity header, the copy of the JWKS and the trust in an issuer's fetched keys, and does not hold the next fetch of them.
 - Still on the monotonic clock: timers, among them atoom's policy loader (a policy document from AppConfig is read late by the time the environment stood still) and the sweeper of opened keys in atoom's seal block (an expired key can stay in the memory longer, unused).
