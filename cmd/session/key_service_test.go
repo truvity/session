@@ -903,9 +903,13 @@ func keyServiceRefusedDoesNotCount(t *testing.T) {
 	}
 	for _, named := range []bool{false, true} {
 		s.service.limit(2, 2*time.Second, named)
-		began := time.Now()
+		// Taken when the first call has returned, so that the handshake of the connection takes none of the margin below.
+		var began time.Time
 		for i := range 8 {
 			err := ask()
+			if i == 0 {
+				began = time.Now()
+			}
 			switch {
 			case i < 2 && err != nil:
 				t.Fatalf("call %d: %v", i, err)
@@ -962,13 +966,15 @@ func mintOverTheLimit(t *testing.T, sites, rate int, per time.Duration, used int
 		return err
 	}
 	err := run("first")
+	// Each case is about the limit: without a time named a ring fails, with one the run waits for calls that were refused.
+	_, limited := s.service.limits()
 	switch {
 	case retryAfter && err != nil:
 		t.Errorf("the run with a time named: %v", err)
+	case retryAfter && limited == 0:
+		t.Error("no call was refused: the run did not meet the limit")
 	case !retryAfter && err == nil:
-		if _, limited := s.service.limits(); limited > 0 {
-			t.Log("the run finished although calls were refused")
-		}
+		t.Errorf("the run without a time named did not fail (%d calls refused)", limited)
 	}
 	if err != nil {
 		// limit forgets the calls of the window: the next run of the scheduler is long after it.

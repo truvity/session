@@ -64,7 +64,7 @@ Another site than `docs` changes the names in `--target`, in the scopes and in [
 
 When the sidecar cannot start, because the service is away or a right is missing, session says only that the key store is not available. The reason is in the log of the sidecar (`kubectl logs POD -c key`).
 
-**Limits of the service.** The tests measured the calls against a stand-in that allows 60 a minute for each identity. A pod's first start after a mint makes 4 calls and 10 for each site, a later start 4 and 4 for each site; with `wrapped`, 2 and 6, then 2 and 2. A start over the limit waits and succeeds (10 sites: about a minute). A run of `mint` on an empty store makes 2 calls and 4 for each site; one that meets the limit can fail for some rings, keeps what it made, and the next run makes the rest.
+**Limits of the service.** The tests measured the calls against a stand-in that allows 60 a minute for each identity. A pod's first start after a mint makes 4 calls and 10 for each site, a later start 4 and 4 for each site; with `wrapped`, 2 and 6, then 2 and 2. A start over the limit waits and succeeds: with 10 sites, about a minute for one pod, but about 2 minutes, which is as long as a start waits, for the example's 2 replicas started together (one identity); keep fewer sites in an installation, or start the replicas one after the other. A run of `mint` on an empty store makes 2 calls and 4 for each site; one that meets the limit can fail for some rings, keeps what it made, and the next run makes the rest.
 
 ## The trial
 
