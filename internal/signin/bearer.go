@@ -53,8 +53,15 @@ type bearerKeys struct {
 
 	mu      sync.RWMutex
 	keys    []jose.JSONWebKey
+	fetched time.Time // when the kept keys were fetched
 	expires time.Time // the keys are trusted until then
 	last    time.Time // the last fetch, successful or not
+}
+
+// trusted says whether the kept keys may be used at now: they have not run out, and their fetch does not lie ahead of the clock. A
+// wall clock that stepped back would otherwise keep a key that the issuer withdrew trusted for longer. k.mu is held.
+func (k *bearerKeys) trusted(now time.Time) bool {
+	return !now.Before(k.fetched) && now.Before(k.expires)
 }
 
 func newBearerKeys(url string, c *http.Client, now func() time.Time) *bearerKeys {
@@ -97,7 +104,7 @@ func (k *bearerKeys) Verify(ctx context.Context, raw string) ([]byte, error) {
 func (k *bearerKeys) cached() ([]jose.JSONWebKey, bool) {
 	k.mu.RLock()
 	defer k.mu.RUnlock()
-	return k.keys, k.now().Before(k.expires)
+	return k.keys, k.trusted(k.now())
 }
 
 // refresh fetches the keys when the floor allows, and returns the keys to try. Within the floor it returns the cached keys while they
@@ -107,7 +114,7 @@ func (k *bearerKeys) refresh(ctx context.Context) ([]jose.JSONWebKey, error) {
 	defer k.fetchMu.Unlock()
 	now := k.now()
 	k.mu.RLock()
-	keys, trusted, last := k.keys, now.Before(k.expires), k.last
+	keys, trusted, last := k.keys, k.trusted(now), k.last
 	k.mu.RUnlock()
 	// A wall clock that stepped back does not hold the next fetch.
 	if !last.IsZero() && !now.Before(last) && now.Sub(last) < k.floor {
@@ -119,18 +126,18 @@ func (k *bearerKeys) refresh(ctx context.Context) ([]jose.JSONWebKey, error) {
 	// The fetch is the process's, not the request's: a caller that goes away must not fail the callers that wait behind it.
 	fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), bearerKeysTimeout)
 	defer cancel()
-	fetched, ttl, err := k.fetch(fctx)
+	got, ttl, err := k.fetch(fctx)
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	k.last = now
 	if err != nil {
-		if now.Before(k.expires) {
+		if k.trusted(now) {
 			return k.keys, nil
 		}
 		return nil, fmt.Errorf("%w: %w", core.ErrBearerUnavailable, err)
 	}
-	k.keys, k.expires = fetched, now.Add(ttl)
-	return fetched, nil
+	k.keys, k.fetched, k.expires = got, now, now.Add(ttl)
+	return got, nil
 }
 
 func (k *bearerKeys) fetch(ctx context.Context) ([]jose.JSONWebKey, time.Duration, error) {

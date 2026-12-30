@@ -83,7 +83,7 @@ Behind the API (the HTTP API is the default, [0030](decisions/0030-lambda-handle
 **None of the figures is measured on AWS Lambda.** They are a first setting; the first run on an account measures the cold start and the checks, and changes them.
 
 - **Memory.** Lambda gives processor time in proportion to memory, one vCPU at [1,769 MB](https://docs.aws.amazon.com/lambda/latest/dg/configuration-memory.html). At 128 MB a function has under a tenth of one, and a cold start has a Go binary to start, TLS connections to the store and KMS to open, and keys to open. 512 MB is under a third of a vCPU. session needs far less memory than that.
-- **The authorizer's timeout.** An HTTP API waits [10 seconds](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-quotas.html) for a Lambda authorizer and then answers an error. 8 seconds lets the function end first, so that the failure is in its own log. A check takes far less: a store call is bounded by `--store-timeout` (1.5 s), the wait for the audit record of a key's change by 1.5 s. The [init phase](https://docs.aws.amazon.com/lambda/latest/dg/lambda-runtime-environment.html) of a cold start has a limit of its own, 10 seconds, and is waited for by the same caller.
+- **The authorizer's timeout.** An HTTP API waits [10 seconds](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-quotas.html) for a Lambda authorizer and then answers an error. 8 seconds lets the function end first, so that the failure is in its own log. A check takes far less: a store call is bounded by `--store-timeout` (1.5 s), the wait for the audit record of a key's change by 1.5 s. The [init phase](https://docs.aws.amazon.com/lambda/latest/dg/lambda-runtime-environment.html) of a cold start has a limit of its own, 10 seconds, and is waited for by the same caller; the opening of the signing pairs there is given at most 5 seconds of it.
 - **The sign-in function** calls the issuer and works on a back-channel logout for a while after it answered, so it has more.
 
 ## The roles
@@ -146,11 +146,11 @@ Each function has a role of its own, or both have the same: their rights are tho
 
 Beside them:
 
-- **Who may take the role** is Lambda, not EKS Pod Identity as in the chart's roles: the trust policy allows `sts:AssumeRole` to `lambda.amazonaws.com`.
+- **Who may take the role** is Lambda, not EKS Pod Identity as in the chart's roles: the trust policy names the service `lambda.amazonaws.com` and nothing else, and allows it `sts:AssumeRole`. It does not say which function takes the role: that is decided by who has `iam:PassRole` on the role, when a function is made or changed.
 - **The function's log**: `logs:CreateLogStream` and `logs:PutLogEvents` on its own log group, as AWS's `AWSLambdaBasicExecutionRole` gives.
 - **Not covered**, as in the chart: an anchor client assertion (`kms:Sign`), `--overlap-key` (`kms:GetPublicKey` of the retired keys), and documents from AppConfig.
 - **A permissions boundary.** When the account requires one on every role (in the chart, `aws.roles.permissionsBoundary`), the boundary must allow every action above and the log's two. A boundary that lacks one looks in the log like a refusal of the role.
-- **The root's key policy.** KMS's default policy leaves the decision to IAM, and the role is enough. A stricter policy must itself allow the role, with the same conditions. A policy that pins the domain `token` refuses the data keys under the root, whatever the role allows. The statements to add, for `under-root`; `wrapped` has the first two, and a strict policy of the wrapping key allows the three calls of `WrapDataKeys`:
+- **The root's key policy.** KMS's default policy leaves the decision to IAM, and the role is enough. A stricter policy must itself allow the role, with the same conditions. A policy that pins the domain `token` refuses the data keys under the root, whatever the role allows. The block below is for one role, the authorizer's: the policy names the role of each function that has its own (both ARNs in `Principal`, or the statements once for each). The statements to add, for `under-root`; `wrapped` has the first two, and a strict policy of the wrapping key allows the three calls of `WrapDataKeys`:
 
 <!-- key-policy: under-root -->
 
@@ -180,9 +180,12 @@ Beside them:
 
 Lambda freezes an execution environment between requests, and the monotonic clock of a Go process need not count that time ([0075](decisions/0075-the-authorizer-on-lambda-before-a-first-run.md)). On Lambda session therefore times what it keeps by the wall clock: the reuse of an identity header, the JWKS and the issuer's keys, and the opened data keys, opened pairs and remembered proofs of atoom's seal and token blocks.
 
-One thing still runs on the monotonic clock: **the refresh of a policy document from AppConfig** is a timer of atoom's policy loader, so a function that is rarely run reads a changed document late by the time it stood still. A document in the configuration layer does not change.
+Timers still run on the monotonic clock, those of atoom among them:
 
-The authorizer also opens the day's signing pair at its cold start, so that the first request makes no call on the root; it makes one attempt, and a key store that is not available ends the start. And a request that changed a signing key's ring waits, at most 1.5 seconds, for the audit record of the change, which `serve` sends after its answer.
+- **The refresh of a policy document from AppConfig** is a timer of atoom's policy loader, so a function that is rarely run reads a changed document late by the time it stood still. A document in the configuration layer does not change.
+- **The sweeper of opened keys** in atoom's seal block runs on a timer too, so a key that has expired can stay in the memory longer. It is not used: every use compares its expiry with the wall clock.
+
+The authorizer also opens the day's signing pair at its cold start, so that the first request makes no call on the root. It is best effort: a key store that is away, a refusal or a call that does not answer within 5 seconds is a warning for that site, the start goes on, and the request that needs the pair tries again. (The load of a site, before it, reads the rings and can call the root itself, as it did before.) And a request that changed a signing key's ring waits, at most 1.5 seconds, for the audit record of the change, which `serve` sends after its answer.
 
 ## What a deployment still has to supply
 
@@ -190,7 +193,7 @@ The authorizer also opens the day's signing pair at its cold start, so that the 
 - **`session mint` on a schedule.** The signing keys are made by `session mint` ([key-rotation.md](key-rotation.md)). It is a command that runs once and ends, not a Lambda handler, and no zip here runs it: run the binary on a scheduler of your own, with its own role.
 - **The table, the keys, the queue, the roles and the API.** There is no CloudFormation or other template here; [the roles' rights](#the-roles) are above.
 - **The sign-in function between invocations.** Lambda freezes an execution environment, so the timers of `session serve` (the policy refresh and the rings' reconcile, every 60 seconds) run only while a request is served. The authorizer runs no reconcile. How a ring behaves in a function with no timer has not been tested.
-- **A key store that is not available at a cold start.** The functions do not wait for it: the start fails, and Lambda starts the function again ([0070](decisions/0070-a-start-waits-for-a-key-store-that-is-temporarily-not-available.md)). Elsewhere `session serve` waits up to 2 minutes.
+- **A key store that is not available at a cold start.** The functions do not wait for it: a site whose load needs it is not served, a start with no site to serve fails, and Lambda starts the function again ([0070](decisions/0070-a-start-waits-for-a-key-store-that-is-temporarily-not-available.md)). Elsewhere `session serve` waits up to 2 minutes.
 - **Monitoring.** On Lambda session sends no telemetry, also when the address of a collector is set, and says so once at its start; nothing scrapes `/metrics` there ([telemetry.md](telemetry.md#on-aws-lambda)). What is left is the log in CloudWatch and AWS's own metrics of the functions, the table, the keys and the queue.
 
 ## The test

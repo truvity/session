@@ -136,7 +136,7 @@ func (a *app) close() {
 // is not served: its host answers 503, the reason is logged and session_site_up{site} is 0. The start fails only when no site can
 // be served, or when the key store stays away for as long as a start waits for it: then no site starts without its keys (decision
 // 0070). With serve false (the authorizer, `ring`, `site erase`) the sites have no sign-in handler, and nothing waits; the
-// authorizer still opens the pairs that sign now (decision 0075).
+// authorizer tries to open the pairs that sign now, best effort (decision 0075).
 func build(ctx context.Context, f serveFlags, serve bool) (*app, error) {
 	// A Lambda execution environment is frozen between requests, and its monotonic clock does not count that time: what the seal and
 	// token blocks keep for a time is timed by the wall clock (decision 0075).
@@ -144,11 +144,8 @@ func build(ctx context.Context, f serveFlags, serve bool) (*app, error) {
 		f.clock = wallClock
 	}
 	a := &app{f: f}
-	switch {
-	case serve:
+	if serve {
 		a.start = newStartWait(f.harden.Place.Lambda())
-	case f.opensPairs:
-		a.start = newStartWait(true) // one attempt
 	}
 	defer a.start.done()
 	ok := false
@@ -202,6 +199,9 @@ func build(ctx context.Context, f serveFlags, serve bool) (*app, error) {
 	}
 	if table.Served() == 0 {
 		return nil, fmt.Errorf("no site can be served: %s", strings.Join(failed, "; "))
+	}
+	if f.opensPairs {
+		a.openPairsAtStart(ctx)
 	}
 	ok = true
 	return a, nil
