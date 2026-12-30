@@ -16,16 +16,16 @@ dynamodb_image := "amazon/dynamodb-local@sha256:6ada631ec7aa5fc83446855eb17233e3
 oidf_image := "registry.gitlab.com/openid/conformance-suite:release-v5.3.6@sha256:d138e9c6001468a676446ae817573203f824788b85cda968b7a998428f887510"
 oidf_mongo_image := "mongo:6.0.13@sha256:b415b12f638e2685d06c58ab7fb5943577c50fadec6d9340ef67d21aeac72070"
 # The drivers of the off-node proof (decision 0044): rqlite as atoom pins it for its own tests (v10.6.6), PostgreSQL, and atoom's own images of
-# the rqlite and PostgreSQL stores and the software key driver, release 0.38.0. They are the thin mains that a tier-0 core node runs as processes
+# the rqlite and PostgreSQL stores and the software key driver, release 0.40.1. They are the thin mains that a tier-0 core node runs as processes
 # beside session.
 # The KMS emulator and the HTTP client of examples/stack, for the one-machine check.
 local_kms_image := "nsmithuk/local-kms@sha256:e070866476b20973a9e23a9b636204b7a222e4169a6e03198d27b80d47ed28e3"
 curl_image := "curlimages/curl:8.17.0@sha256:935d9100e9ba842cdb060de42472c7ca90cfe9a7c96e4dacb55e79e560b3ff40"
 rqlite_image := "rqlite/rqlite:10.6.6@sha256:e98baaf915dcbb0abb43f6ef0c1ba7c1dc35efb3d0e63ecd42f313f7fecb7f0d"
-atoom_store_rqlite_image := "ghcr.io/opwerm/atoom-store-rqlite:0.38.0@sha256:e706ebaa4dcb26245bf2e73fb24ba4a5e0ff1f23202fee16a2a3bb0a17ba0f8c"
-atoom_key_software_image := "ghcr.io/opwerm/atoom-key-software:0.38.0@sha256:bc0cf5a4479a2b88c66328c981415f67e0cbb70f8c7cea4a1b59ecf179112b27"
+atoom_store_rqlite_image := "ghcr.io/opwerm/atoom-store-rqlite:0.40.1@sha256:8002ef30eb4243682b216162cfbbc6f7fc3822e2c677580f0fe3183d6b45d14d"
+atoom_key_software_image := "ghcr.io/opwerm/atoom-key-software:0.40.1@sha256:0eeb22ed3546386cc8f0ce1cd21dbf849fc7805faa2bef8a41069b4861c5f095"
 postgres_image := "postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325"
-atoom_store_postgres_image := "ghcr.io/opwerm/atoom-store-postgres:0.38.0@sha256:86c5af3bc7a4b22ccc98a40d66a63b9d4fdc33d6c4eef8a2953e4881fad254dc"
+atoom_store_postgres_image := "ghcr.io/opwerm/atoom-store-postgres:0.40.1@sha256:600e8f623ae3ef1270f776c6e29f7c51ee7c8199d99b4811e933d9c6c90cbd1e"
 # The charts in a cluster (test-chart-postgres, test-chart-dynamodb): the node image that kind 0.32.0 was released with, a registry for the
 # image of the tree, the CloudNativePG operator with its manifest and the PostgreSQL it runs by default (the smaller variant), and ACK's
 # controller. The operators' versions are those of the schemas in charts/testdata/crds.

@@ -123,15 +123,19 @@ const (
 )
 
 // sealFacts and ringFacts report the items that a block skipped: a warning, and the site's counter. st is nil in a command that
-// serves no metrics.
+// serves no metrics. sealFacts also logs the block's own warning about a generation, which refuses nothing. The state of a ring's
+// entry is what the entry says; nothing proves it, so it is in the log for a reader and changes no count.
 func sealFacts(name string, st *sites.Site) func(context.Context, seal.Event) {
 	return func(ctx context.Context, e seal.Event) {
-		if e.Action != seal.EventUntrusted {
-			return
+		switch e.Action {
+		case seal.EventUntrusted:
+			st.ItemSkipped(skippedWrap)
+			slog.WarnContext(ctx, "item skipped", "event", e.Action, "site", name, "purpose", e.Purpose, "scope", e.Scope,
+				"generation", e.Generation, "recipient", e.Recipient)
+		case seal.EventWarning:
+			slog.WarnContext(ctx, "the generation of a data key is not the expected one", "event", e.Action, "site", name,
+				"purpose", e.Purpose, "scope", e.Scope, "generation", e.Generation, "reason", e.Reason)
 		}
-		st.ItemSkipped(skippedWrap)
-		slog.WarnContext(ctx, "item skipped", "event", e.Action, "site", name, "purpose", e.Purpose, "scope", e.Scope,
-			"generation", e.Generation, "recipient", e.Recipient)
 	}
 }
 
@@ -139,7 +143,8 @@ func ringFacts(name string, st *sites.Site, next func(context.Context, token.Eve
 	return func(ctx context.Context, e token.Event) {
 		if e.Action == token.EventUntrustedKey {
 			st.ItemSkipped(skippedRingEntry)
-			slog.WarnContext(ctx, "item skipped", "event", e.Action, "site", name, "purpose", e.Purpose, "kid", e.Kid)
+			slog.WarnContext(ctx, "item skipped", "event", e.Action, "site", name, "purpose", e.Purpose, "kid", e.Kid,
+				"state", e.State)
 		}
 		if next != nil {
 			next(ctx, e)
