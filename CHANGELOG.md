@@ -3,7 +3,7 @@
 What changed in session, newest first. What is built and what is not is in the
 [design](docs/design.md#16-status-and-next-steps).
 
-## Unreleased
+## v0.13.3
 
 - The chart has five more alerts, on with `monitoring.rules.enabled` like the others ([what each means](docs/install.md#monitoring)): `SessionSigningPairsEnding` and `SessionIssuerRefusesClient` (critical), `SessionSignInFailing`, `SessionSiteBusy` and `SessionLogoutUnfinished` (warning). No new value: the first uses `monitoring.rules.mint.maxAgeHours`, `SessionSiteBusy` uses `monitoring.rules.unavailablePercent`. Not breaking; an installation with the alerts on may get new alerts after the update.
 - atoom 0.41.0 (before: 0.40.1). Not breaking: the stored items keep their form, and there is no new flag or right. The driver images of atoom, where a deployment runs them as processes of their own, move to 0.41.0. What a deployment may notice:
