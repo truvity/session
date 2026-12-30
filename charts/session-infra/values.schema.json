@@ -19,6 +19,7 @@
           "type": "string",
           "pattern": "^[^*?$\\s]*$"
         },
+        "dataKeys": {"enum": ["wrapped", "under-root"]},
         "namespace": {"type": "string", "pattern": "^([a-z0-9]([a-z0-9-]*[a-z0-9])?)?$"},
         "serviceAccount": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"},
         "mintServiceAccount": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"}

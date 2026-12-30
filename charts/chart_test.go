@@ -18,7 +18,7 @@ import (
 // The digest a release would put in, made up so that the renders do not change from build to build.
 const digest = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
 
-var cases = []string{"dynamodb", "monitoring", "postgres", "socket", "telemetry"}
+var cases = []string{"dynamodb", "monitoring", "postgres", "socket", "telemetry", "under-root"}
 
 func render(t *testing.T, values string, args ...string) (string, error) {
 	t.Helper()
@@ -133,6 +133,12 @@ func TestWhatIsRefused(t *testing.T) {
 		"a collector behind the policy":        {"telemetry", []string{"--set-json", "telemetry.egress.to=[]"}, "telemetry.egress.to is required"},
 		"a secret without its key":             {"telemetry", []string{"--set", "telemetry.headersSecret.key=null"}, "/telemetry/headersSecret"},
 		"a sample ratio above one":             {"telemetry", []string{"--set", "telemetry.sampleRatio=2"}, "/telemetry/sampleRatio"},
+		"no wrapping key and wrapped":          {"under-root", []string{"--set", "keys.dataKeys=wrapped"}, "keys.wrapping is required"},
+		"a wrapping key under the root":        {"under-root", []string{"--set", "keys.wrapping=awskms"}, "keys.wrapping must be empty"},
+		"a wrapping slot under the root":       {"under-root", []string{"--set", "keys.extra[0]=wrapping=awskms"}, "there is no wrapping key"},
+		"a site's wrapping slot under it":      {"under-root", []string{"--set", "keys.extra[0]=docs/wrapping=awskms"}, "there is no wrapping key"},
+		"first-form wraps under the root":      {"under-root", []string{"--set", "keys.wraps=first-form,keys.entries=unproven"}, "does not go with keys.dataKeys=under-root"},
+		"another word for the data keys":       {"under-root", []string{"--set", "keys.dataKeys=root"}, "/keys/dataKeys"},
 		"an attribute that splits the list":    {"telemetry", []string{"--set-json", `telemetry.resourceAttributes={"a":"b,c=d"}`}, "/telemetry/resourceAttributes"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -174,6 +180,34 @@ func TestTheStageReachesEveryPod(t *testing.T) {
 	}
 	if found != 3 {
 		t.Errorf("want the pods of the Deployment, the CronJob and the first Job, got %d", found)
+	}
+}
+
+// Under the root every pod says so and names no wrapping key; wrapped, the default, says nothing of the mode.
+func TestWhereTheDataKeysLie(t *testing.T) {
+	for values, under := range map[string]bool{"dynamodb": false, "under-root": true} {
+		out, err := render(t, values, "--set", "images.session.digest="+digest)
+		if err != nil {
+			t.Fatalf("the chart does not render: %v\n%s", err, out)
+		}
+		found := 0
+		for _, doc := range strings.Split(out, "\n---\n") {
+			var o map[string]any
+			if err := yaml.Unmarshal([]byte(doc), &o); err != nil {
+				t.Fatal(err)
+			}
+			if podSpec(o) == nil {
+				continue
+			}
+			found++
+			flag, wrapping := strings.Contains(doc, "- --data-keys=under-root\n"), strings.Contains(doc, "--key=wrapping=")
+			if flag != under || wrapping == under || (!under && strings.Contains(doc, "--data-keys")) {
+				t.Errorf("%s, %v: --data-keys %v, --key=wrapping %v", values, o["kind"], flag, wrapping)
+			}
+		}
+		if found != 3 {
+			t.Errorf("%s: want the pods of the Deployment, the CronJob and the first Job, got %d", values, found)
+		}
 	}
 }
 

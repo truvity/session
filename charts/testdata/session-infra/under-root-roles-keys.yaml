@@ -1,0 +1,9 @@
+# Data keys under the root: everything on AWS made here, and one key.
+session: {installation: docs, rootInstallation: devel/example-session-internal, dataKeys: under-root}
+store: {type: dynamodb, dynamodb: {create: true, table: session}}
+aws:
+  region: eu-example-1
+  accountId: "000000000000"
+  clusterName: example
+  roles: {create: true}
+  keys: {create: true}

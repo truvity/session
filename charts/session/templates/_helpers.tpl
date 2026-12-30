@@ -33,6 +33,9 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- if not (regexMatch "@sha256:[0-9a-f]{64}$" (.spec.image | default "")) }}{{ fail (printf "%s is required, by digest (name@sha256:...)" .at) }}{{ end }}
 {{- end }}
 
+{{/* Whether the data keys lie under the root (keys.dataKeys): "true" or "false". */}}
+{{- define "session.underRoot" -}}{{ eq (toString .Values.keys.dataKeys) "under-root" }}{{- end }}
+
 {{/* A driver does nothing without its arguments, and the chart does not guess them. */}}
 {{- define "session.withArgs" -}}
 {{- if not .spec.args }}{{ fail (printf "%s is required: the driver's arguments, e.g. [serve, --socket, PATH, ...]" .at) }}{{ end }}
@@ -51,8 +54,14 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- include "session.withArgs" (dict "at" "store.socket.sidecar.args" "spec" $v.store.socket.sidecar) }}
 {{- end }}
 {{- if not $v.keys.rootInstallation }}{{ fail "keys.rootInstallation is required" }}{{ end }}
+{{- $underRoot := eq (include "session.underRoot" .) "true" }}
+{{- if $underRoot }}
+{{- if $v.keys.wrapping }}{{ fail "keys.wrapping must be empty with keys.dataKeys=under-root (set wrapping: \"\"): there is no wrapping key, the data keys are under the root that keys.root names" }}{{ end }}
+{{- range $v.keys.extra }}{{ if regexMatch "^([^=]*/)?wrapping=" . }}{{ fail (printf "keys.extra has %q: with keys.dataKeys=under-root there is no wrapping key, so take it away" .) }}{{ end }}{{ end }}
+{{- if eq (toString $v.keys.wraps) "first-form" }}{{ fail "keys.wraps=first-form does not go with keys.dataKeys=under-root: there are no wraps under the root, so leave keys.wraps at proven" }}{{ end }}
+{{- end }}
 {{- if and (eq (toString $v.keys.wraps) "first-form") (eq (toString $v.keys.entries) "proven") }}{{ fail "keys.wraps=first-form goes with keys.entries=unproven (docs/key-rotation.md)" }}{{ end }}
-{{- if not (has $v.keys.wrapping (list "awskms" "socket" "software")) }}{{ fail "keys.wrapping is required: awskms, socket or software" }}{{ end }}
+{{- if and (not $underRoot) (not (has $v.keys.wrapping (list "awskms" "socket" "software"))) }}{{ fail "keys.wrapping is required: awskms, socket or software" }}{{ end }}
 {{- if not (has $v.keys.root.driver (list "awskms" "socket")) }}{{ fail "keys.root.driver is required: awskms or socket" }}{{ end }}
 {{- if and (eq $v.keys.wrapping "software") (not $v.keys.software.existingClaim) }}{{ fail "keys.wrapping=software needs keys.software.existingClaim: every replica must use the same key files" }}{{ end }}
 {{- if eq (include "session.usesKeySocket" .) "true" }}
@@ -177,8 +186,12 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- end }}
 - --root-installation={{ $v.keys.rootInstallation }}
 - --root-key={{ $v.keys.root.driver }}{{ if and (eq $v.keys.root.driver "awskms") $v.keys.root.key }}:{{ $v.keys.root.key }}{{ end }}
+{{- if eq (include "session.underRoot" .) "true" }}
+- --data-keys=under-root
+{{- else }}
 {{- /* With --key-socket, a slot that --key does not name is on the socket, so the wrapping driver is always said. */}}
 - --key=wrapping={{ $v.keys.wrapping }}
+{{- end }}
 {{- range $v.keys.extra }}
 - --key={{ . }}
 {{- end }}

@@ -1,0 +1,21 @@
+store: {type: dynamodb, dynamodb: {table: session}}
+keys: {rootInstallation: devel/example-session-internal, dataKeys: under-root, root: {driver: awskms}}
+audit: {transport: sqs, sqs: {queueUrl: "https://sqs.eu-example-1.amazonaws.com/000000000000/audit.fifo"}}
+extraEnv: [{name: AWS_REGION, value: eu-example-1}]
+serviceAccount: {annotations: {eks.amazonaws.com/role-arn: "arn:aws:iam::000000000000:role/session-serve"}}
+mint: {serviceAccount: {annotations: {eks.amazonaws.com/role-arn: "arn:aws:iam::000000000000:role/session-mint"}}}
+networkPolicy: {proxyFrom: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: gateway}}}]}
+config:
+  documents:
+    site: |
+      site: docs
+      host: docs.example.com
+      issuers:
+        - id: corp
+          label: Example Corp
+          issuer: https://issuer.example.com/realms/staff
+          client: {id: session-docs, auth: private_key_jwt}
+          scopes: [openid]
+      session: {idle: 30m, max: 8h}
+      routes:
+        - {match: {prefix: /}, mode: session}

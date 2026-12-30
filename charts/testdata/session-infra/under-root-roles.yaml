@@ -1,0 +1,10 @@
+# Data keys under the root: the roles alone, for a table and a root that are made elsewhere. There is no wrapping key.
+session: {installation: docs, rootInstallation: devel/example-session-internal, dataKeys: under-root}
+store: {type: dynamodb, dynamodb: {table: session}}
+aws:
+  region: eu-example-1
+  accountId: "000000000000"
+  clusterName: example
+  roles: {create: true}
+  keys:
+    root: {key: "arn:aws:kms:eu-example-1:000000000000:key/00000000-0000-4000-8000-000000000001"}
