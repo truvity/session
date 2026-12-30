@@ -17,16 +17,18 @@ session signs with daily key pairs that are wrapped under one **root key** ([key
 | Root | Flags | For production | What it needs |
 | --- | --- | --- | --- |
 | AWS KMS | `--root-key awskms` | yes | An AWS account, the KMS key with its policy, two identities, and a network path to KMS |
+| [A self-hosted key service](#the-root-at-a-self-hosted-key-service) | `--root-key socket --data-keys under-root --key-socket PATH` | **not production ready** | A key service of your own on another machine, atoom's `key/service` driver, and an identity token from a file that you provide |
 | Lab root over a key socket | `--root-key socket --key-socket PATH` | **no, test machines only** | atoom's `key/software` driver with `--lab-root`: the root is a plain file, as easy to copy as any other |
-| A root sealed on disk and opened at start by a key service | none | **planned, not available** | It is not built and has no date |
+| A root sealed on disk and opened at start by a key service on this machine | none | **planned, not available** | It is not built and has no date |
 
-**There is no production choice for a machine without a cloud today.** Do not run the lab root in production: whoever copies the disk, a backup or a snapshot of the machine can sign identity headers and client assertions as your site. The planned sealed root has a limit to know in advance: a key service on the same machine with a software key would not protect against theft of the whole disk.
+**There is no production choice for a machine without a cloud today.** Do not run the lab root in production: whoever copies the disk, a backup or a snapshot of the machine can sign identity headers and client assertions as your site. With a self-hosted key service the root is not on the disk, but the token that opens it to you is. The planned sealed root has a limit to know in advance: a key service on the same machine with a software key would not protect against theft of the whole disk.
 
-The rest of this guide is the AWS KMS root. The [test machine](#a-test-machine-without-aws) is at the end.
+The rest of this guide is the AWS KMS root, but for [the self-hosted key service](#the-root-at-a-self-hosted-key-service) and the [test machine](#a-test-machine-without-aws) at the end.
 
 ## What you need
 
 - A Linux machine with systemd and PostgreSQL. The unit files are written for systemd 250 or newer.
+- For the [key service form](#the-root-at-a-self-hosted-key-service), read that section in place of the AWS KMS line below.
 - **The one-machine archive of a [release](https://github.com/truvity/session/releases)**, `session-one-machine_<version>_linux_<arch>.tar.gz`: the binary and the files below. Install the binary as `/usr/local/bin/session`, owned by root, mode 0755. The archives up to 0.12.0 lack one file, [sysusers.conf](../deploy/one-machine/sysusers.conf): take it from the repository. Check the archive first: `sha256sum -c --ignore-missing SHA256SUMS`.
 - An issuer with a confidential client for session, `private_key_jwt`, PKCE S256 and pushed authorization requests ([install.md](install.md#register-the-client-at-the-issuer)). An issuer without pushed authorization requests needs `client.par: unavailable` in the site file.
 - In AWS KMS, the root under `alias/session/<site>/root`, and two identities: one that may only make pairs under it (`mint`), one that may only open them (`serve`). The key spec, the calls and the encryption context are in [key-rotation.md](key-rotation.md#what-the-deployment-provides).
@@ -206,6 +208,123 @@ Apps and issuers may keep a copy of the key set for 5 minutes (`max-age`).
 
 The units run without capabilities, with a read-only system, a system call filter and no swap (`MemorySwapMax=0`), and lock their memory (`LimitMEMLOCK=infinity`), which `serve` and `mint` require. Do not add `ProcSubset=pid`: the process reads `/proc` to see that no swap can take its memory.
 
+## The root at a self-hosted key service
+
+**Not production ready.** The root and the data keys stay in a key service of your own, on another machine, and this machine needs no cloud. atom's driver for it, the program `atoom-key-service`, runs twice beside session, each time as a unit of its own, and proves who the caller is with an identity token from **a file that you provide**. How the machine gets that token, and renews it, is not solved here. Why it is not production ready:
+
+- the token is a plain file, and whoever copies the disk has it ([below](#a-thief-of-the-disk-while-the-token-is-a-plain-file));
+- these units have never run under systemd in a test;
+- the driver is tested against a stand-in of a key service, not against a real one on this shape;
+- no release holds the driver's program for this shape.
+
+It is for a new installation, or one whose sessions may be lost: the data keys lie under the root ([where the data keys lie](key-rotation.md#where-the-data-keys-lie)), and an installation that holds data [switches with an empty store](key-rotation.md#switching-an-installation).
+
+### What the key service must do
+
+It offers atom's seal contract `atoom.seal.v1alpha1` over TLS, and it needs neither this machine nor this installation in order to start. It gives these rights and no others, to two callers. A scope is where the service keeps one of its keys; the names are examples for the site `app`:
+
+| Caller | Seal purpose and scope | Rights |
+| --- | --- | --- |
+| the server (`session serve`) | `session-pairs/app` | `open` |
+| the server | `session-data/app` | `seal`, `open` |
+| the minter (`session mint`) | `session-pairs/app` | `seal` |
+
+A rule of the service that limits addresses must also allow the driver's check at its start, `atoom.key.root.check.v1`, `<root>`. The server's driver shows its right to open the pairs with one refused call at each start.
+
+### The files of this form
+
+All are in [deploy/one-machine/key-service](../deploy/one-machine/key-service), beside the files [above](#the-files), which you install too.
+
+| File | Installed as | What it is |
+| --- | --- | --- |
+| [session-keys.service](../deploy/one-machine/key-service/session-keys.service) | `/etc/systemd/system/` | The key driver of `serve`, as the user `session`. Its socket is `/run/session-keys/key.sock`, mode 0600 |
+| [session-mint-keys.service](../deploy/one-machine/key-service/session-mint-keys.service) | `/etc/systemd/system/` | The key driver of `mint`, as the user `session-mint`, `/run/session-mint-keys/key.sock` |
+| [session.service.d/key-service.conf](../deploy/one-machine/key-service/session.service.d/key-service.conf) | `/etc/systemd/system/session.service.d/` | `--root-key socket --data-keys under-root --key-socket`, and the order after the driver |
+| [session-mint.service.d/key-service.conf](../deploy/one-machine/key-service/session-mint.service.d/key-service.conf) | `/etc/systemd/system/session-mint.service.d/` | The same for `mint`, and a new run a minute after a run that failed |
+| [key-service.env](../deploy/one-machine/key-service/key-service.env) | `/etc/session/key-service/`, 0644 | The service's address, certificate name and CA, the targets, and where the two tokens are. No secret |
+| [purposes-serve.json](../deploy/one-machine/key-service/purposes-serve.json), [purposes-mint.json](../deploy/one-machine/key-service/purposes-mint.json) | `/etc/session/key-service/`, 0644 | What each driver holds, the roots only: the output of `session purposes --site app --data-keys under-root --root-for serve`, and `mint` |
+| `ca.pem` (yours) | `/etc/session/key-service/`, 0644 | The authority of the service's certificate |
+| `token-serve`, `token-mint` (yours) | `/etc/session/key-service/`, 0400, each owned by its one user | The identity token of each caller. **Secret** |
+
+The minter is run again after a failure because the service may be locked for hours, and the hourly timer alone would leave an hour between tries. This keeps the rule of one attempt for each ring ([decision 0070](decisions/0070-a-start-waits-for-a-key-store-that-is-temporarily-not-available.md)): each run is a new run that makes one attempt and ends, and systemd is the scheduler that starts it, as the chart's `mint` job is started again by its `backoffLimit`.
+
+### Install this form
+
+Follow [Install](#install) first (the AWS lines of `serve.env` and `mint.env` are not needed: delete them, and keep your audit transport). Then put the program `atoom-key-service` in `/usr/local/bin`, owned by root, mode 0755. session does not ship it: build it in a clone of your release, `CGO_ENABLED=0 go build -o atoom-key-service atoom.id/key/service/cmd/service`, which takes the atoom version of [go.mod](../go.mod).
+
+<!-- check: key-service-files -->
+```
+install -d -m 0755 /etc/systemd/system /etc/session/key-service
+install -m 0644 deploy/one-machine/key-service/session-keys.service deploy/one-machine/key-service/session-mint-keys.service /etc/systemd/system/
+install -D -m 0644 deploy/one-machine/key-service/session.service.d/key-service.conf /etc/systemd/system/session.service.d/key-service.conf
+install -D -m 0644 deploy/one-machine/key-service/session-mint.service.d/key-service.conf /etc/systemd/system/session-mint.service.d/key-service.conf
+install -m 0644 deploy/one-machine/key-service/key-service.env deploy/one-machine/key-service/purposes-serve.json deploy/one-machine/key-service/purposes-mint.json /etc/session/key-service/
+```
+
+Then, with your CA and the two tokens:
+
+```
+install -m 0644 ca.pem /etc/session/key-service/ca.pem
+install -m 0400 -o session -g session token-of-the-server /etc/session/key-service/token-serve
+install -m 0400 -o session-mint -g session-mint token-of-the-minter /etc/session/key-service/token-mint
+systemctl enable --now systemd-time-wait-sync.service
+systemctl daemon-reload
+```
+
+- Edit `/etc/session/key-service/key-service.env`. For another site than `app`, change the roots and scopes there and in the two purposes files (with several sites, the roots have the installation's name).
+- Renew a token by writing the new one beside the old file, with the same owner and mode, and renaming it over. The drivers need no restart.
+- The drivers wait for `time-sync.target`, which means something only when a unit waits for the clock: `systemd-time-wait-sync.service` with systemd-timesyncd, or the equivalent of your time service. A token carries times, and a board without a clock battery starts with a wrong one.
+
+Then [mint first](#start-mint-first): the drivers start with the units that need them.
+
+### Check it
+
+- `journalctl -u session-keys -u session-mint-keys`: each driver says `process hardened` and keeps running. A refused right, a wrong name or a missing file is said here, and only here: session says that the key store is not available.
+- `ls -l /run/session-keys/key.sock /run/session-mint-keys/key.sock`: mode `srw-------`, each owned by its user. A socket appears only after its driver has checked its rights at the service.
+- The rings. Every command that you run by hand takes the three flags of the drop-in:
+
+  ```
+  sh -c 'set -a; . /etc/session/common.env; . /etc/session/serve.env; set +a; set -f
+    exec runuser -u session -- /usr/local/bin/session ring show $SESSION_FLAGS $SESSION_SERVE_FLAGS --root-key socket --data-keys under-root --key-socket /run/session-keys/key.sock'
+  ```
+
+- Sign in once.
+
+### After a power cut
+
+Nothing needs a person on this machine. The order is: the network, the clock in sync, PostgreSQL, the drivers, `mint` (30 seconds after the boot), `serve`. The key service may be back much later, for example while it waits for a person to unlock it. Nothing gives up:
+
+| While the service is away or locked | What happens |
+| --- | --- |
+| Each driver | Ends with the status 75 and is started again every 10 seconds, with no limit. It has no socket |
+| `session-mint.service` | A run waits 30 seconds for its driver, fails, and is run again a minute later |
+| `session.service` | A start waits up to 2 minutes for the key store, ends, and is started again after 10 seconds |
+| Your proxy | Refuses every request that needs session: nothing is let through unchecked |
+
+When the service is back, the drivers listen within 10 seconds and `serve` answers at its next start. It can sign with the pairs that earlier runs of `mint` made, for less than a day; after a longer outage it needs one successful `mint`, which comes within a minute and a half.
+
+### An outage while it runs
+
+What is open in memory stays for up to 15 minutes. The first sign-ins that need a key answer 503 at once, and within 15 minutes signed-in people get 503 too ([key-rotation.md](key-rotation.md#when-the-key-store-is-not-available)). Everything recovers by itself when the service is back, and nothing has to be restarted. The log and the counters say `key_store`. A `mint` that fails is in a restart loop, not in the state `failed`: watch the age of the last successful mint, not only failed units.
+
+### A thief of the disk, while the token is a plain file
+
+A disk, a backup or a snapshot of the machine holds the two tokens, the address and CA of the service, and the database. With them the thief, **for as long as a token is accepted** (and without end if what renews it is on the disk too):
+
+- calls the service as the server from any machine that reaches it, opens the signing pairs of the copy, **signs as your site**, and reads the sessions with the tokens of your issuer in them;
+- calls it as the minter, and seals pairs of their own under the root. Those count only in a store that the thief can write.
+
+The root itself never leaves the service, and there is no wrapping key file. Nothing on this machine protects the tokens: **this is why the form is not production ready.** Full disk encryption narrows it to whoever can boot the machine. After a theft:
+
+1. Revoke both identities at the key service, and provide new tokens.
+2. Revoke every kid that `ring show` lists and mint, as [for the AWS root](#a-stolen-disk-or-a-copy-of-it), with the three flags.
+3. End every session: stop `serve`, `runuser -u postgres -- psql -d session -qc 'DROP SCHEMA atoom_store CASCADE'`, mint, start.
+4. End the sessions at your issuer.
+
+### What does not work in this form
+
+A site with `--anchor-client-assertion` (a client assertion on one key that never rotates) does not work as the files are: the key service driver holds roots only, and with the anchor key on the key socket the site is not served (`the key store does not serve the purpose`). Naming the anchor key onto the software driver inside `serve` (`--key client-assertion-a=software`, with the flag `--anchor-client-assertion` in `common.env`) lets `serve` start, when `/var/lib/session/keys` holds no wrapping key from before. That makes the anchor key a file on this disk, one more thing that a thief takes. Both were tried once by hand, without a sign-in; `just test-one-machine` tests neither.
+
 ## A test machine without AWS
 
 **For testing only.** atoom's `key/software` driver with `--lab-root` holds the root in a plain file. The units and the drop-ins are in [deploy/one-machine/lab](../deploy/one-machine/lab). session does not ship that program: install your build of it as `/usr/local/bin/atoom-key-software`, of the atoom version in [go.mod](../go.mod).
@@ -244,11 +363,13 @@ Then [mint first](#start-mint-first).
 `just test-one-machine`, a job of CI:
 
 - `systemd-analyze verify` of the units and drop-ins, and an exposure score of at most 1.5 (`systemd-analyze security --offline`);
-- in containers: the three marked command blocks above, as written; peer authentication for both users; the `ExecStart` lines with the environment files; `serve` refusing to start before the first mint; `mint`, `serve`, `ring show` and `ring revoke`; `serve` refusing to start on an emptied database until the next mint; a browser's request through the nginx example sent to the issuer; and the two key drivers of the test machine.
+- in containers: the marked command blocks above, as written; peer authentication for both users; the `ExecStart` lines with the environment files; `serve` refusing to start before the first mint; `mint`, `serve`, `ring show` and `ring revoke`; `serve` refusing to start on an emptied database until the next mint; a browser's request through the nginx example sent to the issuer; and the two key drivers of the test machine;
+- the [key service form](#the-root-at-a-self-hosted-key-service), with the built `atoom-key-service` against a stand-in of a key service (the one of `just test-key-service`), no AWS setting: the `ExecStart` lines of both drivers and both drop-ins, the sockets' mode and owner, `mint`, `serve`, `ring show` and `ring revoke`; then the service away (a driver that starts ends with the status 75, a `serve` that starts waits) and back.
 
 It does **not** check:
 
-- the units running under systemd: no sandbox setting of them has been applied to a running session by CI;
+- the units running under systemd: no sandbox setting of them has been applied to a running session by CI, and neither the order of the units nor any `Restart=` is run;
+- a real key service, its rules or its tokens;
 - AWS KMS, its key policy, or `--key wrapping=awskms`: an emulator holds the root;
 - a sign-in against a real issuer (`just test-conformance` does that, not with these files), any audit transport or writer (`--audit-stdout` stands in), or Envoy with these files;
 - the command blocks that are not marked, `systemd-sysusers` and `systemd-run` among them.

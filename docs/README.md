@@ -31,7 +31,7 @@ The app's traffic does not go through `session`. The gateway sends `session` the
 | Way | Where it stands |
 | --- | --- |
 | [Kubernetes, with the Helm chart](install.md#kubernetes-with-the-chart) | Published with each release. CI installs it in a small cluster, with PostgreSQL and with DynamoDB Local. AWS roles and keys are checked as documents only. |
-| [One Linux machine, with systemd](one-machine.md) | The files are in each release. The tests run its commands in containers, not under systemd. For real use the root key is in AWS KMS: there is no choice without a cloud yet. |
+| [One Linux machine, with systemd](one-machine.md) | The files are in each release. The tests run its commands in containers, not under systemd. For real use the root key is in AWS KMS: the form without a cloud, at a self-hosted key service, is not production ready. |
 | [AWS Lambda, behind API Gateway](lambda.md) | Tested in AWS's emulator only, **not run on real AWS Lambda**. One site, and no robots or agents. |
 
 The same browser tests run through Envoy and through nginx. The [example for Envoy Gateway](install.md#envoy-gateway) is not part of them, and neither is API Gateway.

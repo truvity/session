@@ -1,0 +1,11 @@
+{
+  "purposes": [
+    {
+      "name": "root-app",
+      "algorithm": "ROOT",
+      "operations": [
+        "encrypt"
+      ]
+    }
+  ]
+}

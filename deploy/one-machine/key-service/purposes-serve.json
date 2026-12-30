@@ -1,0 +1,19 @@
+{
+  "purposes": [
+    {
+      "name": "data-root-app",
+      "algorithm": "ROOT",
+      "operations": [
+        "data_key",
+        "decrypt"
+      ]
+    },
+    {
+      "name": "root-app",
+      "algorithm": "ROOT",
+      "operations": [
+        "decrypt"
+      ]
+    }
+  ]
+}
