@@ -353,10 +353,11 @@ func TestAnUnfinishedMoveIsSeen(t *testing.T) {
 	}
 }
 
-// startAt is startStage at another time than now.
+// startAt is startStage at noon of today (UTC), or some time before it: a day of the rings never begins in the middle of a test.
 func startAt(t *testing.T, m *mintStand, ago time.Duration, stage []string) *app {
 	t.Helper()
-	a, err := startWith(t, m, func() time.Time { return time.Now().Add(-ago) }, stage)
+	noon := time.Now().UTC().Truncate(24 * time.Hour).Add(12 * time.Hour)
+	a, err := startWith(t, m, func() time.Time { return noon.Add(-ago) }, stage)
 	if err != nil {
 		t.Fatalf("%s ago, %v: %v", ago, stage, err)
 	}

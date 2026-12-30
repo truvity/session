@@ -7,7 +7,7 @@ What changed in session, newest first. Each entry names the pull request's step 
 
 - **Breaking**: atoom 0.38.0 (before: v0.37.0), a security fix: please update ([decision 0068](docs/decisions/0068-atoom-0.38.0-and-the-stages-of-the-move.md), proposed). What a deployment must change:
   - **An installation that holds data of an earlier release moves in three stages** ([the move](docs/key-rotation.md#moving-to-proven-wraps-and-entries)): upgrade with `--wraps first-form --entries unproven`; then `--wraps proven --entries unproven`, with a short stop, after which everybody signs in once more and pseudonyms in audit records are new; then, at least 10 minutes later, the defaults. Started on the defaults over such data, `serve`, `authorizer` and `ring` do not start and say so (`mint` has no such check). Every start in an earlier stage logs a warning. Until the move is complete the update is not fully in effect.
-  - A new installation changes nothing: the defaults are `proven` and `proven`. Start `serve` on the day of the first `mint`.
+  - A new installation changes nothing: the defaults are `proven` and `proven`. Start `serve` on the UTC day of the first `mint`.
   - New flags of every command that opens a site: `--wraps`, `--entries`, `--revoked-kid` (repeatable); in the chart `keys.wraps`, `keys.entries`, `keys.revokedKids`. The chart now always passes `--wraps` and `--entries`.
   - The roles of `serve` and of the authorizer must be able to write `<site>/seal-wrapped/*` and `<site>/token-ring-wrapped/*`. KMS is called more often (`DeriveSharedSecret`, and `Decrypt` of the root). No new key and no new IAM action.
   - The driver images of atoom, where a deployment runs them as processes of their own, move to 0.38.0.

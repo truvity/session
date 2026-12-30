@@ -102,7 +102,7 @@ So the order is:
 3. Start `session serve`.
 4. Keep `mint` scheduled hourly.
 
-Start `serve` on the day of the first `mint` ([key-rotation.md](key-rotation.md#moving-to-proven-wraps-and-entries) says what to do when it was later).
+Start `serve` on the UTC day of the first `mint` ([key-rotation.md](key-rotation.md#moving-to-proven-wraps-and-entries) says what to do when it was later).
 
 **An installation that holds data of an earlier release** does not upgrade on the defaults: it moves in stages, with `--wraps` and `--entries`, or `keys.wraps` and `keys.entries` of the chart ([the move](key-rotation.md#moving-to-proven-wraps-and-entries)). With the chart, stage A is a `helm upgrade` with `keys.wraps: first-form` and `keys.entries: unproven`. For stage B, suspend the CronJob and stop the service with `replicaCount: 0` in the values (a manual scale is reverted under GitOps); then upgrade with `keys.wraps: proven`, `keys.entries: unproven` and the replicas back, run one `mint` Job, and resume the CronJob.
 
