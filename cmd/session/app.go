@@ -80,6 +80,8 @@ type app struct {
 	erase string
 	// auditOut is where the lines driver (--audit-stdout) writes; os.Stdout when nil.
 	auditOut io.Writer
+	// start is the wait for a key store that is not available while `session serve` starts (startwait.go); nil in every other command.
+	start *startWait
 }
 
 // siteRead is a site file as openInstallation read it: the document, or the reason it could not be read.
@@ -123,9 +125,14 @@ func (a *app) close() {
 
 // build starts the installation: the drivers it shares, then each site on its own (decision 0039, D4). A site that fails any step
 // is not served: its host answers 503, the reason is logged and session_site_up{site} is 0. The start fails only when no site can
-// be served. With serve false (the authorizer) the sites have no sign-in handler.
+// be served, or when the key store stays away for as long as a start waits for it: then no site starts without its keys (decision
+// 0070). With serve false (the authorizer) the sites have no sign-in handler, and nothing waits.
 func build(ctx context.Context, f serveFlags, serve bool) (*app, error) {
 	a := &app{f: f}
+	if serve {
+		a.start = newStartWait(f.harden.Place.Lambda())
+	}
+	defer a.start.done()
 	ok := false
 	defer func() {
 		if !ok {
@@ -144,7 +151,10 @@ func build(ctx context.Context, f serveFlags, serve bool) (*app, error) {
 	}
 	var list []*sites.Site
 	for _, name := range a.names {
-		sa, st := a.loadSite(ctx, name, serve)
+		sa, st, err := a.startSite(ctx, name, serve)
+		if err != nil {
+			return nil, err
+		}
 		if sa != nil {
 			a.sites = append(a.sites, sa)
 		}
@@ -331,7 +341,7 @@ func (a *app) openInstallation(ctx context.Context) error {
 		return err
 	}
 	if !a.minter {
-		a.routed = logRefusedOpens(a.routed)
+		a.routed = a.start.over(logRefusedOpens(a.routed))
 	}
 	return a.readOverlap(ctx, overlap)
 }
@@ -386,7 +396,13 @@ func (a *app) readOverlap(ctx context.Context, keys []overlapKey) error {
 		if a.minter {
 			continue
 		}
-		res, err := a.routed.PublicKey(ctx, connect.NewRequest(&keyv1alpha1.PublicKeyRequest{Purpose: o.name}))
+		var res *connect.Response[keyv1alpha1.PublicKeyResponse]
+		var err error
+		if ended := a.start.do(ctx, o.site, func() {
+			res, err = a.routed.PublicKey(ctx, connect.NewRequest(&keyv1alpha1.PublicKeyRequest{Purpose: o.name}))
+		}); ended != nil {
+			return ended
+		}
 		if err != nil {
 			return fmt.Errorf("--overlap-key %s/%s: %w", o.site, o.purpose, err)
 		}

@@ -527,6 +527,10 @@ func serveContext(parent context.Context, args []string) error {
 		defer stopStore()
 	}
 	app, err := buildApp(ctx, f, true)
+	if errors.Is(err, errStartStopped) {
+		slog.Info("stopped before the start was complete")
+		return nil
+	}
 	if err != nil {
 		return err
 	}
