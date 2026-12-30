@@ -380,6 +380,31 @@ Which driver holds each remaining key is a start-up setting ([0019](decisions/00
 
 atoom's `seal` block holds the data keys, one for each purpose of the installation `session/<installation>`, under a seal scope for each site (section 10), never for each person ([0021](decisions/0021-atoom-policy-loader-and-seal-block.md)). It seals the session record, the sign-in record and the cached tokens (AES-256-GCM, bound to the store key as the address) and makes the keyed hashes of the store keys (HMAC-SHA384). Each data key is wrapped for the key purpose `wrapping-<installation>` (ECDH-P384, on the key file or on KMS as an `ECC_NIST_P384` `KEY_AGREEMENT` key, with `kms:DeriveSharedSecret`), and the wraps live in session's store under `seal/`, in the form `--wraps` says ([0068](decisions/0068-atoom-0.38.0-and-the-stages-of-the-move.md)). An instance opens a data key once and keeps it 15 minutes, so the key port, and KMS, is asked once a key, not for each request. Every replica of an installation uses the same wrapping key. `session` decides which fields it seals. Fields that index entries or conditions use stay readable. `session` declares its purposes to the block and hands it its rules: the core may seal, open and hash under them, the token block may sign and read the public key under the anchor key of an anchor site, and the token server, through the second seal block (installation `--root-installation`), may `sign_wrapped`, `revoke_wrapped` and `check_wrapped` for the two signing purposes of its own site and `mac` of `ring-entry` in its rings' own scopes, and nothing else.
 
+#### Data keys under the root (decided, not built)
+
+[0073](decisions/0073-data-keys-under-the-root-and-a-key-service.md) gives an installation two modes, to have one key fewer to make, pay for and grant. The rest of this section describes the first one, which is all that is built. The second needs atoom 0.41.0 or later.
+
+| Mode | Data keys | Keys of the installation |
+| --- | --- | --- |
+| `wrapped`, the default | Wrapped for `wrapping-<installation>`, as above | The root and the wrapping key |
+| `under-root` | One blob each under the data root `data-root-<installation>`, as `rootkey/` items under `<site>/seal/` and `<site>/seal-wrapped/`. Both seal blocks use the installation of `--root-installation`; the context's domain is `seal` | The root. The data root is chosen with it (`--root-key`): one key on AWS KMS, a second key or scope of the same driver where a key has a name of its own |
+
+The flag is `--data-keys`. An anchored site keeps its signing key in both modes. A change of mode moves no data: the store is emptied first.
+
+**The marker.** An `under-root` process writes the item `<site>/data-keys`, which names the mode and the installation of `--root-installation`; `mint` only reads it. A `wrapped` process that finds it does not start, and neither does an `under-root` one that names another installation. `under-root` `serve`, `authorizer` and `ring` do not start over a store that holds wraps. The record names what this guard does not catch.
+
+**Calls and rights under the root.** The root of the pairs is `root-<installation>`, the data root `data-root-<installation>`.
+
+| Process | Declares: root of the pairs, data root | AWS KMS, on the root | At a key service |
+| --- | --- | --- | --- |
+| `serve`, `authorizer`, `ring` | `decrypt`; `data_key` and `decrypt` | `DescribeKey`; `Decrypt` (domains `token`, `seal`); `GenerateDataKey` (domain `seal`) | pairs: `open`. Data keys: `seal`, `open` |
+| `mint` | `encrypt`; none | `DescribeKey`; `GenerateDataKeyPairWithoutPlaintext` (domain `token`) | pairs: `seal` |
+| `site erase` | none; `data_key` and `decrypt` | no call to the root | data keys: what the key driver checks at its start, `seal`, `open` |
+
+No process needs `kms:Encrypt`. Each new generation of a data key is two calls to the root (`GenerateDataKey`, then `Decrypt`), and each instance then opens it with one `Decrypt` in 15 minutes.
+
+**A key service** serves the root, pairs and data keys alike, through atoom's `atoom-key-service` beside session on `--key-socket`. The pairs and the data keys each have their own scope there, so the server can have no `seal` on the pairs'. This shape is labelled "not production ready" until an installation has proven it.
+
 ### Policy
 
 For a request on a route, the check decides: is a session needed, which API audience's token does the route need, and may this person reach it. The route table of the site file holds the structure (session needed, audience). Cedar decides who may reach a route. The decision runs in-process on every request. Its entities come from the session item the check already read and from the route. There is no extra read and no call to sluis. Without a bundle in the site file, the answer comes from the route table alone.
@@ -628,6 +653,7 @@ The main records by topic. [Decision records](decisions/README.md) lists every o
 | A start waits for a key store that is temporarily not available | [0070](decisions/0070-a-start-waits-for-a-key-store-that-is-temporarily-not-available.md) |
 | OpenTelemetry in every build: what is sent, when, and what never | [0071](decisions/0071-opentelemetry.md) |
 | A back-channel logout that is finished although the store is slow or the issuer no longer waits | [0072](decisions/0072-session-finishes-the-issuers-logout-itself.md) |
+| Data keys under the root, and the root at a key service | [0073](decisions/0073-data-keys-under-the-root-and-a-key-service.md) |
 
 ## 16. Status and next steps
 
@@ -658,6 +684,7 @@ This section describes `master`. The [changelog](../CHANGELOG.md) says which rel
 | AWS Lambda | Runs in AWS's emulator. Not run on real AWS Lambda | [Lambda](lambda.md) |
 | A small board with the key on a hardware token | Tested in CI with a software key driver. Not run on a board | Section 3 |
 | sluis v2 as the issuer | Not tested | Section 12 |
+| Data keys under the root (`--data-keys under-root`), and the root at a key service | Decided, not built | Section 9, [0073](decisions/0073-data-keys-under-the-root-and-a-key-service.md) |
 | The in-path mode, `session` as a reverse proxy | Described, not built | [0002](decisions/0002-own-go-service-and-external-authorisation.md) |
 | A browser helper in TypeScript for the 401, whoami and the sign-out | Decided, not built | [0003](decisions/0003-repository-contents.md) |
 | A route policy that tells a bearer caller from a browser | Not built. A decision is not told which of the two asks | [Policy](policy.md#what-a-decision-reads) |
