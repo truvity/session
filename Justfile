@@ -666,6 +666,14 @@ lint:
     golangci-lint run ./...
     actionlint
 
+# The website, built strictly from docs/ into dist/site (mkdocs.yaml, hack/site.sh): a broken link fails it.
+site:
+    hack/site.sh build
+
+# The website on this machine, built again on every change.
+site-serve address="127.0.0.1:8000":
+    hack/site.sh serve "{{ address }}"
+
 # The installation shape "one machine, no cluster" (docs/one-machine.md): the systemd units verified, and the files of
 # deploy/one-machine run in containers against PostgreSQL, a KMS emulator and nginx. What it does not prove is in the script.
 test-one-machine:

@@ -1,0 +1,23 @@
+# The navigation of the website (mkdocs.yaml). Every page of docs/ has a line here, and the build fails on a page that has none.
+# The label is the short name in the menu; the title of the page is its own first heading.
+nav:
+  - Start: README.md
+  - Install:
+      - Every installation, and Kubernetes: install.md
+      - AWS Lambda: lambda.md
+      - One machine: one-machine.md
+  - Configure:
+      - Sites: sites.md
+      - Policy: policy.md
+      - Apps: apps.md
+      - Agents: agents.md
+  - Operate:
+      - Key rotation: key-rotation.md
+  - Migrate:
+      - From Envoy Gateway OIDC: migrating-from-envoy-gateway-oidc.md
+      - From oauth2-proxy: replacing-oauth2-proxy.md
+  - Design and decisions:
+      - Design: design.md
+      - Decisions: decisions
+  # Made from CHANGELOG.md at the root of the repository when the site is built.
+  - Changelog: changelog.md
