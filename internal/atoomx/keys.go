@@ -40,6 +40,17 @@ type KeySlot struct {
 	Site string
 	// Slot is the name --key uses: client-assertion-a, identity-header-b, wrapping.
 	Slot string
+	// SameAs, when set, is the purpose whose driver and key this one takes: the data root takes the root's. --key cannot name such
+	// a slot, and Slot is then the other purpose's, so that both have one alias on AWS KMS.
+	SameAs string
+}
+
+// ChoiceName is the purpose under which the choices hold the driver and key of this slot.
+func (k KeySlot) ChoiceName() string {
+	if k.SameAs != "" {
+		return k.SameAs
+	}
+	return k.Declaration.Name
 }
 
 // KeyChoice is the driver of one purpose and, on AWS KMS, the key the deployment names for it.
@@ -65,6 +76,8 @@ func ParseKeyChoices(values []string, slots []KeySlot) (map[string]KeyChoice, er
 // names: software, or socket when --key-socket is given. The driver socket takes no key and needs the socket (KeyOptions.Socket).
 func ParseKeyChoicesOn(values []string, slots []KeySlot, def string) (map[string]KeyChoice, error) {
 	out := make(map[string]KeyChoice, len(slots))
+	// A slot that takes another purpose's choice has none of its own.
+	slots = slices.DeleteFunc(slices.Clone(slots), func(k KeySlot) bool { return k.SameAs != "" })
 	for _, k := range slots {
 		out[k.Declaration.Name] = KeyChoice{Driver: def}
 	}
@@ -238,8 +251,11 @@ func OpenKeys(o KeyOptions) (*KeySet, error) {
 	kmsKeys := map[string]string{}
 	for _, k := range o.Slots {
 		d := k.Declaration
-		c, has := o.Choices[d.Name]
+		c, has := o.Choices[k.ChoiceName()]
 		if !has {
+			if k.SameAs != "" {
+				return nil, fmt.Errorf("atoomx: %s takes the driver of %s, and none is chosen for it", d.Name, k.SameAs)
+			}
 			c = KeyChoice{Driver: DriverSoftware}
 		}
 		switch c.Driver {

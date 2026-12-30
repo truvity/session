@@ -110,6 +110,9 @@ type WrappedOptions struct {
 	Revoked []string
 	// SealObserve receives the seal block's facts; nil observes nothing.
 	SealObserve func(context.Context, seal.Event)
+	// DataKeys says where the data keys of the rings' proofs lie (Options.DataKeys). Under the root, Keys holds the data root in
+	// place of the wrapping key.
+	DataKeys seal.DataKeys
 }
 
 // Wrapped is the token server over the wrapped rings of a site, and the seal block under it.
@@ -137,9 +140,11 @@ func OpenWrapped(ctx context.Context, o WrappedOptions) (*Wrapped, error) {
 	proofs := ProofScopes(o.Installation, o.Site, WrappedRingPrefix(o.Site), o.Purposes)
 	// Always proven wraps, whatever --wraps says: this block's only data keys are those of the rings' proofs, which are new with
 	// atoom 0.38.0, so there is nothing to move, and a proof made before the switch stays valid after it (decision 0068).
-	b, err := seal.New(ctx, seal.Options{Keys: o.Keys, Items: o.Items, Purposes: sp, Rules: WrappedRules(o.Site, proofs, names...),
-		Installation: o.Installation, WrappingPurpose: WrappingPurpose(o.LocalInstallation), RootPurpose: RootPurpose(o.LocalInstallation),
-		KeyPrefix: WrappedSealPrefix(o.Site), Now: o.Clock, Wraps: seal.WrapsProven, Observe: o.SealObserve})
+	so := seal.Options{Keys: o.Keys, Items: o.Items, Purposes: sp, Rules: WrappedRules(o.Site, proofs, names...),
+		Installation: o.Installation, RootPurpose: RootPurpose(o.LocalInstallation),
+		KeyPrefix: WrappedSealPrefix(o.Site), Now: o.Clock, Observe: o.SealObserve}
+	setDataKeys(&so, o.DataKeys, o.LocalInstallation, seal.WrapsProven)
+	b, err := seal.New(ctx, so)
 	if err != nil {
 		return nil, err
 	}
