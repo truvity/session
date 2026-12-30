@@ -8,8 +8,9 @@
 /* The cards of the start page stand side by side where there is room. */
 .md-typeset .grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
 
-/* A long word in a table, such as a flag or a path, breaks before the table grows past a phone. */
-.md-typeset table:not([class]) td code { overflow-wrap: anywhere; }
+/* Code in a table, such as a flag or a path, does not break in the middle of a word. A table that is then too wide for a phone
+   scrolls in its own box. */
+.md-typeset table:not([class]) code { word-break: normal; overflow-wrap: normal; }
 .md-typeset table:not([class]) td { min-width: 6rem; }
 
 /* Code in a table is as large as the text around it: the theme's is under 11 px. */

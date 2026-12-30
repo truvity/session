@@ -45,7 +45,7 @@ The app's traffic does not go through `session`. The gateway sends `session` the
 ## It does not fit when
 
 - you need a reverse proxy in front of the app;
-- one sign-in cookie must work on several subdomains;
+- one sign-in cookie must work on several subdomains (session has [one site per host](sites.md), and the issuer's own session gives single sign-on between them);
 - your issuer takes only a client secret, or is not OpenID Connect;
 - an app must read the person from plain `X-Forwarded-*` headers.
 
@@ -53,7 +53,7 @@ The app's traffic does not go through `session`. The gateway sends `session` the
 
 ## Try it
 
-1. **With Envoy Gateway today.** Give your `SecurityPolicy` to the generator. It writes five files, with a site file and a report among them. It makes no network call and reads no cluster. The steps are in [the move from Envoy Gateway](migrating-from-envoy-gateway-oidc.md).
+1. **From your Envoy Gateway policy.** Give your `SecurityPolicy` to the generator. It writes five files, with a site file and a report among them. It makes no network call and reads no cluster. The steps are in [the move from Envoy Gateway](migrating-from-envoy-gateway-oidc.md).
 
     ```
     session from-securitypolicy --out-dir out securitypolicy.yaml httproute.yaml
@@ -69,7 +69,7 @@ The program `session` is in each [release](https://github.com/truvity/session/re
 
 Kubernetes with the Helm chart, one Linux machine with systemd, or AWS Lambda. AWS Lambda, behind AWS API Gateway, is a planned test: it has run in an emulator, not on AWS itself. [Choose an installation](choose-installation.md) compares the ways and says how far each is tested.
 
-The same browser tests run through Envoy and through nginx. They do not run through Envoy Gateway or API Gateway.
+**What was run with Envoy.** The tests of this repository run Envoy 1.39.6: the [example configuration](../examples/envoy/envoy.yaml) over gRPC and over HTTP (`just test-envoy` and the browser tests of the conformance suite), and the [sign-in stack](../examples/stack/README.md) over gRPC. **Envoy Gateway:** no test here runs it, the [Envoy Gateway example](../examples/envoy-gateway/site.yaml) has not been run, and no decision record names a version of it. The same browser tests run through nginx. They do not run through API Gateway.
 
 ## Where to go next
 

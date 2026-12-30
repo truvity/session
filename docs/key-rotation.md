@@ -4,7 +4,7 @@ For operators of a deployment. What session needs for its signing keys, how `ses
 
 ## What the deployment provides
 
-session signs two kinds of token: the `private_key_jwt` client assertion it sends to the issuer (`client-assertion`; a site whose issuers are all verify-only has none) and the identity header it sends to apps (`identity-header`). Each is a **wrapped ring** of one site: a signing pair for every day, made ahead of time by `session mint`, wrapped under the installation's **root key**, and opened in memory by `session serve` only to sign. session never makes a KMS key: the deployment makes the root and holds its key policy.
+session signs two kinds of token: the `private_key_jwt` client assertion it sends to the issuer (`client-assertion`; a site whose issuers are all verify-only, where nobody signs in and only programs with a token call, has none) and the identity header it sends to apps (`identity-header`). Each is a **wrapped ring** of one site: a signing pair for every day, made ahead of time by `session mint`, wrapped under the installation's **root key**, and opened in memory by `session serve` only to sign. session never makes a KMS key: the deployment makes the root and holds its key policy.
 
 | KMS key | Key spec and usage | `session mint` needs | `session serve`, `authorizer`, `ring` need |
 | --- | --- | --- | --- |

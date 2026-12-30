@@ -53,7 +53,7 @@ This step only reads.
 
 ### Step 2: Repair the store
 
-Find the store type with `helm -n NAMESPACE get values RELEASE` (`store.type`). Then look at its health and capacity, at its right to write and delete, and at the network path. With `dynamodb`, the server needs `dynamodb:DeleteItem`, `dynamodb:PutItem` and `dynamodb:Query`. With `reason` `key_store`, look at the key service or KMS instead.
+Find the store type with `helm -n NAMESPACE get values RELEASE` (`store.type`). Then look at its health and capacity, at its right to write and delete, and at the network path. With `dynamodb`, the server needs `dynamodb:DeleteItem`, `dynamodb:PutItem` and `dynamodb:Query`. With `reason` `key_store`, look at the key service or KMS instead. Up to 0.14.1, `store` also covers the key store: look at both.
 
 A change of rights or capacity is rolled back the way you made it. Do not restart the servers to repair a store: a restart does not make the store answer.
 

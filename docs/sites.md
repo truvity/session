@@ -1,14 +1,86 @@
 # Sites in an installation: adding, moving and offboarding
 
-For operators of a deployment. How an installation that serves several sites as tenants is run: how a site file is delivered, how a site is added, promoted to an installation of its own, offboarded, and how an installation deployed before several sites moves to the layout. The reasoning is in decision record [0039](decisions/0039-several-sites-as-tenants-of-one-installation.md); the flags are in [design.md](design.md#several-sites-in-one-installation); the signing keys are in [key-rotation.md](key-rotation.md).
+For operators of a deployment. How an installation that serves several sites is run: how a site file is delivered, how a site is added, promoted to an installation of its own, offboarded, and how an installation deployed before several sites moves to the layout. The reasoning is in decision record [0039](decisions/0039-several-sites-as-tenants-of-one-installation.md); the flags are in [design.md](design.md#several-sites-in-one-installation); the signing keys are in [key-rotation.md](key-rotation.md).
 
-An installation is one `session serve` and its replicas, one table, one wrapping key and one role. It serves the sites that `--site NAME` names, each behind its own host. Everything a site keeps is under `<site>/` in the store and under the seal scope `<site>`; that is what makes a site one prefix to move, copy or delete.
+An installation is one `session serve` and its replicas, one table, one wrapping key and one role. It serves several sites, each behind its own host. Everything a site keeps is under `<site>/` in the store. Its data is sealed with data keys of its own, filed under the name `<site>` (the **seal scope**). So a site is one prefix to move, copy or delete.
+
+## Two sites with the chart
+
+The values of the chart `session` for the sites `docs` and `wiki`, on AWS. It is the file of [the install page](install.md#kubernetes-with-the-chart) with `installation`, `sites` and two site documents. It is for the roles of `session-infra`; with roles of your own, add `serviceAccount` and `mint` as on that page.
+
+<!-- example: two sites -->
+
+```yaml
+installation: docs   # names the root and wrapping keys
+sites: [docs, wiki]
+
+store:
+  type: dynamodb
+  dynamodb: {table: session}
+
+keys:
+  rootInstallation: devel/example-session-docs
+  wrapping: awskms
+  root: {driver: awskms}
+
+audit:
+  transport: sqs
+  sqs: {queueUrl: "https://sqs.eu-example-1.amazonaws.com/000000000000/audit.fifo"}
+
+extraEnv:
+  - {name: AWS_REGION, value: eu-example-1}
+
+networkPolicy:
+  proxyFrom:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: gateway}}
+
+config:
+  documents:
+    site-docs: |
+      site: docs
+      host: docs.example.com
+      issuers:
+        - id: corp
+          label: Example Corp
+          issuer: https://issuer.example.com/realms/staff
+          client: {id: session-docs, auth: private_key_jwt}
+          scopes: [openid]
+      session: {idle: 30m, max: 8h}
+      routes:
+        - {match: {prefix: /}, mode: session}
+    site-wiki: |
+      site: wiki
+      host: wiki.example.com
+      issuers:
+        - id: corp
+          label: Example Corp
+          issuer: https://issuer.example.com/realms/staff
+          client: {id: session-wiki, auth: private_key_jwt}
+          scopes: [openid]
+      session: {idle: 30m, max: 8h}
+      routes:
+        - {match: {prefix: /}, mode: session}
+```
+
+What else changes:
+
+| Where | What to do |
+| --- | --- |
+| `session-infra` | Nothing, when `session.installation` is the same as `installation` above. The table, the two KMS keys and the two roles are one set for all sites. A root key policy that lists the sites needs the new name |
+| The issuer | **One client for each site**: an installation never shares a client between two sites. Each client has the addresses of its own host ([register the client](install.md#register-the-client-at-the-issuer)) |
+| The proxy | Route both hosts to their apps and to session ([connect your proxy](proxies.md)) |
+
+If you come from an installation with one site, set `installation` to that site's name. The keys are named after it.
+
+`session mint` needs no run by hand: `helm upgrade` starts a mint Job for the new list of sites. The new server pods restart until it has finished, and the old pods serve until the new ones are ready.
 
 ## Adding a site
 
-A site is added by the deployment and a restart: its keys, its role's grants on them and its key-port slots are start-up settings.
+A site is added by the deployment and a restart: its keys, the rights of its roles on them and its flags are read at start.
 
-1. Make no signing key: the site's signing pairs are made by `session mint` under the installation's root ([key-rotation.md](key-rotation.md), record [0052](decisions/0052-session-moves-to-wrapped-signing-rings-under-one-root-key-per-installation.md)), and **`mint` has to run before the restart**: with the new `--site` in the flags of `mint` and the site file in the source, run it by hand. A `serve` that names a site with no active generation does not start, and that stops the restart of the whole installation, not of the new site alone. A site declares only the rings it uses: a site whose issuers are all verify-only (`login: false`) makes no client assertion and has the one ring of the identity header ([record 0040's amendment](decisions/0040-bearer-callers-beside-browsers.md#amendment-of-2026-12-08-verify-only-issuers-the-audience-list-and-what-is-on-master)). The root's key policy keys its conditions on the encryption context, whose `scope` is the site's name: add nothing for a new site unless the policy lists the scopes. A site whose issuer holds the client assertion's key inline (sluis v1) is named by `--anchor-client-assertion` and needs its key `alias/<prefix>/<site>/client-assertion-a` (a slot with no `--key` is on the software driver and needs `--key-dir`). For a key driver over a socket, `session purposes --site-file` reads the site files and declares only the purposes the sites use. The wrapping key is the installation's and does not change.
+With the chart, add the site's name to `sites` and its document to `config.documents`, register its client, route its host, and run `helm upgrade` (above). The steps below are for installations without the chart.
+
+1. Make no signing key: the site's signing pairs are made by `session mint` under the installation's root ([key-rotation.md](key-rotation.md), record [0052](decisions/0052-session-moves-to-wrapped-signing-rings-under-one-root-key-per-installation.md)), and **`mint` has to run before the restart**: with the new `--site` in the flags of `mint` and the site file in the source, run it by hand. A `serve` that names a site with no active generation does not start, and that stops the restart of the whole installation, not of the new site alone. A site declares only the rings it uses: a site whose issuers are all verify-only (`login: false`) makes no client assertion and has the one ring of the identity header ([record 0040's amendment](decisions/0040-bearer-callers-beside-browsers.md#amendment-of-2026-12-08-verify-only-issuers-the-audience-list-and-what-is-on-master)). The root's key policy keys its conditions on the encryption context, whose `scope` is the site's name: add nothing for a new site unless the policy lists the scopes. A site whose issuer cannot read a key set by URL, and holds the client's public key itself (an [anchor key](key-rotation.md#the-flags)), is named by `--anchor-client-assertion` and needs its key `alias/<prefix>/<site>/client-assertion-a` (a key with no `--key` flag is on the software driver and needs `--key-dir`). For a key driver over a socket, `session purposes --site-file` reads the site files and declares only the purposes the sites use. The wrapping key is the installation's and does not change.
 2. Write the site file, as plain YAML ([below](#the-site-file-is-plain-yaml)). Check it with the others: `session check --site site-docs --site site-wiki` finds a host or a name used twice before a start refuses both sites.
 3. Put the document `site-NAME` where the source port serves it (`site-NAME.jws` under `--config-dir`, or the AppConfig profile `site-NAME`), and add `--site NAME` to the flags.
 4. Register the site's client at its issuers, with `https://<host>/_session/callback` and `https://<host>/_session/backchannel-logout`.
@@ -92,7 +164,7 @@ Run it again with `--confirm docs` to erase. It then needs the wrapping key and 
 
 A site is promoted when it needs a boundary one installation cannot give (its own wrapping key, role, table, account or audit tenant), when its load or failures would hurt its siblings, or when it runs on another shape; nothing else promotes it ([0039](decisions/0039-several-sites-as-tenants-of-one-installation.md)). The demotion of a site into a shared installation is the same procedure the other way.
 
-1. **Make the new installation**: its table, its wrapping key and its role, with the site's file and policy document. Give it the installation's root (its own, or the old one if the key policy allows the new role and `--root-installation`; the pairs are wrapped under the root and its context, so a new root cannot open the old pairs: run `session mint` for the new installation) and, for an anchor site, grant the new role on the site's **existing** anchor key: its alias is the site's, so the kid stays and no issuer changes. A move to another AWS account needs a new anchor key: an issuer that holds keys inline (sluis v1) needs it registered first ([0038](decisions/0038-signing-key-rotation-on-the-token-blocks-ring.md)); Keycloak reads the new ring's keys from the JWKS URL. Start it with the site, and check `session_site_up` there before the route moves.
+1. **Make the new installation**: its table, its wrapping key and its role, with the site's file and policy document. Give it the installation's root (its own, or the old one if the key policy allows the new role and `--root-installation`; the pairs are wrapped under the root and its context, so a new root cannot open the old pairs: run `session mint` for the new installation) and, for an anchor site, grant the new role on the site's **existing** anchor key: its alias is the site's, so the kid stays and no issuer changes. A move to another AWS account needs a new anchor key: an issuer that holds the public key itself needs it registered first ([0038](decisions/0038-signing-key-rotation-on-the-token-blocks-ring.md)); Keycloak reads the new ring's keys from the JWKS URL. Start it with the site, and check `session_site_up` there before the route moves.
 2. **Move the site's route** from the old installation's session to the new one, at the Gateway. The site's sessions end, because their data keys are bound to the old installation: people sign in again. The new store has its own rings, so the old installation's signing pairs are no longer published: an issuer must read the key set again before it accepts the new client assertion.
 3. **Offboard it from the old installation**: restart the old installation without the site's `--site`, then run `session site erase` there ([above](#offboarding-a-site)): the dry run first, then `--confirm`. Do not remove an anchor key: the new installation uses it.
 
