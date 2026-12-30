@@ -103,7 +103,7 @@ The pseudonyms of the site change at a promotion (a new data key of the month): 
 | What you see | What it is |
 | --- | --- |
 | 404 `no_site` on a host | No site has that host: a host that is not any site's, a site whose file was refused (a signed document, a name or host used twice that left no host to answer on), or a missing document |
-| 503 `site_unavailable` on a host | The site is named and its file was read, but it is not served: its policy document, a key or an issuer failed. The reason is in the log of the start |
+| 503 `site_unavailable` on a host | The site is named and its file was read, but it is not served: its policy document, a key or an issuer failed. The reason is in the log of the start. A key store that is only away for a short time does not cause this: the whole start [waits for it](key-rotation.md#when-the-key-store-is-not-available) |
 | `session_site_up{site="NAME"} 0` | Alert on this; the label names the site |
 | `site files are plain YAML; signed site files were removed` in the log of the start | The document is a signed one: publish the YAML itself ([above](#the-site-file-is-plain-yaml)) |
 | `policy.bundle and policy.verify_key: removed` | The site file still names a signed bundle: name the plain document with `policy.document` ([policy.md](policy.md)) |

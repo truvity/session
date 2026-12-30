@@ -90,6 +90,21 @@ While either flag is not on its default, every start of `serve`, the authorizer,
 
 The new generation joins the key set `pre_published`, signs from its start, and the old key stays in the key set for `Retain` (10 minutes) after it stops signing. `serve` reads the ring at every signature, so it needs no restart for a new generation. A start of `serve` that finds a ring with no active generation **does not start**: it exits non-zero with an error that names the site and the purpose and says to run `session mint` first. Run `mint` before `serve`. When the root refuses to open a generation, `serve` logs at ERROR the site, purpose and generation, with the kind of refusal (`invalid_ciphertext`, `access_denied`, `refused`).
 
+## When the key store is not available
+
+**At the start of `serve`** ([0070](decisions/0070-a-start-waits-for-a-key-store-that-is-temporarily-not-available.md)). `serve` waits for a key store that is away for a short time: a cloud KMS that throttles or is not reached, a self-hosted key service that is still sealed, a card that is busy or locked.
+
+- It tries again after 1, 2, 4, 8 and then every 15 seconds, each pause longer by up to a quarter at random, until 2 minutes after the start began. One call gets 10 seconds.
+- While it waits it logs a warning at each pause, `the key store is not available, trying again`, with the site, the call, the purpose and the kind (`unavailable`, `no answer in time`, `busy`, `locked`). It listens on nothing, so `/healthz` does not answer yet.
+- At the limit it exits non-zero, with all its sites, and names the site and the kind. The platform starts it again.
+- **A refusal is final at once**: an access denial, a key that is not there or is disabled, a value that does not open. So is a failure that session cannot tell from a refusal, such as credentials that cannot be fetched.
+- **Calls.** A start makes at most 12 attempts, for all its sites together, and each has at most one failed call. With `awskms` the AWS SDK sends one failed call up to 3 times, so CloudTrail can show 36 failed requests. An attempt also repeats the calls that succeed for the site that waits: 9 to 11 for a site with both keys on KMS, 2 to 6 of them `Decrypt`.
+- A start opens the pair of the day of each ring, one `Decrypt` for each, also when nobody signs in that hour.
+
+`session mint` does not wait: it makes its one attempt, as above. `session ring`, `session site erase` and the start on AWS Lambda do not wait either.
+
+**While `serve` runs** it does not wait. Data keys and pairs that are open stay in memory for up to 15 minutes. After that, a request that needs a key is answered 503 until the store is back, and nothing has to be restarted.
+
 ## The figures
 
 Constants in session's code, not settings.

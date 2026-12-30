@@ -3,6 +3,14 @@
 What changed in session, newest first. Each entry names the pull request's step of the
 [plan](docs/design.md#16-status-and-next-steps).
 
+## Unreleased
+
+- `session serve` waits for its key store when it starts ([decision 0070](docs/decisions/0070-a-start-waits-for-a-key-store-that-is-temporarily-not-available.md), proposed; [what to expect](docs/key-rotation.md#when-the-key-store-is-not-available)). While the store is temporarily not available (not reached, throttled, sealed, busy or locked), the start tries again for up to 2 minutes, with at most 12 attempts, and logs a warning at each pause. Before, it ended at once, or it started with a site that answered 503 until a restart, or with signatures that failed. An access denial, a missing or disabled key and a value that does not open are still final at once. No new flag, and the chart is unchanged. Not breaking; what a deployment may notice:
+  - `/healthz` can take 2 minutes to answer. The chart's startup probe allows it. Manifests of your own need a startup probe that allows at least 145 seconds.
+  - An installation of several sites exits when its key store is still away after 2 minutes. Before, it served the sites that it could open.
+  - A start makes one `Decrypt` of the root for each ring, before anybody signs in.
+  - `session mint`, `session ring`, `session site erase` and both functions on AWS Lambda do not wait.
+
 ## v0.12.0 - 2026-12-30
 
 - **Breaking**: atoom 0.38.0 (before: v0.37.0), a security fix: please update ([decision 0068](docs/decisions/0068-atoom-0.38.0-and-the-stages-of-the-move.md), proposed). What a deployment must change:
