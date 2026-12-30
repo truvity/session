@@ -77,7 +77,8 @@ var errEarlierData = errors.New("the store holds data of an earlier release: fol
 	"(--wraps first-form --entries unproven, then --wraps proven --entries unproven, then the defaults)")
 
 // refuseEarlierData refuses to open a site on the defaults over a store whose data keys are all of the first form: the sessions in
-// it would be lost without a word (decision 0068). The stages of the move are not refused.
+// it would be lost without a word (decision 0068). The stages of the move are not refused. It sees that a second stage has run at
+// some time, not that it was the last one: an installation that went back to the first stage is not refused.
 func (a *app) refuseEarlierData(ctx context.Context, site string) error {
 	if a.f.moveUnfinished() {
 		return nil
@@ -106,13 +107,13 @@ func (a *app) firstProvenKey(ctx context.Context, b *sealer.Block) error {
 
 // ringHint adds, on the defaults, what to run when a ring cannot be opened because the seal block has no data key for it.
 func (a *app) ringHint(err error) error {
-	// "create" is the seal block not making a data key that is not there; "seal" is one that does not serve the call.
-	if reason, ok := refusal.Reason(err); !ok || (reason != "create" && reason != "seal") || a.f.moveUnfinished() {
+	// The seal block does not make a data key that is not there.
+	if reason, ok := refusal.Reason(err); !ok || reason != seal.ReasonCreate || a.f.moveUnfinished() {
 		return err
 	}
-	return fmt.Errorf("%w (when this is the first start of serve and `session mint` has run for more than a day, or the move is not "+
-		"finished: with serve stopped, run `session ring show` once with --wraps proven --entries unproven, then start again; "+
-		"docs/key-rotation.md)", err)
+	return fmt.Errorf("%w (when this is the first start of serve and `session mint` has run since an earlier UTC day, or the "+
+		"move is not finished: with serve stopped, run `session ring show` once for this site (--ring-site) with --wraps proven "+
+		"--entries unproven, then start again; docs/key-rotation.md)", err)
 }
 
 // The kinds of the counter session_items_skipped_total.
