@@ -8,7 +8,7 @@ At the end, people can sign in again, and the store holds nothing old that was p
 
 A **data key** seals what session writes to its **store** (DynamoDB, PostgreSQL, or a driver over a socket). The store holds the data keys too, wrapped. The alert says that a server answered a sign-in with 503 for the reason `rotate`. That server has used a newer data key than the newest one in the store. It then seals nothing new for that purpose. What was sealed under an older key still opens.
 
-One refused sign-in is enough for the alert. It does not end by itself, unless the missing item comes back.
+One refused sign-in is enough for the alert. The refusal does not end by itself, unless the missing item comes back.
 
 When the purpose is `session-record`, people who are signed in notice it too:
 
@@ -76,9 +76,9 @@ Sample output of a table that was restored:
 ]
 ```
 
-For a table that was never restored, the second value is `null`, and the first is the day of the installation. For PostgreSQL, look for a restore from a backup, and for a failover to a server that lacked the last writes.
+For a table that was never restored, the second value is `null`, and the first is the day of the installation. A restored table keeps its `RestoreSummary` for ever, so look at the time: only a table that was made shortly before the first log line, and was not emptied since, is the cause. For PostgreSQL, look for a restore from a backup, and for a failover to a server that lacked the last writes.
 
-The signing keys show an older copy too. Run `session ring show`: take the whole command from `helm get notes RELEASE -n NAMESPACE`, under "The signing keys, from inside a server pod". Then read what `mint` made:
+The signing keys show an older copy too. Run `session ring show`: take the whole command from `helm get notes RELEASE -n NAMESPACE`, under "The signing keys, from inside a server pod". Then read what `mint` made. The cluster keeps only the last few runs, about 3 hours: search the last two days in your log system. Finding nothing here proves nothing.
 
 ```sh
 kubectl -n NAMESPACE logs -l app.kubernetes.io/instance=RELEASE,app.kubernetes.io/component=mint --tail=-1 | grep '^minted'
@@ -92,7 +92,7 @@ minted site=docs purpose=identity-header generation=20438 kid=EXAMPLE state=pre_
 
 | What you find | The case | Do this |
 | --- | --- | --- |
-| The table was restored, or the database went back to an earlier state | **An older copy** | Step 3 |
+| The table was restored, or the database went back to an earlier state, shortly before the first log line | **An older copy** | Step 3 |
 | A key that you revoked is `active` or `pre_published` again in `session ring show` | **An older copy** | Step 3 |
 | `mint` made the same generation of one purpose twice, and nobody revoked a key between | **An older copy** | Step 3 |
 | Somebody, or a clean-up job, deleted items, and the rest of the store is current | **One item is missing** | Step 4 |
