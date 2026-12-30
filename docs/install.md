@@ -470,7 +470,7 @@ Critical. For 15 minutes the store has answered the check's reads, and more than
 
 When the store refuses every write:
 
-- Nobody can sign in, and a person's own logout is answered 503 and does not end the session. session goes on with a logout that the issuer sends for up to 2 minutes; one that it gives up is an ERROR line and counts in `session_logout_unfinished_total`.
+- Nobody can sign in, and a person's own logout is answered 503 and does not end the session. session goes on with it, and with a logout that the issuer sends, for up to 2 minutes; one that it gives up is an ERROR line and counts in `session_logout_unfinished_total`.
 - A route with `mode: exchange` answers 503 with the reason `exchange` as soon as the cached token ends, because the lock of an exchange is a write. The refresh of `refresh_every_route` needs that lock too (`refresh`).
 - People who are signed in are signed out at the site's `idle` limit although they are active. Until then their requests to the other routes pass, and so do public routes.
 
@@ -484,7 +484,7 @@ Warning. More than 2 logouts in 6 hours could not revoke the refresh token at th
 
 ### SessionLogoutUnfinished
 
-Warning. session gave up a sign-out that the issuer sent, before the sessions had ended ([decision 0072](decisions/0072-session-finishes-the-issuers-logout-itself.md)). The person's session may go on until its idle or maximum limit, or until a refresh that the issuer refuses. The ERROR line `back-channel logout: given up`, or `too many are running`, says why; repair the store first. The line names the issuer and never the person, so where the session must end now, ask the issuer to send the logout again. The alert ends by itself after an hour. A logout that a server gives up while it stops is usually not scraped any more: only its ERROR line is left.
+Warning. session gave up a sign-out before the sessions had ended: one that the issuer sent ([decision 0072](decisions/0072-session-finishes-the-issuers-logout-itself.md)) or a person's own ([decision 0074](decisions/0074-session-finishes-the-persons-logout-too.md)). The person's session may go on until its idle or maximum limit, or until a refresh that the issuer refuses. The ERROR line says which and why, `back-channel logout: ...` or `person's logout: ...` (`given up`, or `too many are running`); repair the store first. The line never names the person. For the issuer's, where the session must end now, ask the issuer to send the logout again; a person who signed out was answered 503 and can sign out again. The alert ends by itself after an hour. A logout that a server gives up while it stops is usually not scraped any more: only its ERROR line is left.
 
 ### SessionItemsSkipped
 

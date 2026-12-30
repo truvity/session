@@ -335,6 +335,11 @@ func (c *Core) deleteAll(ctx context.Context, dels []*storev1.Delete) error {
 func (c *Core) deleteSession(ctx context.Context, key []byte) error {
 	ctx, cancel := c.bound(ctx)
 	defer cancel()
+	return c.deleteSessionItems(ctx, key)
+}
+
+// deleteSessionItems is deleteSession with no time limit but ctx's.
+func (c *Core) deleteSessionItems(ctx context.Context, key []byte) error {
 	dels, err := c.sessionDeletes(ctx, key)
 	if err != nil {
 		return err
@@ -352,6 +357,19 @@ func (c *Core) Delete(ctx context.Context, id string) error {
 		return err
 	}
 	return c.deleteSession(ctx, key)
+}
+
+// DeleteWithin is Delete for a logout that may be tried again, apart from its request (decision 0074): only ctx bounds it, not
+// Rules.StoreTimeout. A session that is already gone is no error.
+func (c *Core) DeleteWithin(ctx context.Context, id string) error {
+	if !validID(id) {
+		return nil
+	}
+	key, err := c.sessionKey(ctx, id)
+	if err != nil {
+		return err
+	}
+	return c.deleteSessionItems(ctx, key)
 }
 
 func (c *Core) tombstoneKeys(ctx context.Context, iss, sid, sub string) ([][]byte, error) {

@@ -41,6 +41,10 @@ type Store struct {
 	Down atomic.Bool
 	// Delay, when set, holds every call this long, or until the caller's deadline.
 	Delay atomic.Int64
+	// WritesDown, when set, makes every Transact fail with unavailable, reason engine; reads go on.
+	WritesDown atomic.Bool
+	// HoldWrites, when set, holds every Transact until the channel is closed, or until the caller's deadline.
+	HoldWrites atomic.Pointer[chan struct{}]
 
 	fail *failure // FailTransactOnce's pending failure, under mu
 }
@@ -256,6 +260,16 @@ func (s *Store) Transact(ctx context.Context, req *connect.Request[storev1.Trans
 	s.Transacts.Add(1)
 	if err := s.gate(ctx); err != nil {
 		return nil, err
+	}
+	if hold := s.HoldWrites.Load(); hold != nil {
+		select {
+		case <-*hold:
+		case <-ctx.Done():
+			return nil, connect.NewError(connect.CodeDeadlineExceeded, ctx.Err())
+		}
+	}
+	if s.WritesDown.Load() {
+		return nil, refusal.New(connect.CodeUnavailable, "engine", "")
 	}
 	f := s.takeFailure(req.Msg)
 	if f == nil {

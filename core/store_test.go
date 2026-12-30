@@ -336,6 +336,28 @@ func TestDeleteEndsTheSession(t *testing.T) {
 	}
 }
 
+// DeleteWithin is for a logout that is tried again apart from its request (decision 0074): Rules.StoreTimeout does not bound it,
+// and a session that is gone is no error.
+func TestDeleteWithinIsBoundedByItsContextAlone(t *testing.T) {
+	e := newEnv(t, "storetest")
+	id := e.signIn(t, "alice", "sid-1")
+	hurried := e.withStoreTimeout(t, time.Millisecond)
+	e.mem.Delay.Store(int64(50 * time.Millisecond))
+	if err := hurried.Delete(context.Background(), id); err == nil {
+		t.Fatal("Delete was not bounded by the store timeout")
+	}
+	if err := hurried.DeleteWithin(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	e.mem.Delay.Store(0)
+	if _, err := e.core.Load(context.Background(), id); !errors.Is(err, core.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if err := hurried.DeleteWithin(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestClaimOnce(t *testing.T) {
 	e := newEnv(t, "storetest")
 	ctx := context.Background()

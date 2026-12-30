@@ -28,7 +28,7 @@ type Metrics struct {
 	// runs behind or a person who signed in again before a late delivery; it does not tell the two apart, but the first does
 	// not pass silently.
 	logoutSkippedLate atomic.Int64
-	// logoutUnfinished counts the back-channel logouts that session gave up before the sessions had ended.
+	// logoutUnfinished counts the logouts, the issuer's and the person's own, that session gave up before the sessions had ended.
 	logoutUnfinished atomic.Int64
 	// logoutIatAhead counts logout tokens whose iat was in the future, taken as issued at their arrival (decision 0053): an
 	// issuer's clock that runs ahead.
@@ -70,10 +70,10 @@ func (m *Metrics) RevocationsFailed() int64 { return m.revocationFailed.Load() }
 // LogoutsSkippedLate is the number of sessions logouts by subject left alone after a late cut (decision 0053).
 func (m *Metrics) LogoutsSkippedLate() int64 { return m.logoutSkippedLate.Load() }
 
-// CountLogoutUnfinished counts a back-channel logout that session gave up before the sessions had ended.
+// CountLogoutUnfinished counts a logout that session gave up before the sessions had ended.
 func (m *Metrics) CountLogoutUnfinished() { m.logoutUnfinished.Add(1) }
 
-// LogoutsUnfinished is the number of back-channel logouts that session gave up before the sessions had ended (decision 0072).
+// LogoutsUnfinished is the number of logouts that session gave up before the sessions had ended (decisions 0072 and 0074).
 func (m *Metrics) LogoutsUnfinished() int64 { return m.logoutUnfinished.Load() }
 
 // CountLogoutIatAhead counts a logout token whose iat was in the future.

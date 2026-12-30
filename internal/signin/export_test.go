@@ -24,6 +24,23 @@ func (h *Handler) HurryLogouts(answer, patience, pause time.Duration) {
 	h.logoutAnswer, h.logoutPatience, h.logoutPause = answer, patience, pause
 }
 
+// OwnLogouts is the number of the people's logouts that run, and of what holds them: the requests and the runs.
+func (h *Handler) OwnLogouts() (running, held int) {
+	h.logouts.mu.Lock()
+	defer h.logouts.mu.Unlock()
+	for _, o := range h.logouts.own {
+		held += o.refs
+	}
+	return h.logouts.owning, held
+}
+
+// SetOwnRunning says that n logouts of people run, for the test of the limit.
+func (h *Handler) SetOwnRunning(n int) {
+	h.logouts.mu.Lock()
+	defer h.logouts.mu.Unlock()
+	h.logouts.owning = n
+}
+
 // MaxLogouts is maxLogouts.
 const MaxLogouts = maxLogouts
 
