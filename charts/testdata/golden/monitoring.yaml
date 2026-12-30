@@ -494,7 +494,8 @@ spec:
               That server answers its requests with 503, or with 404 when it could not read the site file.
             runbook_url: https://github.com/truvity/session/blob/master/docs/install.md#sessionsitenotserved
         # The share in 5 minutes. A site with few requests has a failure in some windows of 5 minutes and none in others, so there
-        # the share in 20 minutes counts, with a failure in each half: a short outage that is over does not fire by it.
+        # the share in 20 minutes counts, with 3 failures or more and one in each half: neither two single failures nor a short outage
+        # that is over fires by it. 2.5 and not 2: increase() extrapolates.
         - alert: SessionCheckUnavailable
           expr: |-
             sum by (namespace, site, reason) (rate(session_checks_total{namespace="session",job="session/session",outcome="unavailable"}[5m]))
@@ -506,6 +507,7 @@ spec:
                 / on (namespace, site) group_left ()
               sum by (namespace, site) (rate(session_checks_total{namespace="session",job="session/session"}[20m]))
                 > 0.01
+              and sum by (namespace, site, reason) (increase(session_checks_total{namespace="session",job="session/session",outcome="unavailable"}[20m])) > 2.5
               and sum by (namespace, site, reason) (increase(session_checks_total{namespace="session",job="session/session",outcome="unavailable"}[10m])) > 0
               and sum by (namespace, site, reason) (increase(session_checks_total{namespace="session",job="session/session",outcome="unavailable"}[10m] offset 10m)) > 0
             )
@@ -546,7 +548,8 @@ spec:
               a logout or a refused request, is lost: what it is about has happened.
             runbook_url: https://github.com/truvity/session/blob/master/docs/install.md#sessionauditdropped
         # A caller that goes away while its check writes is counted as a failed write too, so one failure says nothing. When the
-        # store refuses writes, every check of a session that was last written a minute ago or longer fails to write.
+        # store refuses writes, every check of a session that was last written a minute ago or longer fails to write. A refused check
+        # and a bearer's never write, so they are not in the share.
         - alert: SessionStoreWriteFailed
           expr: |-
             sum by (namespace, site) (
@@ -557,16 +560,16 @@ spec:
             sum by (namespace, site) (
               increase(session_idle_refresh_failed_total{namespace="session",job="session/session"}[10m])
               + increase(session_exchange_cache_write_failed_total{namespace="session",job="session/session"}[10m])
-            ) / sum by (namespace, site) (increase(session_checks_total{namespace="session",job="session/session",outcome!="deny"}[10m])) > 0.02
+            ) / sum by (namespace, site) (increase(session_checks_total{namespace="session",job="session/session",outcome!="deny",reason!="bearer"}[10m])) > 0.02
           for: 15m
           labels: {severity: critical}
           annotations:
             summary: session cannot write to its store for the site {{ $labels.site }}
             description: >-
-              For 15 minutes more than 2% of the checks of the site {{ $labels.site }}, refused requests not counted, have
-              failed to write to the store. If the store refuses all writes, nobody can sign in or sign out, a route that needs a new
-              token of the issuer answers 503, and people who are signed in are signed out at the idle limit although they are
-              active. Until then their other requests pass.
+              For 15 minutes more than 2% of the checks of the site {{ $labels.site }}, refused requests and bearer
+              callers not counted, have failed to write to the store. If the store refuses all writes, nobody can sign in or sign out,
+              a route that needs a new token of the issuer answers 503, and people who are signed in are signed out at the idle limit
+              although they are active. Until then their other requests pass.
             runbook_url: https://github.com/truvity/session/blob/master/docs/install.md#sessionstorewritefailed
         # 2.5 and not 2: increase() extrapolates, so 2 failures come out a little above 2.
         - alert: SessionLogoutRevocationFailed

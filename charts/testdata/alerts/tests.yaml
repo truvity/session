@@ -65,8 +65,9 @@ tests:
         eval_time: 17m
         exp_samples: [{labels: 'ALERTS{alertname="SessionCheckUnavailable",alertstate="firing",severity="critical",namespace="session",site="docs",reason="identity"}', value: 1}]
 
-  # A check a minute. In docs, one in six fails, so that some windows of 5 minutes have no failure. In wiki, one in fifteen: the
-  # limit that docs/install.md states. In blog, the store was away for 3 minutes, some time ago.
+  # docs: a check a minute, and one more in 6 minutes that fails, so that some windows of 5 minutes have no failure. api: a check in
+  # 6 minutes, and every one fails. wiki: a failure in 15 minutes, too few by docs/install.md. blog: the store was away for 3 minutes,
+  # some time ago. news: 5 checks a minute, and two single failures 12 minutes apart.
   - name: a site with few requests
     interval: 1m
     input_series:
@@ -77,15 +78,22 @@ tests:
       - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="wiki",outcome="unavailable",reason="store"}', values: 0x14 1x14 2x14 3x14 4x14 5x14}
       - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="blog",outcome="allow",reason=""}', values: 0+1x90}
       - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="blog",outcome="unavailable",reason="store"}', values: 0x20 1 2 3x67}
+      - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="api",outcome="unavailable",reason="store"}', values: 0x5 1x5 2x5 3x5 4x5 5x5 6x5 7x5 8x5 9x5 10x5}
+      - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="news",outcome="allow",reason=""}', values: 0+5x90}
+      - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="news",outcome="unavailable",reason="store"}', values: 3x29 4x11 5x48}
       - {series: 'kube_cronjob_created{namespace="session",cronjob="session-mint"}', values: 0x90}
     promql_expr_test:
       - expr: ALERTS{alertstate="firing"}
         eval_time: 40m
-        exp_samples: [{labels: 'ALERTS{alertname="SessionCheckUnavailable",alertstate="firing",severity="critical",namespace="session",site="docs",reason="store"}', value: 1}]
-      # It does not flap: it fires at every minute of the last half hour.
+        exp_samples:
+          - {labels: 'ALERTS{alertname="SessionCheckUnavailable",alertstate="firing",severity="critical",namespace="session",site="docs",reason="store"}', value: 1}
+          - {labels: 'ALERTS{alertname="SessionCheckUnavailable",alertstate="firing",severity="critical",namespace="session",site="api",reason="store"}', value: 1}
+      # It does not flap: it fires at every minute of the last half hour. In news, all of that half hour is quiet.
       - expr: count_over_time(ALERTS{alertstate="firing"}[30m])
         eval_time: 60m
-        exp_samples: [{labels: '{alertname="SessionCheckUnavailable",alertstate="firing",severity="critical",namespace="session",site="docs",reason="store"}', value: 30}]
+        exp_samples:
+          - {labels: '{alertname="SessionCheckUnavailable",alertstate="firing",severity="critical",namespace="session",site="docs",reason="store"}', value: 30}
+          - {labels: '{alertname="SessionCheckUnavailable",alertstate="firing",severity="critical",namespace="session",site="api",reason="store"}', value: 30}
 
   - name: mint stops succeeding
     interval: 1m
@@ -169,6 +177,11 @@ tests:
       - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="api",outcome="allow",reason=""}', values: 0+1x60}
       - {series: 'session_idle_refresh_failed_total{namespace="session",job="session/session",pod="a",site="api"}', values: 0x60}
       - {series: 'session_exchange_cache_write_failed_total{namespace="session",job="session/session",pod="a",site="api"}', values: 0+1x60}
+      # mcp: a hundred bearer callers, who never write, for each session, whose every check fails to write.
+      - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="mcp",outcome="allow",reason="bearer"}', values: 0+1200x60}
+      - {series: 'session_checks_total{namespace="session",job="session/session",pod="a",site="mcp",outcome="allow",reason=""}', values: 0+12x60}
+      - {series: 'session_idle_refresh_failed_total{namespace="session",job="session/session",pod="a",site="mcp"}', values: 0+12x60}
+      - {series: 'session_exchange_cache_write_failed_total{namespace="session",job="session/session",pod="a",site="mcp"}', values: 0x60}
       - {series: 'kube_cronjob_created{namespace="session",cronjob="session-mint"}', values: 0x60}
     promql_expr_test:
       - {expr: 'ALERTS{alertstate="firing"}', eval_time: 14m, exp_samples: []}
@@ -177,6 +190,7 @@ tests:
         exp_samples:
           - {labels: 'ALERTS{alertname="SessionStoreWriteFailed",alertstate="firing",severity="critical",namespace="session",site="docs"}', value: 1}
           - {labels: 'ALERTS{alertname="SessionStoreWriteFailed",alertstate="firing",severity="critical",namespace="session",site="api"}', value: 1}
+          - {labels: 'ALERTS{alertname="SessionStoreWriteFailed",alertstate="firing",severity="critical",namespace="session",site="mcp"}', value: 1}
 
   - name: the store takes writes, and callers that go away are counted as failures
     interval: 1m

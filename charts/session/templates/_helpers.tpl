@@ -84,7 +84,7 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- if and $v.networkPolicy.enabled (not $v.networkPolicy.proxyFrom) }}{{ fail "networkPolicy.proxyFrom is required: the peers of your proxy (or networkPolicy.enabled=false)" }}{{ end }}
 {{- if and $v.monitoring.podMonitor.enabled $v.networkPolicy.enabled (not $v.networkPolicy.metricsFrom) }}{{ fail "networkPolicy.metricsFrom is required with monitoring.podMonitor.enabled: the peers of your Prometheus, which the NetworkPolicy would keep from /metrics (or networkPolicy.enabled=false)" }}{{ end }}
 {{- if and $v.monitoring.rules.enabled (not (or $v.monitoring.podMonitor.enabled $v.monitoring.rules.job)) }}{{ fail "monitoring.rules.enabled needs monitoring.podMonitor.enabled, or monitoring.rules.job: the label job of the series that your own scrape makes" }}{{ end }}
-{{- if and $v.monitoring.rules.enabled $v.monitoring.podMonitor.enabled (not (regexMatch "^(|1m|60s|[1-5]?[0-9]s)$" $v.monitoring.podMonitor.interval)) }}{{ fail "monitoring.podMonitor.interval must be 1m or less, in whole seconds, with monitoring.rules.enabled: the alerts read windows of 5 minutes" }}{{ end }}
+{{- if and $v.monitoring.rules.enabled $v.monitoring.podMonitor.enabled (not (regexMatch "^(|1m|60s|[1-5]?[0-9]s)$" ($v.monitoring.podMonitor.interval | default ""))) }}{{ fail "monitoring.podMonitor.interval must be 1m or less, in whole seconds, with monitoring.rules.enabled: the alerts read windows of 5 minutes" }}{{ end }}
 {{- end }}
 
 {{- define "session.usesKeySocket" -}}

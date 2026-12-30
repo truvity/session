@@ -1,6 +1,9 @@
 package charts_test
 
 import (
+	"context"
+	"encoding/base64"
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
@@ -171,19 +174,34 @@ func TestTheAlertsReadWhatTheServiceWrites(t *testing.T) {
 	}
 }
 
-// metrics is the /metrics of one site after a check that passes, one that is refused, and one while the store is down.
+// anySignature takes every token as signed by the issuer.
+type anySignature struct{}
+
+func (anySignature) Verify(_ context.Context, raw string) ([]byte, error) {
+	return base64.RawURLEncoding.DecodeString(strings.Split(raw, ".")[1])
+}
+
+// metrics is the /metrics of one site after a check that passes, a bearer that is accepted, a check that is refused, and one while
+// the store is down.
 func metrics(t *testing.T) string {
 	t.Helper()
+	const issuer = "https://issuer.example.test"
 	store := storetest.New(time.Now)
 	items, stop := store.Client()
 	t.Cleanup(stop)
 	c, err := core.New(core.Options{
-		Rules: core.Rules{Site: "docs", Host: "docs.example.test", Routes: []core.Route{
-			{Prefix: "/assets/", Mode: core.ModePublic},
-			{Prefix: "/", Mode: core.ModeSession},
-		}},
-		Items: items,
-		Seal:  sealertest.New(t),
+		Rules: core.Rules{
+			Site: "docs", Host: "docs.example.test",
+			Issuers: []core.SiteIssuer{{ID: "corp", Identifier: issuer}},
+			Routes: []core.Route{
+				{Prefix: "/assets/", Mode: core.ModePublic},
+				{Name: "robots", Prefix: "/robots/", Mode: core.ModeSession, Callers: core.CallersBearer, Bearer: core.BearerRoute{Audience: "robots"}},
+				{Prefix: "/", Mode: core.ModeSession},
+			},
+		},
+		Items:  items,
+		Seal:   sealertest.New(t),
+		Bearer: map[string]core.BearerVerifier{issuer: anySignature{}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -192,14 +210,20 @@ func metrics(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	now := time.Now().Unix()
+	token := base64.RawURLEncoding.EncodeToString([]byte(`{"typ":"`+core.BearerTypATJWT+`"}`)) + "." +
+		base64.RawURLEncoding.EncodeToString(fmt.Appendf(nil, `{"iss":%q,"sub":"robot","aud":"robots","iat":%d,"exp":%d}`, issuer, now, now+60)) + ".c2ln"
 	check := func(path string, want core.Outcome) {
 		t.Helper()
-		r := core.Request{Method: http.MethodGet, Host: "docs.example.test", Path: path, Header: http.Header{"Cookie": {c.CookieName() + "=" + core.NewID()}}}
+		r := core.Request{Method: http.MethodGet, Host: "docs.example.test", Path: path, Header: http.Header{
+			"Cookie": {c.CookieName() + "=" + core.NewID()}, "Authorization": {"Bearer " + token},
+		}}
 		if d := table.Check(t.Context(), r); d.Outcome != want {
 			t.Fatalf("%s: outcome %v, want %v (%s)", path, d.Outcome, want, d.Reason)
 		}
 	}
 	check("/assets/logo.svg", core.Allow)
+	check("/robots/x", core.Allow)
 	check("/api/x", core.Deny)
 	store.Down.Store(true)
 	check("/api/x", core.Unavailable)
@@ -302,7 +326,7 @@ func TestTheMonitoringSwitches(t *testing.T) {
 			t.Errorf("%s: want a refusal with %q: %v\n%s", c.set, c.want, err, out)
 		}
 	}
-	for _, set := range []string{"monitoring.podMonitor.interval=1m", "monitoring.podMonitor.interval=", "monitoring.podMonitor.interval=5m,monitoring.rules.enabled=false"} {
+	for _, set := range []string{"monitoring.podMonitor.interval=1m", "monitoring.podMonitor.interval=", "monitoring.podMonitor.interval=null", "monitoring.podMonitor.interval=5m,monitoring.rules.enabled=false"} {
 		if out, err := render(t, "monitoring", "--set", "images.session.digest="+digest, "--set", set); err != nil {
 			t.Errorf("%s is refused: %v\n%s", set, err, out)
 		}

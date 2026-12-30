@@ -274,7 +274,7 @@ Critical, for an installation of several sites. For 10 minutes a server has run 
 
 ### SessionCheckUnavailable
 
-Critical. More than `monitoring.rules.unavailablePercent` of a site's checks are answered 503: counted over 5 minutes, or over 20 minutes when each half of them has a failure. The second is for a site with few requests. On such a site the alert is sure only from about one failing check in 10 minutes; fewer can go unseen, and a sign-in from outside sees those. The label `reason` says where to look:
+Critical. More than `monitoring.rules.unavailablePercent` of a site's checks are answered 503: counted over 5 minutes, or over 20 minutes when they have at least 3 failures, with one in each half. The second is for a site with few requests. On such a site the alert is sure only from about one failing check in 6 minutes; fewer can go unseen, and a sign-in from outside sees those. The label `reason` says where to look:
 
 | `reason` | What failed |
 | --- | --- |
@@ -296,13 +296,13 @@ Read the log of the last Job: a line `failed site=... purpose=...` names the rin
 Critical. session could not send at least one audit record in the last 15 minutes, and does not send it again. What that means depends on the record:
 
 - The record of a sign-in: the sign-in was refused with 503, so nothing happened without a record. While no record can be sent, nobody can sign in.
-- Any other record, such as of a logout or a refused request: what it is about has happened, and the record is lost. The next record of this kind that gets through carries the number of those lost since the process started.
+- Any other record, such as of a logout or a refused request: what it is about has happened, and the record is lost. The next record that gets through carries the number of those lost since the process started.
 
 Look at the transport (the NATS stream and its credentials, the queue, or the socket's driver), and at the sealing key (`keys.wrapping`): without it the pseudonym in the record cannot be made. A single one can also be a caller that went away while its record was sent.
 
 ### SessionStoreWriteFailed
 
-Critical. For 15 minutes the store has answered the check's reads, and more than 2% of the checks, refused requests not counted, have failed to write to it. Look at the store's capacity and at the right of the server's identity to write.
+Critical. For 15 minutes the store has answered the check's reads, and more than 2% of the checks, refused requests and bearer callers not counted, have failed to write to it. Look at the store's capacity and at the right of the server's identity to write.
 
 When the store refuses every write:
 
@@ -312,7 +312,7 @@ When the store refuses every write:
 
 When only the write of an exchanged token fails, requests pass, and the token is exchanged again for every request.
 
-**The alert can end without a repair**: when the last session has ended, no check writes any more. Check that a sign-in works. The alert needs 3 failures in 10 minutes, so on a site with fewer it does not fire. A caller that goes away during the write counts as a failure too; the 2% are there for that.
+**The alert can end without a repair**: when the last session has ended, no check writes any more. Check that a sign-in works. The alert needs 3 failures in 10 minutes, so on a site with fewer it does not fire. Nor does it where more than about 98% of the checks are for public routes: they write nothing, and `session_checks_total` does not tell them from the checks of a session. A caller that goes away during the write counts as a failure too; the 2% are there for that.
 
 ### SessionLogoutRevocationFailed
 
