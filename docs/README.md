@@ -4,7 +4,7 @@
 
 It is for teams that run websites behind such a gateway, already have an OpenID Connect issuer such as Keycloak, and do not want to build a sign-in into every app. `session` is a client of that issuer. It has no passwords and no second factor of its own.
 
-- **The tokens stay on the server.** The browser holds one cookie with a session id, and no token ([0004](decisions/0004-browser-session-contract.md)).
+- **The access and refresh tokens stay on the server.** The session cookie holds only a session id ([0004](decisions/0004-browser-session-contract.md)).
 - **The app can get a signed header.** It says who is asking, and the app verifies it ([apps](apps.md)).
 - **A logout at the issuer ends the session here too**, when the issuer sends back-channel logouts ([0031](decisions/0031-logout-across-hosts.md)).
 - **One installation serves several sites**, each with its own host, keys and policy ([sites](sites.md)).
@@ -22,7 +22,7 @@ flowchart TB
     S -->|keys| K[(Key store)]
 ```
 
-The app's traffic does not go through `session`. The gateway sends `session` the headers of a request, never the body. When the store does not answer, the request is refused ([design](design.md#4-deployment-external-authorisation)).
+The app's traffic does not go through `session`. The gateway sends `session` the headers of a request, never the body. When the store does not answer, a request that needs a session is refused ([design](design.md#4-deployment-external-authorisation)).
 
 ## Ways to install it
 

@@ -13,9 +13,9 @@ For a site that has oauth2-proxy behind nginx (`auth_request`) or Envoy (`ext_au
 | `--scope` | `issuers[].scopes` | |
 | `--code-challenge-method=S256` | Always on | |
 | `--redirect-url` (`/oauth2/callback`) | `https://<host>/_session/callback` | Register it again |
-| Cookie store, or `--session-store-type=redis` | A server-side store: DynamoDB, or a store driver over a socket | The cookie holds an id and no token. No Redis |
+| Cookie store, or `--session-store-type=redis` | A server-side store: DynamoDB, PostgreSQL, or a store driver over a socket | The cookie holds an id and no token. No Redis |
 | `--cookie-secret` | The wrapping key in the key driver | |
-| `--cookie-expire`, `--cookie-refresh` | `session.idle`, `session.max` | Tokens are refreshed only when an `exchange` route needs one |
+| `--cookie-expire`, `--cookie-refresh` | `session.idle`, `session.max` | Tokens are refreshed only when an `exchange` route needs one, unless the site sets `session.refresh_every_route` |
 | `--cookie-domain`, `--whitelist-domain` | None | One site per host. The issuer's own session gives single sign-on |
 | `--email-domain`, `--authenticated-emails-file` | The route policy ([policy.md](policy.md)) on `principal.email` | It reads the claim as the issuer sends it |
 | `--allowed-group`, `--allowed-role` | The route policy: `principal in Group::"…"` | Per route, not one list for the whole proxy |

@@ -27,13 +27,7 @@ The rest of this guide is the AWS KMS root. The [test machine](#a-test-machine-w
 ## What you need
 
 - A Linux machine with systemd and PostgreSQL. The unit files are written for systemd 250 or newer.
-- **A build of session from source.** PostgreSQL inside the process is not in a release yet (`--postgres-dsn-file`, [CHANGELOG](../CHANGELOG.md) "Unreleased"), so the images up to 0.9.0 do not have it:
-
-  ```
-  CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=0.9.0-dev" -o session ./cmd/session
-  ```
-
-  Install it as `/usr/local/bin/session`, owned by root, mode 0755.
+- **The one-machine archive of a [release](https://github.com/truvity/session/releases)**, `session-one-machine_<version>_linux_<arch>.tar.gz`: the binary and the files below. Install the binary as `/usr/local/bin/session`, owned by root, mode 0755. The archives up to 0.12.0 lack one file, [sysusers.conf](../deploy/one-machine/sysusers.conf): take it from the repository.
 - An issuer with a confidential client for session, `private_key_jwt`, PKCE S256 and pushed authorization requests ([install.md](install.md#register-the-client-at-the-issuer)). An issuer without pushed authorization requests needs `client.par: unavailable` in the site file.
 - In AWS KMS, the root under `alias/session/<site>/root`, and two identities: one that may only make pairs under it (`mint`), one that may only open them (`serve`). The key spec, the calls and the encryption context are in [key-rotation.md](key-rotation.md#what-the-deployment-provides).
 - A TLS certificate for the site, and a place for the audit records.
@@ -55,7 +49,7 @@ The rest of this guide is the AWS KMS root. The [test machine](#a-test-machine-w
 
 ## Install
 
-All commands run as root, from the root of this repository.
+All commands run as root, from the root of the unpacked archive.
 
 The users and the units:
 

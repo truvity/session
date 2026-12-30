@@ -24,7 +24,8 @@ if [ ! -f "$venv/ready" ]; then
     rm -rf "$venv"
     mkdir -p "$tools"
     python3 -m venv "$venv"
-    "$venv/bin/pip" install --quiet --disable-pip-version-check --only-binary :all: --no-deps -r hack/site/requirements.txt
+    "$venv/bin/pip" install --quiet --disable-pip-version-check --only-binary :all: --no-deps --require-hashes \
+        -r hack/site/requirements.txt
     touch "$venv/ready"
 fi
 

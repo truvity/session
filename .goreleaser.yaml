@@ -108,7 +108,7 @@ archives:
   - id: one-machine
     ids: [session]
     name_template: "{{ .ProjectName }}-one-machine_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
-    files: [LICENSE, docs/one-machine.md, "deploy/one-machine/**/*"]
+    files: [LICENSE, docs/one-machine.md, "deploy/one-machine/*.conf", "deploy/one-machine/**/*"]
 
 checksum:
   name_template: SHA256SUMS
