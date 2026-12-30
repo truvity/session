@@ -13,5 +13,9 @@ The signing keys, from inside a server pod:
     {{ . | squote }} \
 {{- end }}
     </dev/null
+{{- if eq (include "session.underRoot" .) "true" }}
+
+The data keys lie under the root (keys.dataKeys: under-root). A store that holds data of the wrapped mode is refused: empty it to switch (docs/key-rotation.md, "Where the data keys lie").
+{{- end }}
 
 The proxy asks {{ include "session.fullname" . }}.{{ .Release.Namespace }}.svc and routes /_session/ to its port 8080. The chart makes no route and no policy of your gateway.

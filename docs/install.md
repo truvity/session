@@ -114,7 +114,7 @@ Where the server and the minting job are applied together, the server fails and 
 
 ## Kubernetes with the charts: what must exist first
 
-The chart `session` takes the names of things that exist: a store, a root key, a wrapping key, and on AWS a role for each of its two ServiceAccounts. A second chart, `charts/session-infra`, can make them ([decision 0069](decisions/0069-a-chart-for-what-session-needs-around-it.md)). It is published beside the first as `oci://ghcr.io/truvity/charts/session-infra`, since v0.13.0. The two do not depend on each other.
+The chart `session` takes the names of things that exist: a store, a root key, a wrapping key (none with [`keys.dataKeys: under-root`](#data-keys-under-the-root)), and on AWS a role for each of its two ServiceAccounts. A second chart, `charts/session-infra`, can make them ([decision 0069](decisions/0069-a-chart-for-what-session-needs-around-it.md)). It is published beside the first as `oci://ghcr.io/truvity/charts/session-infra`, since v0.13.0. The two do not depend on each other.
 
 | Switch | What it makes | The operator that must run in the cluster |
 | --- | --- | --- |
@@ -164,6 +164,22 @@ extraEnv: [{name: AWS_REGION, value: eu-example-1}]
 - **Try the roles without a key.** With `aws.keys.create: false` the roles name the root that you give. For a trial that shall reach no key, set `aws.keys.root.key` to a key ID that does not exist (`00000000-0000-0000-0000-000000000000`) and `aws.keys.wrapping.enabled: false`. IAM does not check that a key exists, and the roles then open no key. Their other rights stay, and `session` cannot work with such a root.
 - An admission policy of your cluster may ask for a prefix in the names of objects, also in an association's `roleRef`. `fullnameOverride` sets the first part of the objects' names, not the names in AWS; use your name where this guide's commands say `session-infra`. Set it before the first install, because a new name makes new objects.
 - The roles do not cover an anchor client assertion (`--anchor-client-assertion`) or a site file in AppConfig: add a policy with `aws.roles.server.policyArns` and `aws.roles.minter.policyArns`. **Never give one role a policy that has the other one's call on the root.**
+
+### Data keys under the root
+
+With `under-root` the installation needs the root only: one key fewer to make, pay for and grant ([where the data keys lie](key-rotation.md#where-the-data-keys-lie)). Say it in both charts, before the first start:
+
+```yaml
+# infra.yaml, beside the rest
+session: {dataKeys: under-root}
+```
+
+```yaml
+# values.yaml of session: no keys.wrapping
+keys: {dataKeys: under-root, rootInstallation: devel/example-session-internal, root: {driver: awskms}}
+```
+
+`session-infra` then makes no wrapping key and asks for none, and the server's role may also make and open data keys under the root. An installation that holds data [switches with an empty store](key-rotation.md#switching-an-installation): change `session.dataKeys` after its server is stopped. A wrapping key that `session-infra` made stays.
 
 ### Without AWS: PostgreSQL
 
@@ -231,7 +247,7 @@ helm upgrade --install session oci://ghcr.io/truvity/charts/session --version X.
 
 It installs the service (two replicas), `session mint` as a CronJob every hour and as a Job at install, two ServiceAccounts (one that serves, one that makes keys), NetworkPolicies and a PodDisruptionBudget. It installs no store, database, key service, issuer or audit writer, and makes no cloud key, role or table. It makes no route and no policy of your gateway: you route `/_session/` to its Service and point the proxy's check at it.
 
-You must say: `store.type`, `keys.rootInstallation`, `keys.wrapping`, `keys.root.driver`, `audit.transport`, a source of the site file (`config.*`) and who the proxy is (`networkPolicy.proxyFrom`). [charts/testdata](../charts/testdata) holds the inputs of the chart's render tests for DynamoDB, PostgreSQL and drivers over sockets. Its driver images and arguments are placeholders that do not run; for a working set of sidecars see [the trial below](#a-trial-with-the-software-key-driver). [values.yaml](../charts/session/values.yaml) says what each value is. A misspelled value fails the install.
+You must say: `store.type`, `keys.rootInstallation`, `keys.wrapping` (not with [`keys.dataKeys: under-root`](#data-keys-under-the-root)), `keys.root.driver`, `audit.transport`, a source of the site file (`config.*`) and who the proxy is (`networkPolicy.proxyFrom`). [charts/testdata](../charts/testdata) holds the inputs of the chart's render tests for DynamoDB, PostgreSQL and drivers over sockets. Its driver images and arguments are placeholders that do not run; for a working set of sidecars see [the trial below](#a-trial-with-the-software-key-driver). [values.yaml](../charts/session/values.yaml) says what each value is. A misspelled value fails the install.
 
 - The nodes need no swap: `serve` and `mint` lock their memory, and the chart adds no capability.
 - Kubernetes 1.30 or newer (native sidecars, and the wait before a stop).

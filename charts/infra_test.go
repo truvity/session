@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -20,6 +21,7 @@ const installation = "devel/example-session-internal"
 // The example values of session-infra: charts/testdata/session-infra.
 var infraCases = []string{
 	"dynamodb", "dynamodb-keys", "dynamodb-roles", "dynamodb-roles-keys", "keys", "postgres", "postgres-roles", "roles", "roles-keys",
+	"under-root-roles", "under-root-roles-keys",
 }
 
 // helm runs helm on the embedded files, away from any cluster and any configuration of the user. {} in an argument is the
@@ -219,6 +221,7 @@ var rights = map[string]map[string][]string{
 		"OpenPairs":    {"kms:Decrypt"},
 		"FindTheRoot":  {"kms:DescribeKey"},
 		"WrapDataKeys": {"kms:DescribeKey", "kms:GetPublicKey", "kms:DeriveSharedSecret"},
+		"DataKeys":     {"kms:Decrypt", "kms:GenerateDataKey"}, // data keys under the root, in place of WrapDataKeys
 		"Audit":        {"sqs:SendMessage"},
 	},
 	"mint": {
@@ -229,10 +232,10 @@ var rights = map[string]map[string][]string{
 }
 
 // The KMS calls that carry an encryption context. KMS knows none for DescribeKey, GetPublicKey and DeriveSharedSecret.
-var withContext = []string{"kms:Decrypt", "kms:GenerateDataKeyPairWithoutPlaintext"}
+var withContext = []string{"kms:Decrypt", "kms:GenerateDataKey", "kms:GenerateDataKeyPairWithoutPlaintext"}
 
 // has says what the values name, and so which statements the roles have.
-type has struct{ table, wrapping, audit bool }
+type has struct{ table, wrapping, audit, underRoot bool }
 
 // checkRole holds a rendered role to the calls of the code: a right too many is a hole, and one too few is an outage.
 func checkRole(t *testing.T, role map[string]any, has has) {
@@ -249,7 +252,8 @@ func checkRole(t *testing.T, role map[string]any, has has) {
 	}
 	var sids, wantSids []string
 	for sid := range want {
-		if (sid == "Table" && !has.table) || (sid == "WrapDataKeys" && !has.wrapping) || (sid == "Audit" && !has.audit) {
+		if (sid == "Table" && !has.table) || (sid == "WrapDataKeys" && (!has.wrapping || has.underRoot)) ||
+			(sid == "DataKeys" && !has.underRoot) || (sid == "Audit" && !has.audit) {
 			continue
 		}
 		wantSids = append(wantSids, sid)
@@ -299,10 +303,15 @@ func checkContext(t *testing.T, role string, s statement) {
 		}
 	}
 	equal := s.Condition["StringEquals"]
-	if len(equal) != 3 || equal["kms:EncryptionContext:installation"] != installation || equal["kms:EncryptionContext:domain"] != "token" {
+	// A data key's statement lists no purpose: session has several, and a later version may add one.
+	domain, terms := "token", 3
+	if s.Sid == "DataKeys" {
+		domain, terms = "seal", 2
+	}
+	if len(equal) != terms || equal["kms:EncryptionContext:installation"] != installation || equal["kms:EncryptionContext:domain"] != domain {
 		t.Errorf("%s/%s: the root is not bound to the installation: %v", role, s.Sid, s.Condition)
 	}
-	if got := texts(equal["kms:EncryptionContext:purpose"]); !same(got, []string{"client-assertion", "identity-header"}) {
+	if got := texts(equal["kms:EncryptionContext:purpose"]); domain == "token" && !same(got, []string{"client-assertion", "identity-header"}) {
 		t.Errorf("%s/%s: the root signs for %v", role, s.Sid, got)
 	}
 	fields := texts(s.Condition["ForAllValues:StringEquals"]["kms:EncryptionContextKeys"])
@@ -334,6 +343,9 @@ func TestTheRolesHaveLeastRights(t *testing.T) {
 		"postgres-roles":      {wrapping: true},
 		"roles":               {table: true, wrapping: true},
 		"roles-keys":          {},
+
+		"under-root-roles":      {table: true, underRoot: true},
+		"under-root-roles-keys": {table: true, underRoot: true},
 	}
 	for _, name := range infraCases {
 		out, err := infraCase(t, name)
@@ -347,8 +359,50 @@ func TestTheRolesHaveLeastRights(t *testing.T) {
 			}
 		}
 	}
-	if roles != 10 {
-		t.Errorf("want two roles in each of five examples, got %d", roles)
+	if roles != 14 {
+		t.Errorf("want two roles in each of seven examples, got %d", roles)
+	}
+}
+
+// Under the root, the KMS statements of the two roles are these and no others: nobody gets kms:Encrypt, no key but the root is
+// named, and the minter's are what they are wrapped.
+func TestTheKmsStatementsUnderTheRoot(t *testing.T) {
+	const key = `"Resource":"arn:aws:kms:eu-example-1:000000000000:key/00000000-0000-4000-8000-000000000001"`
+	const fields = `"ForAllValues:StringEquals":{"kms:EncryptionContextKeys":["domain","installation","scope","purpose","generation"]}`
+	const pairs = `"Condition":{` + fields + `,"StringEquals":{"kms:EncryptionContext:domain":"token",` +
+		`"kms:EncryptionContext:installation":"` + installation + `","kms:EncryptionContext:purpose":["client-assertion","identity-header"]}}`
+	const data = `"Condition":{` + fields + `,"StringEquals":{"kms:EncryptionContext:domain":"seal",` +
+		`"kms:EncryptionContext:installation":"` + installation + `"}}`
+	find := `{"Sid":"FindTheRoot","Effect":"Allow","Action":["kms:DescribeKey"],` + key + `}`
+	want := map[string]string{
+		"serve": `[{"Sid":"OpenPairs","Effect":"Allow","Action":["kms:Decrypt"],` + key + `,` + pairs + `},` + find + `,` +
+			`{"Sid":"DataKeys","Effect":"Allow","Action":["kms:Decrypt","kms:GenerateDataKey"],` + key + `,` + data + `}]`,
+		"mint": `[{"Sid":"MakePairs","Effect":"Allow","Action":["kms:GenerateDataKeyPairWithoutPlaintext"],` + key + `,` + pairs + `},` + find + `]`,
+	}
+	out, err := infraCase(t, "under-root-roles")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	seen := 0
+	for _, o := range documents(t, out) {
+		if o["kind"] != "Role" {
+			continue
+		}
+		name := fmt.Sprint(get(o, "metadata", "name"))
+		side := name[strings.LastIndex(name, "-")+1:]
+		policies, _ := get(o, "spec", "inlinePolicies").(map[string]any)
+		var expected []statement
+		if err := json.Unmarshal([]byte(want[side]), &expected); err != nil {
+			t.Fatal(err)
+		}
+		got := slices.DeleteFunc(policy(t, policies["session"]), func(s statement) bool { return s.Sid == "Table" })
+		if !reflect.DeepEqual(got, expected) {
+			t.Errorf("%s: got\n%+v\nwant\n%+v", side, got, expected)
+		}
+		seen++
+	}
+	if seen != 2 {
+		t.Errorf("want two roles, got %d", seen)
 	}
 }
 
@@ -450,6 +504,9 @@ func TestWhatTheInfraChartRefuses(t *testing.T) {
 		"roles without the root":             {"dynamodb-roles", "aws.keys.root.key=", "aws.keys.root.key is required"},
 		"roles without the wrapping key":     {"dynamodb-roles", "aws.keys.wrapping.key=", "aws.keys.wrapping.key is required"},
 		"a long role name":                   {"dynamodb-roles", "aws.clusterName=" + strings.Repeat("c", 60), "set aws.roles.server.name"},
+		"a wrapping key under the root":      {"under-root-roles", "aws.keys.wrapping.key=alias/x", "has no wrapping key"},
+		"its policy under the root":          {"under-root-roles-keys", "aws.keys.wrapping.policy=x", "has no wrapping key"},
+		"another word for the data keys":     {"under-root-roles", "session.dataKeys=root", "/session/dataKeys"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -491,8 +548,11 @@ func TestTheNotesFitTheSessionChart(t *testing.T) {
 				t.Fatal(err)
 			}
 			base := "dynamodb"
-			if strings.HasPrefix(name, "postgres") {
+			switch {
+			case strings.HasPrefix(name, "postgres"):
 				base = "postgres"
+			case strings.HasPrefix(name, "under-root"):
+				base = "under-root"
 			}
 			session, err := helm(t, "template", "session", "{}/session", "--namespace", "session", "--values", "{}/testdata/"+base+".yaml",
 				"--values", file, "--set", "images.session.digest="+digest)
@@ -515,4 +575,7 @@ var wantInSession = map[string][]string{
 	"postgres":            {"secretName: session-infra-db-app\n", "items: [{key: uri, path: dsn}]"},
 	"postgres-roles":      {"secretName: session-infra-db-app\n", "items: [{key: uri, path: dsn}]", "--root-installation=" + installation},
 	"roles":               {"awskms:alias/shared/root", "--dynamodb-table=session\n"},
+
+	"under-root-roles":      {"--data-keys=under-root\n", "key/00000000-0000-4000-8000-000000000001"},
+	"under-root-roles-keys": {"--data-keys=under-root\n", "--root-key=awskms\n"},
 }

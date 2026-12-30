@@ -16,6 +16,18 @@ helm upgrade --install session oci://ghcr.io/truvity/charts/session --version X.
 
 `just test-shapes` installs all three in a cluster of its own, upgrades them, empties their store and removes them. [hack/shapes-in-kind.sh](../../hack/shapes-in-kind.sh) says what it replaces and what it does not prove.
 
+## Where the data keys lie
+
+The examples keep the default, `wrapped`: the root and a wrapping key. A new installation on AWS KMS can choose `under-root` before its first start, one key fewer to make, pay for and grant. In the values of `kms-dynamodb` or `kms-postgres`:
+
+```yaml
+keys:
+  dataKeys: under-root
+  wrapping: ""          # in place of awskms: there is no wrapping key
+```
+
+Make no wrapping key, and give the server's role the rights of `under-root` on the root ([key-rotation.md](../../docs/key-rotation.md#where-the-data-keys-lie)). With the chart `session-infra`, set `session.dataKeys: under-root` there. An installation that holds data [switches with an empty store](../../docs/key-rotation.md#switching-an-installation).
+
 ## The trial
 
 It needs no cloud account, but it does need:

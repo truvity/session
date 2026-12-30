@@ -20,7 +20,7 @@ The two choices do not depend on each other.
 | AWS KMS | Always, for production today. The key never leaves KMS. It works with either store, and from outside AWS too. There, give `serve` and `mint` separate credentials: the chart's top-level `extraEnv` goes to both, so credentials in it would give both the same identity |
 | A key driver over a socket | You have a driver, a process of its own beside session, that keeps a root safely. session is tested with one driver only, the software key driver of atoom (the library that session's stores and keys are built on), and that one is **for development**: its root is a plain file |
 
-There is a second key, the wrapping key, which protects the data in the store. It goes on KMS beside the root, or in a file ([key-rotation.md](key-rotation.md#what-the-deployment-provides)).
+There is a second key, the wrapping key, which protects the data in the store. It goes on KMS beside the root, or in a file ([key-rotation.md](key-rotation.md#what-the-deployment-provides)). A new installation can do without it: with `--data-keys under-root` (`keys.dataKeys` in the chart) the data is protected under the root, one key fewer to make, pay for and grant ([where the data keys lie](key-rotation.md#where-the-data-keys-lie)).
 
 **Then the place:** Kubernetes when you have a cluster, one Linux machine with systemd when you do not, or your own computer for a trial. Lambda is there to try, not to rely on.
 
