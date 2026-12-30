@@ -46,7 +46,7 @@ The same flags are given to every replica, to the Lambda authorizer, to `session
 
 ## Where the data keys lie
 
-session seals what it keeps in the store, and makes its keyed hashes, with data keys. The start-up setting `--data-keys` says where they lie ([decision 0073](decisions/README.md), proposed):
+session seals what it keeps in the store, and makes its keyed hashes, with data keys. The start-up setting `--data-keys` says where they lie ([decision 0073](decisions/0073-data-keys-under-the-root-and-a-key-service.md), proposed):
 
 | Mode | Keys in the key store | For |
 | --- | --- | --- |

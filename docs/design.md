@@ -380,9 +380,9 @@ Which driver holds each remaining key is a start-up setting ([0019](decisions/00
 
 atoom's `seal` block holds the data keys, one for each purpose of the installation `session/<installation>`, under a seal scope for each site (section 10), never for each person ([0021](decisions/0021-atoom-policy-loader-and-seal-block.md)). It seals the session record, the sign-in record and the cached tokens (AES-256-GCM, bound to the store key as the address) and makes the keyed hashes of the store keys (HMAC-SHA384). Each data key is wrapped for the key purpose `wrapping-<installation>` (ECDH-P384, on the key file or on KMS as an `ECC_NIST_P384` `KEY_AGREEMENT` key, with `kms:DeriveSharedSecret`), and the wraps live in session's store under `seal/`, in the form `--wraps` says ([0068](decisions/0068-atoom-0.38.0-and-the-stages-of-the-move.md)). An instance opens a data key once and keeps it 15 minutes, so the key port, and KMS, is asked once a key, not for each request. Every replica of an installation uses the same wrapping key. `session` decides which fields it seals. Fields that index entries or conditions use stay readable. `session` declares its purposes to the block and hands it its rules: the core may seal, open and hash under them, the token block may sign and read the public key under the anchor key of an anchor site, and the token server, through the second seal block (installation `--root-installation`), may `sign_wrapped`, `revoke_wrapped` and `check_wrapped` for the two signing purposes of its own site and `mac` of `ring-entry` in its rings' own scopes, and nothing else.
 
-#### Data keys under the root (decided, not built)
+#### Data keys under the root
 
-[0073](decisions/0073-data-keys-under-the-root-and-a-key-service.md) gives an installation two modes, to have one key fewer to make, pay for and grant. The rest of this section describes the first one, which is all that is built. The second needs atoom 0.41.0 or later.
+[0073](decisions/0073-data-keys-under-the-root-and-a-key-service.md) gives an installation two modes, to have one key fewer to make, pay for and grant. The rest of this section describes the first one, the default. The second needs atoom 0.41.0 or later.
 
 | Mode | Data keys | Keys of the installation |
 | --- | --- | --- |
@@ -684,7 +684,7 @@ This section describes `master`. The [changelog](../CHANGELOG.md) says which rel
 | AWS Lambda | Runs in AWS's emulator. Not run on real AWS Lambda | [Lambda](lambda.md) |
 | A small board with the key on a hardware token | Tested in CI with a software key driver. Not run on a board | Section 3 |
 | sluis v2 as the issuer | Not tested | Section 12 |
-| Data keys under the root (`--data-keys under-root`), and the root at a key service | Decided, not built | Section 9, [0073](decisions/0073-data-keys-under-the-root-and-a-key-service.md) |
+| The root at a key service over the network, with an example and a test | Decided, not built (`--data-keys under-root`, of the same decision, is built) | Section 9, [0073](decisions/0073-data-keys-under-the-root-and-a-key-service.md) |
 | The in-path mode, `session` as a reverse proxy | Described, not built | [0002](decisions/0002-own-go-service-and-external-authorisation.md) |
 | A browser helper in TypeScript for the 401, whoami and the sign-out | Decided, not built | [0003](decisions/0003-repository-contents.md) |
 | A route policy that tells a bearer caller from a browser | Not built. A decision is not told which of the two asks | [Policy](policy.md#what-a-decision-reads) |
