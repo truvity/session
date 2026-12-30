@@ -98,7 +98,7 @@ No new right. Every process reads the item `<site>/data-keys` with the right it 
 A switch moves no data: the store is emptied. **Lost:** every session, sign-ins in progress, cached tokens, tombstones, the signing pairs and their revocations; pseudonyms in audit records are new from then on. Kept: the keys in the key store, site files, the clients at the issuers. An empty installation needs steps 5 to 7 alone.
 
 1. Upgrade to a version that has `--data-keys`, still `wrapped`: an ordinary rolling update.
-2. Give the server's role **and the root's key policy** the new rights and take none away: `kms:GenerateDataKey` and `kms:Decrypt` for the domain `seal` on the root. A key policy that pins the domain `token` refuses them whatever the role allows.
+2. Give the server's role **and the root's key policy** the new rights and take none away: `kms:GenerateDataKey` and `kms:Decrypt` for the domain `seal` on the root; a permissions boundary on the role, if it has one, must allow them too. A key policy that pins the domain `token` refuses them whatever the role allows.
 3. Stop every `serve` and authorizer (scale to zero; on Lambda, reserved concurrency 0), stop `mint`'s schedule and wait for a run that is under way.
 4. Empty the store, as when [the store is lost](choose-installation.md#when-the-store-is-lost).
 5. Set `--data-keys under-root` on every process and remove `--key wrapping=...`. Give your own key drivers the new purposes.
