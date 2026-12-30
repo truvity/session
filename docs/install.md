@@ -179,7 +179,18 @@ session: {dataKeys: under-root}
 keys: {dataKeys: under-root, rootInstallation: devel/example-session-internal, root: {driver: awskms}}
 ```
 
-`session-infra` then makes no wrapping key and asks for none, and the server's role may also make and open data keys under the root. An installation that holds data [switches with an empty store](key-rotation.md#switching-an-installation): change `session.dataKeys` after its server is stopped. A wrapping key that `session-infra` made stays.
+`session-infra` then makes no wrapping key and asks for none, and the server's role may also make and open data keys under the root. A wrapping key that `session-infra` made stays.
+
+An installation that holds data switches with an empty store, in this order ([the whole procedure](key-rotation.md#switching-an-installation)):
+
+1. Upgrade both charts, still `wrapped`.
+2. Stop `serve` and the authorizer, suspend `mint`, and wait for a run that is under way.
+3. Upgrade `session-infra` with `under-root`, and wait until the roles are updated.
+4. Empty the store.
+5. Upgrade `session` with `keys.dataKeys: under-root`. An upgrade sets the replicas back, so not before the store is empty, or with `replicaCount: 0`.
+6. Run `mint`, then start `serve`.
+
+The way back is the same with `wrapped`, with `helm upgrade` and not `helm rollback`: Helm 3 cannot take the kept wrapping key back in a rollback.
 
 ### Without AWS: PostgreSQL
 

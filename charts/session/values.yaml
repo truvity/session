@@ -54,7 +54,8 @@ keys:
   rootInstallation: ""   # --root-installation, verbatim, as the root key's policy pins it
   # Where the data keys lie (--data-keys; docs/key-rotation.md, "Where the data keys lie"). wrapped: under a second key, the
   # wrapping key. under-root: under the root, one key fewer to make, pay for and grant. under-root is for an empty
-  # installation, or one whose sessions may be lost: a switch empties the store. The server's rights on the root differ.
+  # installation, or one whose sessions may be lost: a switch empties the store. The server's rights on the root differ. To
+  # switch a running one, follow the order of docs/key-rotation.md, "Switching an installation": an upgrade sets the replicas back.
   dataKeys: wrapped      # wrapped | under-root
   wrapping: ""           # awskms | socket | software; must be empty with dataKeys: under-root
   root:

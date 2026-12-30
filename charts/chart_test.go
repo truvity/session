@@ -137,6 +137,8 @@ func TestWhatIsRefused(t *testing.T) {
 		"a wrapping key under the root":        {"under-root", []string{"--set", "keys.wrapping=awskms"}, "keys.wrapping must be empty"},
 		"a wrapping slot under the root":       {"under-root", []string{"--set", "keys.extra[0]=wrapping=awskms"}, "there is no wrapping key"},
 		"a site's wrapping slot under it":      {"under-root", []string{"--set", "keys.extra[0]=docs/wrapping=awskms"}, "there is no wrapping key"},
+		"a wrapping key in extraArgs":          {"under-root", []string{"--set", "extraArgs[0]=--key=wrapping=awskms"}, "extraArgs has"},
+		"the same in two arguments":            {"under-root", []string{"--set", "extraArgs[0]=--key,extraArgs[1]=wrapping=awskms"}, "extraArgs has"},
 		"first-form wraps under the root":      {"under-root", []string{"--set", "keys.wraps=first-form,keys.entries=unproven"}, "does not go with keys.dataKeys=under-root"},
 		"another word for the data keys":       {"under-root", []string{"--set", "keys.dataKeys=root"}, "/keys/dataKeys"},
 		"an attribute that splits the list":    {"telemetry", []string{"--set-json", `telemetry.resourceAttributes={"a":"b,c=d"}`}, "/telemetry/resourceAttributes"},

@@ -318,6 +318,14 @@ func checkContext(t *testing.T, role string, s statement) {
 	if !same(fields, []string{"domain", "installation", "scope", "purpose", "generation"}) {
 		t.Errorf("%s/%s: the context may have the fields %v", role, s.Sid, fields)
 	}
+	// ForAllValues holds for an absent key too: a data key's statement requires the keys that StringEquals does not name.
+	if s.Sid == "DataKeys" {
+		for _, k := range []string{"scope", "purpose", "generation"} {
+			if s.Condition["Null"]["kms:EncryptionContext:"+k] != "false" {
+				t.Errorf("%s/%s: a context without %s is let in: %v", role, s.Sid, k, s.Condition)
+			}
+		}
+	}
 }
 
 // same compares two sets.
@@ -372,7 +380,8 @@ func TestTheKmsStatementsUnderTheRoot(t *testing.T) {
 	const pairs = `"Condition":{` + fields + `,"StringEquals":{"kms:EncryptionContext:domain":"token",` +
 		`"kms:EncryptionContext:installation":"` + installation + `","kms:EncryptionContext:purpose":["client-assertion","identity-header"]}}`
 	const data = `"Condition":{` + fields + `,"StringEquals":{"kms:EncryptionContext:domain":"seal",` +
-		`"kms:EncryptionContext:installation":"` + installation + `"}}`
+		`"kms:EncryptionContext:installation":"` + installation + `"},` +
+		`"Null":{"kms:EncryptionContext:scope":"false","kms:EncryptionContext:purpose":"false","kms:EncryptionContext:generation":"false"}}`
 	find := `{"Sid":"FindTheRoot","Effect":"Allow","Action":["kms:DescribeKey"],` + key + `}`
 	want := map[string]string{
 		"serve": `[{"Sid":"OpenPairs","Effect":"Allow","Action":["kms:Decrypt"],` + key + `,` + pairs + `},` + find + `,` +
