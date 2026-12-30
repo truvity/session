@@ -3,7 +3,7 @@
 What changed in session, newest first. What is built and what is not is in the
 [design](docs/design.md#16-status-and-next-steps).
 
-## Unreleased
+## v0.13.2
 
 - A back-channel logout is no longer lost when the store is slow or away for a moment, or when the issuer stops waiting ([decision 0072](docs/decisions/0072-session-finishes-the-issuers-logout-itself.md), proposed). Before, session had one try of `StoreTimeout` (1.5 seconds) inside the issuer's request; after it the person's session went on, unless the issuer sent the logout again, which Keycloak does not. Now session goes on with a verified logout for up to 2 minutes and answers the issuer within 4 seconds. Not breaking; what a deployment may notice:
   - A 503 to the issuer no longer means that nothing happens: the work may go on. A second delivery of the same token can then get 400, because the sessions have ended.
