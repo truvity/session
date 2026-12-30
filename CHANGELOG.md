@@ -5,6 +5,12 @@ What changed in session, newest first. What is built and what is not is in the
 
 ## Unreleased
 
+- `session serve` waits for its key store when it starts ([decision 0070](docs/decisions/0070-a-start-waits-for-a-key-store-that-is-temporarily-not-available.md), proposed; [what to expect](docs/key-rotation.md#when-the-key-store-is-not-available)). While the store is temporarily not available (not reached, throttled, sealed, busy or locked), the start tries again for up to 2 minutes, with at most 12 attempts, and logs a warning at each pause. Before, it ended at once, or it started with a site that answered 503 until a restart, or with signatures that failed. An access denial, a missing or disabled key and a value that does not open are still final at once. No new flag, and the chart is unchanged. Not breaking; what a deployment may notice:
+  - `/healthz` can take 2 minutes to answer. The chart's startup probe allows it, unless other reads of the start are slow too; then the kubelet restarts the service, which begins again. Manifests of your own need a startup probe that allows at least 145 seconds.
+  - An installation of several sites exits when its key store is still away after 2 minutes. Before, it served the sites that it could open.
+  - A start makes one `Decrypt` of the root for each ring, before anybody signs in.
+  - A change of a signing ring is in the audit log also when the start that made it fails afterwards. Before, that record was missing.
+  - `session mint`, `session ring`, `session site erase` and both functions on AWS Lambda do not wait.
 - The documentation is also a website, <https://truvity.github.io/session/>, built from `docs/` with `just site`.
 - The one-machine archive of a release holds `deploy/one-machine/sysusers.conf` too. The archives up to 0.12.0 lack it, and the first command of [the guide](docs/one-machine.md) needs it.
 - The chart `charts/session` can make a PodMonitor and a PrometheusRule with nine alerts, for a cluster with the Prometheus Operator: `monitoring.podMonitor.enabled` and `monitoring.rules.enabled`, both off by default ([docs/install.md](docs/install.md#monitoring) says what each alert means and what to do). With the chart's NetworkPolicy on, the PodMonitor needs the scraper in `networkPolicy.metricsFrom`. The alert on `session mint` needs kube-state-metrics. Not breaking: without the new values the chart renders what it did, and no metric changes.
