@@ -448,6 +448,8 @@ run_shape() {
         say "upgraded to this tree: the session and the signing pairs are the same"
     fi
 
+    # The CronJob runs at minute 17 of each hour. It would mint in the empty store before mint-lost does.
+    k patch cronjob session-mint -p '{"spec":{"suspend":true}}' >/dev/null
     empty_store
     say "the store is lost, the servers still run: the page with the old session answers $(page /tmp/first), without one $(page), the key set $(client -o /dev/null -w '%{http_code}' https://docs.example.com/_session/jwks)"
     # The way back of docs/choose-installation.md: stop the servers, an empty store, one mint, start the servers.
