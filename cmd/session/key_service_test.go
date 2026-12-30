@@ -31,7 +31,10 @@ import (
 
 // The root of an installation at a key service (`just test-key-service`): the built program atoom-key-service on session's key
 // socket, one for `session mint` and one for `session serve`, each with its own token and rights, against the stand-in of
-// key_service_standin_test.go. The data keys stay wrapped, by the wrapping key on the software driver in session's process.
+// key_service_standin_test.go. The data keys stay wrapped, by the wrapping key on the software driver in session's process, but in
+// the cases that say under the root, where they are under a second key of the service (decision 0073).
+//
+// The cases that wait in real time and replace no global of the package run at the same time, after the others.
 //
 // The program hardens its process and does not start on a host with swap unless it may lock its memory (atoom's record 0049). On such a
 // host the test is skipped, unless SESSION_TEST_KEY_SERVICE=required, as in CI. SESSION_TEST_KEY_SERVICE_BIN names a program that is
@@ -40,6 +43,9 @@ import (
 const (
 	keyServiceRoot  = "root-vendor"
 	keyServiceScope = "pairs/vendor-pairs"
+	// The data keys under the root: the server's second named key and its scope at the service.
+	keyServiceDataRoot  = "data-root-vendor"
+	keyServiceDataScope = "data/vendor-data"
 )
 
 var (
@@ -50,6 +56,8 @@ var (
 
 func TestSessionWithItsRootAtAKeyService(t *testing.T) {
 	keyServiceProgram = buildKeyService(t)
+	// Set here, not in a case: a case that runs in parallel may set no environment.
+	t.Setenv("AWS_REGION", "eu-west-1")
 	for _, c := range []struct {
 		name string
 		run  func(*testing.T)
@@ -63,25 +71,44 @@ func TestSessionWithItsRootAtAKeyService(t *testing.T) {
 		{"the right is missing when the program starts", keyServiceNoRightAtProgramStart},
 		{"the right is refused when session starts", keyServiceNoRightAtSessionStart},
 		{"the token file changes", keyServiceTokenFileChanges},
-		{"the CA file changes", keyServiceCAFileChanges},
 		{"one bad value in a gathered open", keyServiceOneBadValue},
-		{"the calls of a cold start of serve, 1 site", func(t *testing.T) { keyServiceColdStart(t, "docs") }},
-		{"the calls of a cold start of serve, 3 sites", func(t *testing.T) { keyServiceColdStart(t, "docs", "wiki", "blog") }},
-		{"a refused call does not count", keyServiceRefusedDoesNotCount},
-		// The limit is lowered, so that the test is quick: 18 and 36 calls against 8, 24 and 12 in a few seconds. A service that
-		// names a time is waited for by the program; one that names none is left to session's own pauses once the window is longer
-		// than a call of the start (keyCallTimeout).
-		{"a start over the limit of calls waits", func(t *testing.T) { startsOverTheLimit(t, 1, 3, 8, 3*time.Second, true) }},
-		{"two pods that start together over the limit wait", func(t *testing.T) { startsOverTheLimit(t, 2, 3, 24, 5*time.Second, true) }},
-		{"a start over a limit that names no time waits", func(t *testing.T) { startsOverTheLimit(t, 1, 3, 12, 12*time.Second, false) }},
-		{"a mint over a limit that names a time finishes", func(t *testing.T) { mintOverTheLimit(t, 4, 12, 5*time.Second, 0, true) }},
-		{"a mint over a limit that names no time is repaired by the next run", func(t *testing.T) {
-			mintOverTheLimit(t, 4, 12, 25*time.Second, 0, false)
-		}},
+		{"the calls of a cold start of serve, 1 site", func(t *testing.T) { keyServiceColdStart(t, false, "docs") }},
+		{"the calls of a cold start of serve, 3 sites", func(t *testing.T) { keyServiceColdStart(t, false, "docs", "wiki", "blog") }},
+		{"under the root, the calls of a cold start of serve, 1 site", func(t *testing.T) { keyServiceColdStart(t, true, "docs") }},
+		{"under the root, the calls of a cold start of serve, 3 sites", func(t *testing.T) { keyServiceColdStart(t, true, "docs", "wiki", "blog") }},
+		{"in real time, at once", keyServiceInRealTime},
 		{"the real limit of calls", keyServiceRealLimit},
 	} {
 		t.Run(c.name, c.run)
 	}
+}
+
+// keyServiceInRealTime are the cases that wait in real time, run at the same time: each has a stand-in of its own and, while they
+// run together, none replaces a global of the package.
+func keyServiceInRealTime(t *testing.T) {
+	// First: it replaces the clock of a start, and is done with that before the cases after it begin to run.
+	t.Run("the CA file changes", keyServiceCAFileChanges)
+	at := func(name string, run func(*testing.T)) {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			run(t)
+		})
+	}
+	at("a refused call does not count", keyServiceRefusedDoesNotCount)
+	// The limit is lowered, so that the test is quick: 18, 36 and 34 calls against 8, 24 and 12 in a few seconds. A service that
+	// names a time is waited for by the program; one that names none is left to session's own pauses once the window is longer
+	// than a call of the start (keyCallTimeout).
+	start := func(name string, under bool, pods, rate int, per time.Duration, retryAfter bool) {
+		at(name, func(t *testing.T) { startsOverTheLimit(t, nil, under, pods, 3, rate, per, retryAfter) })
+	}
+	start("a start over the limit of calls waits", false, 1, 8, 3*time.Second, true)
+	start("two pods that start together over the limit wait", false, 2, 24, 5*time.Second, true)
+	start("a start over a limit that names no time waits", false, 1, 12, 12*time.Second, false)
+	start("under the root, a start over the limit of calls waits", true, 1, 8, 3*time.Second, true)
+	at("a mint over a limit that names a time finishes", func(t *testing.T) { mintOverTheLimit(t, 4, 12, 5*time.Second, 0, true) })
+	at("a mint over a limit that names no time is repaired by the next run", func(t *testing.T) {
+		mintOverTheLimit(t, 4, 12, 25*time.Second, 0, false)
+	})
 }
 
 // buildKeyService builds the program of the module's version that session requires, and skips the test where it cannot start.
@@ -128,8 +155,13 @@ func write(t *testing.T, path string, b []byte) {
 // not a root, which such a program refuses.
 func purposesFile(t *testing.T, dir, rootFor string, more ...purpose.Operation) string {
 	t.Helper()
+	return purposesFileOf(t, dir, rootFor, dataKeysWrapped, more...)
+}
+
+func purposesFileOf(t *testing.T, dir, rootFor, dataKeys string, more ...purpose.Operation) string {
+	t.Helper()
 	var out bytes.Buffer
-	if err := purposesCmd([]string{"--installation", "vendor", "--site", "docs", "--root-for", rootFor}, &out); err != nil {
+	if err := purposesCmd([]string{"--installation", "vendor", "--site", "docs", "--root-for", rootFor, "--data-keys", dataKeys}, &out); err != nil {
 		t.Fatal(err)
 	}
 	set, err := purpose.Parse(&out)
@@ -162,19 +194,30 @@ type keyStand struct {
 	keyDir  string
 	// replica tells the sockets of the programs of several pods apart.
 	replica string
+	// under says that the data keys are under the root.
+	under bool
 }
 
 func newKeyStand(t *testing.T, sites ...string) *keyStand {
 	t.Helper()
+	return newKeyStandOf(t, false, sites...)
+}
+
+func newKeyStandOf(t *testing.T, under bool, sites ...string) *keyStand {
+	t.Helper()
 	if len(sites) == 0 {
 		sites = []string{"docs"}
 	}
-	s := &keyStand{t: t, service: newKeyService(t), dir: shortDir(t), sites: sites, keyDir: t.TempDir()}
+	s := &keyStand{t: t, service: newKeyService(t), dir: shortDir(t), sites: sites, keyDir: t.TempDir(), under: under}
 	if err := os.Chmod(s.keyDir, 0o700); err != nil { //nolint:gosec // G302: the key driver wants its state directory private
 		t.Fatal(err)
 	}
 	s.service.allow("minter-token", "minter", "seal "+keyServiceScope)
-	s.service.allow("server-token", "server", "open "+keyServiceScope)
+	rights := []string{"open " + keyServiceScope}
+	if under {
+		rights = append(rights, "seal "+keyServiceDataScope, "open "+keyServiceDataScope)
+	}
+	s.service.allow("server-token", "server", rights...)
 	write(t, filepath.Join(s.dir, "token-mint"), []byte("minter-token\n"))
 	write(t, filepath.Join(s.dir, "token-serve"), []byte("server-token\n"))
 	write(t, filepath.Join(s.dir, "ca.pem"), s.service.caPEM())
@@ -186,7 +229,9 @@ func newKeyStand(t *testing.T, sites ...string) *keyStand {
 		write(t, filepath.Join(config, "site-"+n+".jws"), []byte(siteFile(n, n+".example.test", issuer, "")))
 		s.common = append(s.common, "--site", n)
 	}
-	t.Setenv("AWS_REGION", "eu-west-1")
+	if under {
+		s.common = append(s.common, "--data-keys", dataKeysUnderRoot)
+	}
 	return s
 }
 
@@ -211,6 +256,10 @@ func (s *keyStand) run(rootFor, purposes string, settings ...string) *program {
 		t.Fatal(err)
 	}
 	p.log = log.Name()
+	// The server's program of an installation under the root has the data root as a second target.
+	if s.under && rootFor == "serve" {
+		settings = append([]string{"--target", keyServiceDataRoot + "=" + keyServiceDataScope}, settings...)
+	}
 	cmd := exec.Command(keyServiceProgram, append([]string{"serve", "--socket", p.socket, "--address", s.service.addr, //nolint:gosec // G204: the program built here
 		"--ca-file", filepath.Join(s.dir, "ca.pem"), "--token-file", filepath.Join(s.dir, "token-"+rootFor),
 		"--target", keyServiceRoot + "=" + keyServiceScope, "--purposes", purposes}, settings...)...)
@@ -246,7 +295,11 @@ func (s *keyStand) run(rootFor, purposes string, settings ...string) *program {
 // start starts the program and waits for its socket: it serves only after its check of the root.
 func (s *keyStand) start(rootFor string, settings ...string) *program {
 	s.t.Helper()
-	p := s.run(rootFor, purposesFile(s.t, s.dir, rootFor), settings...)
+	dataKeys := dataKeysWrapped
+	if s.under {
+		dataKeys = dataKeysUnderRoot
+	}
+	p := s.run(rootFor, purposesFileOf(s.t, s.dir, rootFor, dataKeys), settings...)
 	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
 		if _, err := os.Stat(p.socket); err == nil {
 			return p
@@ -300,12 +353,21 @@ func (s *keyStand) minted() {
 	}
 }
 
+// serveFlags are the flags of `session serve` with its program on the socket.
+func (s *keyStand) serveFlags(socket string) serveFlags {
+	s.t.Helper()
+	args := append(slices.Clone(s.common), "--key-socket", socket)
+	if !s.under {
+		args = append(args, "--key", "wrapping=software", "--key-dir", s.keyDir)
+	}
+	return stageFlags(s.t, args)
+}
+
 // serve is the build of `session serve` with its root on the socket, and the check of the generations that follows it.
 func (s *keyStand) serve(socket string) (*app, error) {
 	t := s.t
 	t.Helper()
-	a, err := build(t.Context(), stageFlags(t, append(slices.Clone(s.common), "--key-socket", socket,
-		"--key", "wrapping=software", "--key-dir", s.keyDir)), true)
+	a, err := build(t.Context(), s.serveFlags(socket), true)
 	if err != nil {
 		return nil, err
 	}
@@ -600,16 +662,24 @@ func keyServiceCAFileChanges(t *testing.T) {
 	s.service.newCA()
 	s.service.start()
 	s.service.forget()
-	clock := fakeStartTime(t, 0)
-	if _, err := s.serve(p.socket); err == nil {
-		t.Fatal("a start with a certificate of an unknown authority")
-	}
-	if calls := s.service.seen(""); len(calls) != 0 || clock.sum() != startWaitLimit {
-		t.Errorf("calls %s, waited %s", methods(calls), clock.sum())
+	// A case of its own, so that the clock is real again before this one runs in parallel.
+	t.Run("a start is refused", func(t *testing.T) {
+		clock := fakeStartTime(t, 0)
+		if _, err := s.serve(p.socket); err == nil {
+			t.Fatal("a start with a certificate of an unknown authority")
+		}
+		if calls := s.service.seen(""); len(calls) != 0 || clock.sum() != startWaitLimit {
+			t.Errorf("calls %s, waited %s", methods(calls), clock.sum())
+		}
+	})
+	t.Parallel()
+	client := atoomx.KeySocket(p.socket)
+	// The program has just read the old file again when this call ends, so the wait below is the whole of its 30 seconds.
+	if _, err := decryptAt(t.Context(), client, 1, make([]byte, 34)); err == nil {
+		t.Fatal("a call with a certificate of an unknown authority")
 	}
 	write(t, filepath.Join(s.dir, "ca.pem"), s.service.caPEM())
 	began := time.Now()
-	client := atoomx.KeySocket(p.socket)
 	for {
 		// Any answer of the service will do: this one is that the value does not open.
 		_, err := decryptAt(t.Context(), client, 1, make([]byte, 34))
@@ -684,9 +754,11 @@ func keyServiceOneBadValue(t *testing.T) {
 }
 
 // The calls of a cold start of the server's pod: its program, then session.
-func keyServiceColdStart(t *testing.T, sites ...string) {
-	s := newKeyStand(t, sites...)
+func keyServiceColdStart(t *testing.T, under bool, sites ...string) {
+	s := newKeyStandOf(t, under, sites...)
 	s.minted()
+	minter := s.service.seen("minter")
+	t.Logf("CALLS mint on an empty store, under the root %t, %d site(s): %d in all, its program's check included [%s]", under, len(sites), len(minter), methods(minter))
 	s.service.forget()
 	p := s.start("serve")
 	program := s.service.seen("server")
@@ -694,8 +766,8 @@ func keyServiceColdStart(t *testing.T, sites ...string) {
 	s.serves(p.socket)
 	start := s.service.seen("server")
 	most, limited := s.service.limits()
-	t.Logf("CALLS cold start, %d site(s): %d in all: %d of the program's check [%s], %d of session serve up to its first signatures [%s]; most at once %d, limited %d",
-		len(sites), len(program)+len(start), len(program), methods(program), len(start), methods(start), most, limited)
+	t.Logf("CALLS cold start, under the root %t, %d site(s): %d in all: %d of the program's check [%s], %d of session serve up to its first signatures [%s]; most at once %d, limited %d",
+		under, len(sites), len(program)+len(start), len(program), methods(program), len(start), methods(start), most, limited)
 	if limited != 0 {
 		t.Errorf("%d calls over the limits", limited)
 	}
@@ -711,29 +783,39 @@ func keyServiceColdStart(t *testing.T, sites ...string) {
 	p.stop()
 	s.service.forget()
 	p = s.start("serve")
+	check := s.service.seen("server")
 	s.service.forget()
 	s.serves(p.socket)
 	later := s.service.seen("server")
-	t.Logf("CALLS later start, %d site(s): %d of session serve [%s]", len(sites), len(later), methods(later))
-	if len(later) != 2*len(sites) {
-		t.Errorf("%d calls, want one pair for each of the 2 rings of %d site(s)", len(later), len(sites))
+	t.Logf("CALLS later start, under the root %t, %d site(s): %d of the program's check [%s], %d of session serve [%s]",
+		under, len(sites), len(check), methods(check), len(later), methods(later))
+	// One pair for each of the 2 rings of a site, and under the root one data key for each of them.
+	want := 2 * len(sites)
+	if under {
+		want *= 2
+	}
+	if len(later) != want {
+		t.Errorf("%d calls, want %d for %d site(s)", len(later), want, len(sites))
 	}
 }
 
 // startsOverTheLimit is the start of the pods of an installation together, each a program and a `session serve`, under the one
 // identity of the server, against a service that allows rate calls in per. The first pods of a day: no entry of a ring has a proof.
-func startsOverTheLimit(t *testing.T, pods, sites, rate int, per time.Duration, retryAfter bool) {
-	s := newKeyStand(t, siteNames(sites)...)
-	// The wrapping key of the pods is one, and is made before they start.
-	keys, err := atoomx.OpenKeys(atoomx.KeyOptions{Slots: sealer.KeySlots("vendor"), StateDir: s.keyDir})
-	if err != nil {
-		t.Fatal(err)
+// logs, when the case has the log of the process to itself, says how often session paused.
+func startsOverTheLimit(t *testing.T, logs *logCapture, under bool, pods, sites, rate int, per time.Duration, retryAfter bool) {
+	s := newKeyStandOf(t, under, siteNames(sites)...)
+	if !under {
+		// The wrapping key of the pods is one, and is made before they start.
+		keys, err := atoomx.OpenKeys(atoomx.KeyOptions{Slots: sealer.KeySlots("vendor"), StateDir: s.keyDir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := keys.For("wrapping-vendor").Ensure(t.Context(), connect.NewRequest(&keyv1alpha1.EnsureRequest{
+			Purpose: "wrapping-vendor", Algorithm: purpose.ECDHP384})); err != nil {
+			t.Fatal(err)
+		}
+		keys.Stop()
 	}
-	if _, err := keys.For("wrapping-vendor").Ensure(t.Context(), connect.NewRequest(&keyv1alpha1.EnsureRequest{
-		Purpose: "wrapping-vendor", Algorithm: purpose.ECDHP384})); err != nil {
-		t.Fatal(err)
-	}
-	keys.Stop()
 	s.minted()
 	s.service.limit(rate, per, retryAfter)
 	s.service.forget()
@@ -741,9 +823,8 @@ func startsOverTheLimit(t *testing.T, pods, sites, rate int, per time.Duration, 
 	for i := range flags {
 		s.replica = fmt.Sprintf("-%d", i)
 		p := s.start("serve")
-		flags[i] = stageFlags(t, append(slices.Clone(s.common), "--key-socket", p.socket, "--key", "wrapping=software", "--key-dir", s.keyDir))
+		flags[i] = s.serveFlags(p.socket)
 	}
-	logs := captureLog(t)
 	began := time.Now()
 	apps, errs, took := make([]*app, pods), make([]error, pods), make([]time.Duration, pods)
 	var wg sync.WaitGroup
@@ -759,14 +840,16 @@ func startsOverTheLimit(t *testing.T, pods, sites, rate int, per time.Duration, 
 	wg.Wait()
 	_, limited := s.service.limits()
 	calls := s.service.seen("server")
-	waits := logs.records("the key store is not available, trying again")
-	var pauses []string
-	for _, w := range waits {
-		pauses = append(pauses, w.attrs["pause"])
+	paused := ""
+	if logs != nil {
+		var pauses []string
+		for _, w := range logs.records("the key store is not available, trying again") {
+			pauses = append(pauses, w.attrs["pause"])
+		}
+		paused = fmt.Sprintf("; %d pauses of session %v", len(pauses), pauses)
 	}
-	t.Logf("LIMIT %d pod(s), %d site(s), %d calls in %s, a time named %t: started after %v; %d calls taken by the service, %d refused over "+
-		"the limit; %d pauses of session %v; errors %v", pods, sites, rate, per, retryAfter, took, len(calls), limited, len(waits), pauses,
-		errors.Join(errs...))
+	t.Logf("LIMIT %d pod(s), %d site(s), %d calls in %s, under the root %t, a time named %t: started after %v; %d calls taken by the service, "+
+		"%d refused over the limit%s; errors %v", pods, sites, rate, per, under, retryAfter, took, len(calls), limited, paused, errors.Join(errs...))
 	for i := range pods {
 		if apps[i] != nil {
 			t.Cleanup(apps[i].close)
@@ -790,9 +873,11 @@ func keyServiceRealLimit(t *testing.T) {
 	for _, named := range []bool{false, true} {
 		form := map[bool]string{false: "no time named", true: "a time named"}[named]
 		for _, c := range []struct{ pods, sites int }{{2, 3}, {1, 10}, {2, 6}} {
-			t.Run(fmt.Sprintf("%s, %d pods %d sites", form, c.pods, c.sites), func(t *testing.T) {
-				startsOverTheLimit(t, c.pods, c.sites, serviceRate, time.Minute, named)
-			})
+			for _, under := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s, %d pods %d sites, under the root %t", form, c.pods, c.sites, under), func(t *testing.T) {
+					startsOverTheLimit(t, captureLog(t), under, c.pods, c.sites, serviceRate, time.Minute, named)
+				})
+			}
 		}
 		// The mint of 10 sites alone is under 60 calls, so 50 of the minute are taken before it begins.
 		t.Run(form+", mint of 10 sites", func(t *testing.T) { mintOverTheLimit(t, 10, serviceRate, time.Minute, 50, named) })

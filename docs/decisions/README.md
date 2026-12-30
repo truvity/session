@@ -74,7 +74,7 @@ Each record stands alone: status and date, context, decision, consequences and r
 | [0070](0070-a-start-waits-for-a-key-store-that-is-temporarily-not-available.md) | A start of `session serve` waits up to 2 minutes for a key store that is temporarily not available, and no site starts without its keys; a refusal is final at once; `mint` and AWS Lambda do not wait; amends D4 of 0039 (proposed) |
 | [0071](0071-opentelemetry.md) | OpenTelemetry in every build: logs and metrics on, traces off, nothing sent without an address; the new metrics (proposed) |
 | [0072](0072-session-finishes-the-issuers-logout-itself.md) | A verified back-channel logout is finished by session, for up to 2 minutes, also when the store is slow or the issuer no longer waits; the issuer has its answer within 4 seconds (proposed) |
-| [0073](0073-data-keys-under-the-root-and-a-key-service.md) | An installation may keep its data keys under the root key, `--data-keys under-root`, and the root may be at a key service over the network; the key service part is not built yet (proposed) |
+| [0073](0073-data-keys-under-the-root-and-a-key-service.md) | An installation may keep its data keys under the root key, `--data-keys under-root`, and the root may be at a key service over the network; the key service's example and test are built, the shape not production ready (proposed) |
 
 ## How the records are kept
 

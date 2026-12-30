@@ -1,14 +1,12 @@
-# session on Kubernetes with its root key at a self-hosted key service: NOT PRODUCTION READY (../README.md, "A key service").
-# atoom's program atoom-key-service runs as a sidecar on session's key socket. The data keys stay wrapped, by a wrapping key in files;
-# under-root.yaml, given after this file, puts them under the root. Every name here is an example: change the address, the audience,
-# the scopes, the site, the store, the queue and the proxy's namespace.
+# session on Kubernetes with its root key and its data keys at a self-hosted key service: NOT PRODUCTION READY. Read
+# ../README.md, "A key service", first. Every name here is an example: change the address, the audience, the scopes, the site, the
+# store, the queue and the proxy's namespace.
 #
 # Make these first:
-#   the key service, with the rights of the two ServiceAccounts, session and session-mint (../README.md)
+#   the key service, with the rights of the two ServiceAccounts, session and session-mint
 #   the image of the key driver in place of KEY_DRIVER_IMAGE, by digest
 #   the ConfigMap key-service-ca with the key ca.pem: the authority of the service's certificate
 #   the ConfigMaps of purposes: kubectl -n session apply -f purposes.yaml
-#   the claim session-wrapping-key, ReadWriteMany, writable by uid 65532 and not setgid (not with under-root.yaml)
 #   the Secret session-postgres with the key dsn, and the queue with the audit writer that reads it
 # The nodes have no swap, or the sidecar may lock its memory.
 store:
@@ -18,11 +16,10 @@ store:
 keys:
   # Exactly the string that the key service's rules expect.
   rootInstallation: example/session-docs
-  wrapping: software
-  software: {existingClaim: session-wrapping-key}
+  dataKeys: under-root
+  wrapping: ""
   root: {driver: socket}
   socket:
-    # The server's sidecar only opens; the minter's only seals. What holds them to it is the key service's rights.
     serveSidecar:
       image: KEY_DRIVER_IMAGE
       args:
@@ -32,7 +29,8 @@ keys:
         - --ca-file=/etc/key-service/ca/ca.pem
         - --token-file=/var/run/secrets/key-service/token
         - --target=root-docs=session-pairs/docs
-        - --max-calls=4       # per pod: all replicas are one identity at the service
+        - --target=data-root-docs=session-data/docs
+        - --max-calls=3       # per pod: 2 replicas and 1 more in an update make 9 calls at once, of one identity's 10
         - --purposes=/etc/key-service/purposes/purposes.json
       volumeMounts:
         - {name: key-service-token, mountPath: /var/run/secrets/key-service, readOnly: true}
@@ -47,7 +45,7 @@ keys:
         - --ca-file=/etc/key-service/ca/ca.pem
         - --token-file=/var/run/secrets/key-service/token
         - --target=root-docs=session-pairs/docs
-        - --max-calls=4
+        - --max-calls=3
         - --purposes=/etc/key-service/purposes/purposes.json
       volumeMounts:
         - {name: key-service-token, mountPath: /var/run/secrets/key-service, readOnly: true}

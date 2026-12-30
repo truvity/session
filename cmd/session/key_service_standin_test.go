@@ -95,7 +95,7 @@ func newKeyService(t *testing.T) *keyService {
 	t.Helper()
 	s := &keyService{t: t, tokens: map[string]string{}, rights: map[string]map[string]bool{}, window: map[string][]time.Time{}, out: map[string]int{},
 		rate: serviceRate, per: time.Minute}
-	purposes := []seal.Purpose{{Name: "pairs", Use: seal.UseSeal, Code: 1}}
+	purposes := []seal.Purpose{{Name: "pairs", Use: seal.UseSeal, Code: 1}, {Name: "data", Use: seal.UseSeal, Code: 2}}
 	dir := shortDir(t)
 	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: the key driver wants its state directory private
 		t.Fatal(err)

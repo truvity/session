@@ -214,7 +214,7 @@ func TestWhereTheDataKeysLie(t *testing.T) {
 }
 
 // The example of a key service renders, with the image filled in: a driver sidecar in every pod, the server's and the minter's
-// with purposes of their own, a token of one audience, and, with under-root.yaml, a second key and no wrapping key.
+// with purposes of their own, a token of one audience, a second key for the server and no wrapping key.
 func TestTheExampleOfAKeyService(t *testing.T) {
 	const dir = "../examples/kubernetes/key-service/"
 	values, err := os.ReadFile(dir + "values.yaml")
@@ -226,44 +226,38 @@ func TestTheExampleOfAKeyService(t *testing.T) {
 	if err := os.WriteFile(filled, []byte(strings.ReplaceAll(string(values), "KEY_DRIVER_IMAGE", image)), 0o600); err != nil { //nolint:gosec // G703: a temporary directory of this test
 		t.Fatal(err)
 	}
-	for name, under := range map[string]bool{"wrapped": false, "under-root": true} {
-		args := []string{"--values", filled, "--set", "images.session.digest=" + digest}
-		if under {
-			args = append(args, "--values", dir+"under-root.yaml")
+	// The example's values are laid over those of a test, and replace them wherever both say something.
+	out, err := render(t, "dynamodb", "--values", filled, "--set", "images.session.digest="+digest)
+	if err != nil {
+		t.Fatalf("the chart does not render: %v\n%s", err, out)
+	}
+	found := 0
+	for _, doc := range strings.Split(out, "\n---\n") {
+		var o map[string]any
+		if err := yaml.Unmarshal([]byte(doc), &o); err != nil {
+			t.Fatal(err)
 		}
-		// The example's values are laid over those of a test, and replace them wherever both say something.
-		out, err := render(t, "dynamodb", args...)
-		if err != nil {
-			t.Fatalf("%s: the chart does not render: %v\n%s", name, err, out)
+		if podSpec(o) == nil {
+			continue
 		}
-		found := 0
-		for _, doc := range strings.Split(out, "\n---\n") {
-			var o map[string]any
-			if err := yaml.Unmarshal([]byte(doc), &o); err != nil {
-				t.Fatal(err)
-			}
-			if podSpec(o) == nil {
-				continue
-			}
-			found++
-			server := o["kind"] == "Deployment"
-			want := []string{"image: " + image, "- --root-key=socket\n", "- --token-file=/var/run/secrets/key-service/token",
-				"- --target=root-docs=session-pairs/docs", "- --max-calls=4", "audience: key-service", "expirationSeconds: 3600",
-				"name: key-service-ca", "name: key-purposes-" + map[bool]string{true: "serve", false: "mint"}[server]}
-			for _, w := range want {
-				if !strings.Contains(doc, w) {
-					t.Errorf("%s, %v: no %q", name, o["kind"], w)
-				}
-			}
-			second := strings.Contains(doc, "- --target=data-root-docs=session-data/docs")
-			if second != (under && server) || strings.Contains(doc, "--data-keys=under-root") != under ||
-				strings.Contains(doc, "--key=wrapping=software") == under || strings.Contains(doc, "session-wrapping-key") != (!under && server) {
-				t.Errorf("%s, %v: the data keys are not where the example puts them", name, o["kind"])
+		found++
+		server := o["kind"] == "Deployment"
+		want := []string{"image: " + image, "- --root-key=socket\n", "- --data-keys=under-root\n",
+			"- --token-file=/var/run/secrets/key-service/token", "- --target=root-docs=session-pairs/docs", "- --max-calls=3",
+			"audience: key-service", "expirationSeconds: 3600", "name: key-service-ca",
+			"name: key-purposes-" + map[bool]string{true: "serve", false: "mint"}[server]}
+		for _, w := range want {
+			if !strings.Contains(doc, w) {
+				t.Errorf("%v: no %q", o["kind"], w)
 			}
 		}
-		if found != 3 {
-			t.Errorf("%s: want the pods of the Deployment, the CronJob and the first Job, got %d", name, found)
+		if strings.Contains(doc, "- --target=data-root-docs=session-data/docs") != server ||
+			strings.Contains(doc, "--key=wrapping=") || strings.Contains(doc, "session-wrapping-key") {
+			t.Errorf("%v: the data keys are not under the root", o["kind"])
 		}
+	}
+	if found != 3 {
+		t.Errorf("want the pods of the Deployment, the CronJob and the first Job, got %d", found)
 	}
 }
 

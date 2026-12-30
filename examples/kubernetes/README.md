@@ -19,7 +19,7 @@ helm upgrade --install session oci://ghcr.io/truvity/charts/session --version X.
 
 ## Where the data keys lie
 
-The examples keep the default, `wrapped`: the root and a wrapping key. A new installation on AWS KMS can choose `under-root` before its first start, one key fewer to make, pay for and grant. In the values of `kms-dynamodb` or `kms-postgres`:
+The three examples above keep the default, `wrapped`: the root and a wrapping key (the [key service](#a-key-service) one takes `under-root`). A new installation on AWS KMS can choose `under-root` before its first start, one key fewer to make, pay for and grant. In the values of `kms-dynamodb` or `kms-postgres`:
 
 ```yaml
 keys:
@@ -33,7 +33,7 @@ Make no wrapping key, and give the server's role the rights of `under-root` on t
 
 The root stays in a service of your own, and atoom's driver for it, the program `atoom-key-service`, runs as a sidecar beside session in the server's and in the `mint` pods. session needs no new setting: it asks the sidecar over its key socket.
 
-**Not production ready.** The example is only rendered by the tests of the charts. It has not been run in a cluster, with a real key service, or against a released image of the driver.
+**Not production ready.** It is tested against a stand-in, not against a real service and not in a cluster, nor with a released image of the driver. The example keeps the data keys [under the root](#where-the-data-keys-lie), as a second key of the service: it is for an empty store.
 
 You need:
 
@@ -42,24 +42,29 @@ You need:
 - a way for the service to accept the projected tokens of the two ServiceAccounts, `system:serviceaccount:session:session` and `system:serviceaccount:session:session-mint`, audience `key-service`;
 - these rights at the service, and no others. A scope is where the service keeps one of its keys:
 
-| Identity | Seal purpose and scope | `wrapped` | `under-root` |
-| --- | --- | --- | --- |
-| the server | `session-pairs/docs` | `open` | `open` |
-| the server | `session-data/docs` | none | `seal`, `open` |
-| `mint` | `session-pairs/docs` | `seal` | `seal` |
+| Identity | Seal purpose and scope | Rights |
+| --- | --- | --- |
+| the server | `session-pairs/docs` | `open` |
+| the server | `session-data/docs` | `seal`, `open` |
+| `mint` | `session-pairs/docs` | `seal` |
 
-A rule of the service that limits addresses must also allow the sidecar's check at its start, `atoom.key.root.check.v1`, `<root>`. A server's sidecar that only opens shows its right with one refused call at each start.
+A rule of the service that limits addresses must also allow the sidecar's check at its start, `atoom.key.root.check.v1`, `<root>`. Where the server's sidecar only opens, on the pairs, it shows its right with one refused call at each start.
 
-With `wrapped`, the data keys lie under a wrapping key that the service does not hold: here a file in the claim `session-wrapping-key`, which whoever reads the claim has. With [under-root.yaml](key-service/under-root.yaml) they lie under a second key of the service, and there is no claim:
+Then, in the directory `key-service`:
 
 ```sh
-kubectl -n session apply -f purposes.yaml
-helm upgrade --install session oci://ghcr.io/truvity/charts/session --version X.Y.Z --namespace session --values values.yaml --values under-root.yaml
+kubectl create namespace session
+kubectl -n session apply -f purposes.yaml   # after the other things that the head of values.yaml lists
+helm upgrade --install session oci://ghcr.io/truvity/charts/session --version X.Y.Z --namespace session --values values.yaml
 ```
 
-Without `under-root`, leave out the last `--values`. Another site than `docs` changes the names in `--target`, in the scopes and in [purposes.yaml](key-service/purposes.yaml).
+Another site than `docs` changes the names in `--target`, in the scopes and in [purposes.yaml](key-service/purposes.yaml).
+
+**For `wrapped` instead**, where the data keys lie under a wrapping key that the service does not hold, a file in a claim that whoever reads the claim has: in `values.yaml` set `keys.dataKeys: wrapped`, `keys.wrapping: software` and `keys.software: {existingClaim: session-wrapping-key}` (make the claim first: ReadWriteMany, writable by uid 65532 and not setgid), and take out the `--target` of `data-root-docs`; in `purposes.yaml` take out the line of `data-root-docs`. No right on `session-data/docs` is needed.
 
 When the sidecar cannot start, because the service is away or a right is missing, session says only that the key store is not available. The reason is in the log of the sidecar (`kubectl logs POD -c key`).
+
+**Limits of the service.** The tests measured the calls against a stand-in that allows 60 a minute for each identity. A pod's first start after a mint makes 4 calls and 10 for each site, a later start 4 and 4 for each site; with `wrapped`, 2 and 6, then 2 and 2. A start over the limit waits and succeeds (10 sites: about a minute). A run of `mint` on an empty store makes 2 calls and 4 for each site; one that meets the limit can fail for some rings, keeps what it made, and the next run makes the rest.
 
 ## The trial
 
