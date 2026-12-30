@@ -60,7 +60,7 @@ Choose two names once:
 
 | Name | Value on this page | Where it goes |
 | --- | --- | --- |
-| Installation name | `docs` | `session.installation` for `session-infra`; the key aliases `alias/session/docs/root` and `alias/session/docs/wrapping` |
+| Installation name | `docs` | `site:` in the site file; `session.installation` for `session-infra`; the key aliases `alias/session/docs/root` and `alias/session/docs/wrapping` |
 | Root string | `devel/example-session-docs` | `keys.rootInstallation` for `session`, `session.rootInstallation` for `session-infra` |
 
 The root string must be the same everywhere, character for character. A signing pair made under one string does not open under another. The custom form is `<env>/<vendor>-session-<customer>`; session accepts any printable ASCII without a space.
@@ -69,7 +69,7 @@ Result: a version number and two names, written down.
 
 ### Write the site file
 
-Copy the text under `config.documents.site` from the [settings file](#kubernetes-with-the-chart) below into `site.yaml`. Set your host, your issuer and your client id. All settings are in [design, section 10](design.md#10-site-configuration), with a full [example](../examples/site.yaml). Then check the file with the program in the image:
+Copy the text under `config.documents.site` from the [settings file](#kubernetes-with-the-chart) below into `site.yaml`. Set your host, your issuer and your client id. Set `site:` in the site file to your installation name: with one site, the chart `session` looks for the keys under that name (`alias/session/<site>/root` and `/wrapping`). All settings are in [design, section 10](design.md#10-site-configuration), with a full [example](../examples/site.yaml). Then check the file with the program in the image:
 
 ```sh
 docker run --rm -v "$PWD:/site:ro" ghcr.io/truvity/session:X.Y.Z check --site /site/site.yaml
@@ -138,7 +138,7 @@ Without `aws.keys.root.policy` a key gets KMS's default policy: the account's IA
 Every switch is off by default, and any subset works ([values.yaml](../charts/session-infra/values.yaml)).
 
 - **A table or a key that exists:** turn `create` off and name it. The chart `session` finds the wrapping key by its alias alone: give it `alias/session/docs/wrapping`.
-- **Keys and roles outside the chart:** whoever controls the ACK controller could change who may use the root key.
+- **Why keep the keys and roles outside the chart:** whoever controls the chart's ACK controller could change who may use the root key.
 - **Several installations on one pair of keys:** the root string separates them on the root. Nothing separates them on the wrapping key.
 - **AppConfig or an anchor key:** add a policy with `aws.roles.server.policyArns` and `aws.roles.minter.policyArns`. **Never give one role a policy with the other role's call on the root.**
 - **Roles without a real key, for a trial:** `aws.keys.create: false`, a root key ID that does not exist (`00000000-0000-0000-0000-000000000000`) and `aws.keys.wrapping.enabled: false`.
@@ -313,6 +313,7 @@ kubectl -n session logs -l app.kubernetes.io/instance=session,app.kubernetes.io/
 | --- | --- |
 | `helm` says that a value `is required` | A value of the [settings file](#kubernetes-with-the-chart) is missing |
 | Pods restart for more than a few minutes, with ``run `session mint` first`` | The first mint did not succeed. See [below](#when-the-first-mint-has-failed) |
+| `mint` succeeded, but `serve` could not start until a later UTC day, and still does not start | With `serve` stopped, run the command that it names, once ([a new installation](key-rotation.md#moving-to-proven-wraps-and-entries)) |
 | `mint` log: `failed site=... purpose=...` with access denied | Compare the root string in both charts and in the key policy. A new alias needs up to five minutes. Pods that were there before the Pod Identity associations need `kubectl -n session rollout restart deployment/session` |
 | Log: `the key store is not available` | KMS or the role does not answer yet. The start [waits up to 2 minutes](key-rotation.md#when-the-key-store-is-not-available), then restarts |
 | Every sign-in answers 503, log `sign-in path refused`, reason `audit` | The queue does not take records: check `audit.sqs.queueUrl`, `auditQueueArn` and the queue |
@@ -365,8 +366,13 @@ A complete file for a database of your own is [the example for PostgreSQL and KM
     ```yaml
     extraVolumes: [{name: postgres-ca, secret: {secretName: session-infra-db-ca, items: [{key: ca.crt, path: ca.crt}]}}]
     extraVolumeMounts: [{name: postgres-ca, mountPath: /etc/postgres-ca, readOnly: true}]
-    extraEnv: [{name: PGSSLMODE, value: verify-full}, {name: PGSSLROOTCERT, value: /etc/postgres-ca/ca.crt}]
+    extraEnv:
+      - {name: AWS_REGION, value: eu-example-1}
+      - {name: PGSSLMODE, value: verify-full}
+      - {name: PGSSLROOTCERT, value: /etc/postgres-ca/ca.crt}
     ```
+
+    Helm replaces a list, it does not join two: keep `AWS_REGION` and your other entries in this `extraEnv`.
 
     session reads the CA at its start, and the operator renews it in the last 7 of its 90 days. **With `verify-full`, restart session twice a week** (`kubectl -n session rollout restart deployment/session`): a weekly restart can miss those days. Or give the operator a longer `EXPIRING_CHECK_THRESHOLD`, such as 30 days, and restart every week.
 

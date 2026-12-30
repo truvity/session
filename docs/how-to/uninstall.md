@@ -5,7 +5,7 @@ At the end, session is gone from the cluster. The data and the keys stay, until 
 ## Before you start
 
 - **Decide what protects the app without session.** A route with no check is open. A route whose check points at a removed service answers 503.
-- A change of the check on a live route has a [window with no check](../proxies.md#changing-the-policy-of-a-live-route-leaves-it-unchecked-for-a-while). Use the same closed order.
+- A change of the check on a live route has a [window with no check](../proxies.md#changing-the-policy-of-a-live-route-leaves-it-unchecked-for-a-while). Before you remove the check, take the app away, or put another sign-in in front of it and see that it refuses.
 
 ## Steps
 
@@ -16,7 +16,7 @@ At the end, session is gone from the cluster. The data and the keys stay, until 
     helm uninstall session -n session
     ```
 
-3. Remove what `session-infra` made, if you installed it:
+3. Remove what `session-infra` made, if you installed it. **If ACK must delete the table too, do not run this command yet:** ACK needs the chart still installed. Follow [delete the table with ACK](#remove-the-data-and-the-keys-for-good), which uninstalls the chart, and go on with step 4.
 
     ```sh
     helm uninstall session-infra -n session
