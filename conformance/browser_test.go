@@ -184,13 +184,21 @@ func (b *tab) waitFor(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-// atLoginForm says whether the tab shows Keycloak's login form of the realm.
+// loaded says whether the tab's document has finished loading. A click on a link does not wait for the next page, and its
+// elements show while it still loads: chromedp's node ids taken then stop being valid when the load ends ("Could not find node
+// with given id"). So wait for this before an element action on a page that open did not load.
+func (b *tab) loaded(t *testing.T) bool {
+	t.Helper()
+	return run(t, b, chromedp.Evaluate[string](`document.readyState`)) == "complete"
+}
+
+// atLoginForm says whether the tab shows Keycloak's login form of the realm, fully loaded.
 func (b *tab) atLoginForm(t *testing.T, issuer string) bool {
 	t.Helper()
 	if !strings.HasPrefix(b.location(t), issuer+"/") {
 		return false
 	}
-	return run(t, b, chromedp.Evaluate[bool](`!!document.getElementById("kc-form-login")`))
+	return b.loaded(t) && run(t, b, chromedp.Evaluate[bool](`!!document.getElementById("kc-form-login")`))
 }
 
 // signIn plays the person at Keycloak's login form, which the tab shows, and waits until the browser is back at the site.
@@ -203,7 +211,6 @@ func (b *tab) signIn(t *testing.T, issuer string, p kctest.Person) {
 		chromedp.Click(chromedp.ID("kc-login")),
 	))
 	b.waitFor(t, "the return to the site", func() bool {
-		return strings.HasPrefix(b.location(t), b.origin+"/") &&
-			run(t, b, chromedp.Evaluate[string](`document.readyState`)) == "complete"
+		return strings.HasPrefix(b.location(t), b.origin+"/") && b.loaded(t)
 	})
 }

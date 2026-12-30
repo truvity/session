@@ -315,15 +315,14 @@ func remoteSignIn(t *testing.T, b *tab, c remoteConfig) {
 	acted := ""
 	for {
 		loc := b.location(t)
-		if strings.HasPrefix(loc, b.origin+"/") && !strings.HasPrefix(loc, b.origin+core.PathCallback) &&
-			run(t, b, chromedp.Evaluate[string](`document.readyState`)) == "complete" {
+		if strings.HasPrefix(loc, b.origin+"/") && !strings.HasPrefix(loc, b.origin+core.PathCallback) && b.loaded(t) {
 			return
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("the sign-in did not come back to the site; the tab is at %s", loc)
 		}
 		switch {
-		case acted == loc:
+		case acted == loc || !b.loaded(t): // acted on already, or still loading (see loaded)
 		case strings.HasPrefix(loc, c.issuer+"/") && run(t, b, chromedp.Evaluate[bool](`!!document.getElementById("kc-form-login")`)):
 			switch {
 			case c.idp != "" && run(t, b, chromedp.Evaluate[bool](fmt.Sprintf(`!!document.getElementById(%q)`, "social-"+c.idp))):
