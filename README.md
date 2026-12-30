@@ -2,7 +2,7 @@
 
 The single login component of an installation: it signs people in at their browsers, and it accepts the access tokens of callers that have no browser, for every site of the installation, behind Envoy Gateway, nginx or AWS API Gateway.
 
-The latest release is v0.6.0 (2026-12-24). The [changelog](CHANGELOG.md) lists every release.
+The latest release is on the [releases page](https://github.com/truvity/session/releases). The [changelog](CHANGELOG.md) lists every release.
 
 ## Why session exists
 
