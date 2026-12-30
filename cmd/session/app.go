@@ -897,6 +897,12 @@ func (a *app) run(ctx context.Context, f serveFlags) error {
 	for _, s := range servers {
 		_ = s.Shutdown(shut)
 	}
+	// The logouts of the issuers go on after their requests (decision 0072), and need the store and the keys.
+	for _, s := range a.sites {
+		if s.signin != nil {
+			s.signin.FinishLogouts(shut)
+		}
+	}
 	return nil
 }
 

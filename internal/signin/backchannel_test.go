@@ -28,9 +28,10 @@ func (s *issuersSite) alive(id string) bool {
 	return err == nil
 }
 
-// A back-channel logout whose first try fails is retried by the issuer, and the retry ends the sessions (decision 0053).
-func TestABackChannelLogoutThatFailedOnceEndsTheSessionsOnTheRetry(t *testing.T) {
+// A back-channel logout whose first try fails is tried again by session itself: many issuers send it once (decision 0072).
+func TestABackChannelLogoutThatFailedOnceEndsTheSessionsLater(t *testing.T) {
 	s := newIssuersSite(t, 0, newFakeIssuer(t, true, http.StatusOK))
+	s.handler.HurryLogouts(100*time.Millisecond, time.Minute, 50*time.Millisecond)
 	f := s.fakes[0]
 	ctx := context.Background()
 	id, err := s.core.Create(ctx, &core.Record{Subject: "alice", Issuer: f.srv.URL, SID: "sid-1"}, s.core.Now())
@@ -43,15 +44,8 @@ func TestABackChannelLogoutThatFailedOnceEndsTheSessionsOnTheRetry(t *testing.T)
 		t.Fatalf("the first try, with the store down: %d", code)
 	}
 	s.mem.Down.Store(false)
-	if !s.alive(id) {
-		t.Fatal("the session ended on a try that failed")
-	}
-	if code := s.postLogout(t, tok); code != http.StatusOK {
-		t.Fatalf("the retry: %d", code)
-	}
-	if s.alive(id) {
-		t.Fatal("the session is alive after the retry")
-	}
+	s.endsSoon(t, id)
+	s.idle(t) // the claim comes after the end of the sessions
 	if code := s.postLogout(t, tok); code != http.StatusBadRequest {
 		t.Fatalf("a replay after the logout: %d", code)
 	}
@@ -212,31 +206,23 @@ func TestABackChannelLogoutWithNoExpIsRefused(t *testing.T) {
 	}
 }
 
-// A claim of the jti whose outcome is unknown (unavailable) is a 503, after the sessions have ended. The issuer's retry then
-// finds the claim if it landed, and is refused as a replay with nothing more to end, or claims it and answers 200.
+// A claim of the jti whose outcome is unknown (unavailable) is sent again by the same run, which takes a claim that is there as its
+// own (decision 0072). A replay is refused after that.
 func TestABackChannelLogoutWhoseClaimHasAnUnknownOutcome(t *testing.T) {
 	for name, applied := range map[string]bool{"not applied": false, "applied": true} {
 		t.Run(name, func(t *testing.T) {
 			s := newIssuersSite(t, 0, newFakeIssuer(t, true, http.StatusOK))
-			f := s.fakes[0]
-			id, err := s.core.Create(context.Background(), &core.Record{Subject: "alice", Issuer: f.srv.URL, SID: "sid-1"}, s.core.Now())
-			if err != nil {
-				t.Fatal(err)
-			}
+			s.handler.HurryLogouts(10*time.Second, time.Minute, 10*time.Millisecond)
+			id, tok := s.signedIn(t, "sid-1")
 			s.mem.FailTransactOnce(func(k []byte) bool { return strings.Contains(string(k), "/o/") }, applied)
-			tok := f.logoutToken(t, "session-corp", "alice", "sid-1", "j-unknown", s.core.Now())
-			if code := s.postLogout(t, tok); code != http.StatusServiceUnavailable {
-				t.Fatalf("the first try: %d", code)
+			if code := s.postLogout(t, tok); code != http.StatusOK {
+				t.Fatalf("the logout: %d", code)
 			}
 			if s.alive(id) {
-				t.Fatal("the session is alive after the first try")
+				t.Fatal("the session is alive")
 			}
-			want := http.StatusOK
-			if applied {
-				want = http.StatusBadRequest
-			}
-			if code := s.postLogout(t, tok); code != want {
-				t.Fatalf("the retry: %d, want %d", code, want)
+			if code := s.postLogout(t, tok); code != http.StatusBadRequest {
+				t.Fatalf("a replay: %d", code)
 			}
 		})
 	}

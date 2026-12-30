@@ -440,6 +440,8 @@ session_logout_revocation_failed_total{site="docs"} 0
 session_logout_skipped_late_total{site="docs"} 0
 # TYPE session_logout_iat_ahead_total counter
 session_logout_iat_ahead_total{site="docs"} 0
+# TYPE session_logout_unfinished_total counter
+session_logout_unfinished_total{site="docs"} 0
 # TYPE session_site_up gauge
 session_site_up{site="docs"} 1
 session_site_up{site="wiki"} 0

@@ -28,6 +28,8 @@ type Metrics struct {
 	// runs behind or a person who signed in again before a late delivery; it does not tell the two apart, but the first does
 	// not pass silently.
 	logoutSkippedLate atomic.Int64
+	// logoutUnfinished counts the back-channel logouts that session gave up before the sessions had ended.
+	logoutUnfinished atomic.Int64
 	// logoutIatAhead counts logout tokens whose iat was in the future, taken as issued at their arrival (decision 0053): an
 	// issuer's clock that runs ahead.
 	logoutIatAhead atomic.Int64
@@ -67,6 +69,12 @@ func (m *Metrics) RevocationsFailed() int64 { return m.revocationFailed.Load() }
 
 // LogoutsSkippedLate is the number of sessions logouts by subject left alone after a late cut (decision 0053).
 func (m *Metrics) LogoutsSkippedLate() int64 { return m.logoutSkippedLate.Load() }
+
+// CountLogoutUnfinished counts a back-channel logout that session gave up before the sessions had ended.
+func (m *Metrics) CountLogoutUnfinished() { m.logoutUnfinished.Add(1) }
+
+// LogoutsUnfinished is the number of back-channel logouts that session gave up before the sessions had ended (decision 0072).
+func (m *Metrics) LogoutsUnfinished() int64 { return m.logoutUnfinished.Load() }
 
 // CountLogoutIatAhead counts a logout token whose iat was in the future.
 func (m *Metrics) CountLogoutIatAhead() { m.logoutIatAhead.Add(1) }
@@ -155,6 +163,7 @@ func WriteSites(w io.Writer, sites []SiteMetrics) error {
 		{"session_logout_revocation_failed_total", func(m *Metrics) int64 { return m.revocationFailed.Load() }},
 		{"session_logout_skipped_late_total", func(m *Metrics) int64 { return m.logoutSkippedLate.Load() }},
 		{"session_logout_iat_ahead_total", func(m *Metrics) int64 { return m.logoutIatAhead.Load() }},
+		{"session_logout_unfinished_total", func(m *Metrics) int64 { return m.logoutUnfinished.Load() }},
 	} {
 		if _, err := fmt.Fprintf(w, "# TYPE %s counter\n", g.name); err != nil {
 			return err

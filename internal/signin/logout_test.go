@@ -37,6 +37,10 @@ type fakeIssuer struct {
 
 	// before, when set, runs before the PAR and the token endpoint answer, with the context of the request.
 	before func(context.Context)
+	// keys, when set, runs before /jwks answers; a status other than 200 is its answer.
+	keys func() int
+	// keysBody is the body of /jwks when keys gives another status than 200.
+	keysBody string
 }
 
 func newFakeIssuer(t *testing.T, revocation bool, status int) *fakeIssuer {
@@ -48,6 +52,13 @@ func newFakeIssuer(t *testing.T, revocation bool, status int) *fakeIssuer {
 	f := &fakeIssuer{revocation: revocation, status: status, key: key}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /jwks", func(w http.ResponseWriter, _ *http.Request) {
+		if f.keys != nil {
+			if status := f.keys(); status != http.StatusOK {
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(f.keysBody))
+				return
+			}
+		}
 		_ = json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &f.key.PublicKey, KeyID: "k1", Algorithm: "ES256", Use: "sig"}}})
 	})
 	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {

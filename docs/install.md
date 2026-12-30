@@ -419,7 +419,7 @@ Critical. For 15 minutes the store has answered the check's reads, and more than
 
 When the store refuses every write:
 
-- Nobody can sign in, and a logout is answered 503 and does not end the session.
+- Nobody can sign in, and a person's own logout is answered 503 and does not end the session. session goes on with a logout that the issuer sends for up to 2 minutes; one that it gives up is an ERROR line and counts in `session_logout_unfinished_total`.
 - A route with `mode: exchange` answers 503 with the reason `exchange` as soon as the cached token ends, because the lock of an exchange is a write. The refresh of `refresh_every_route` needs that lock too (`refresh`).
 - People who are signed in are signed out at the site's `idle` limit although they are active. Until then their requests to the other routes pass, and so do public routes.
 

@@ -316,6 +316,7 @@ Design consequences ([0010](decisions/0010-logout-pointer-items.md), [0031](deci
 - One race is left: a logout that arrives before the sign-in has finished. The callback closes it with one tombstone read at session creation, never on each check. If a tombstone newer than the start of the sign-in exists, the callback ends the session it just made.
 - Tombstones are written by every back-channel logout, by `sid`, or by subject when the token has no `sid`. They live as long as the maximum session lifetime.
 - The `jti` of a logout token is stored until the token expires, so a replay is refused. It is read before the sessions are ended, so a replay ends nothing, and claimed after they have ended, so an issuer's retry after a failed try still ends them; a retry ends no newer session, because a logout by subject reaches only the sessions whose sign-in began up to its `iat` plus one minute ([0053](decisions/0053-a-back-channel-logout-is-safe-to-retry.md)).
+- The work on a verified logout token goes on for up to 2 minutes, with more than one try, also after the issuer has stopped waiting; the issuer has its answer within 4 seconds. The cut of the logout is fixed when it arrives, so a later try by subject ends no newer session ([0072](decisions/0072-session-finishes-the-issuers-logout-itself.md)).
 - On a site of several issuers there is still one back-channel path. A token is verified by the issuer its `iss` names, among the site's only, and its `sid` or subject ends only that issuer's sessions: the index entries, tombstones and `jti` are keyed by issuer ([0034](decisions/0034-several-issuers-per-site.md)).
 
 ## 9. Built on atoom: ports, blocks, policy, audit
@@ -626,6 +627,7 @@ The main records by topic. [Decision records](decisions/README.md) lists every o
 | atoom 0.38.0, the flags and the stages in which an installation with data moves | [0068](decisions/0068-atoom-0.38.0-and-the-stages-of-the-move.md) |
 | A start waits for a key store that is temporarily not available | [0070](decisions/0070-a-start-waits-for-a-key-store-that-is-temporarily-not-available.md) |
 | OpenTelemetry in every build: what is sent, when, and what never | [0071](decisions/0071-opentelemetry.md) |
+| A back-channel logout that is finished although the store is slow or the issuer no longer waits | [0072](decisions/0072-session-finishes-the-issuers-logout-itself.md) |
 
 ## 16. Status and next steps
 

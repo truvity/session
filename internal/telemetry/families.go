@@ -17,6 +17,7 @@ func Families() []Family {
 		{Name: "session_logout_revocation_failed_total", Help: "Refresh tokens that a logout could not revoke."},
 		{Name: "session_logout_skipped_late_total", Help: "Sessions that a late logout by subject left alone."},
 		{Name: "session_logout_iat_ahead_total", Help: "Logout tokens whose iat was in the future."},
+		{Name: "session_logout_unfinished_total", Help: "Back-channel logouts that were given up before the sessions had ended."},
 		{Name: "session_site_up", Help: "Whether the site is served.", Gauge: true},
 		{Name: "session_move_unfinished", Help: "Whether the installation runs in a stage of a move.", Gauge: true},
 		{Name: "session_items_skipped_total", Help: "Items of a site's store that a block skipped."},
