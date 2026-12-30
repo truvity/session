@@ -30,10 +30,10 @@ atoom 0.41.0 lets a host keep its data keys as blobs under a root (`DataKeysUnde
 
 ### The guard
 
-1. Only an `under-root` process writes the marker, with a create-if-absent write. It names the mode and the installation of `--root-installation`.
-2. A `wrapped` `serve`, `authorizer`, `ring` or `mint` reads the marker once for each site. When it is there, the start fails. It writes nothing.
-3. An `under-root` `serve`, `authorizer` or `ring` first looks for wraps under `<site>/seal/wrap/`, `<site>/seal/wrap2/` and `<site>/seal-wrapped/wrap2/`. When there is one, the start fails. Else it writes the marker. A marker that is there must name the same mode and installation, or the start fails: a server with another `--root-installation` would make data keys that the others cannot open.
-4. An `under-root` `mint` only reads the marker, and refuses one that names another installation. It has no right to query, and a first `mint` over a wrapped store must not stop the running service.
+1. Only `serve` and `authorizer` with `under-root` write the marker, with a create-if-absent write. It names the mode and the installation of `--root-installation`.
+2. A `wrapped` `serve`, `authorizer`, `ring` or `mint` reads the marker of each site. A site that has one is not served, or not minted for, with an ERROR line; the other sites go on. When no site is left, the start fails. It writes nothing.
+3. An `under-root` `serve` or `authorizer` first looks at every site for wraps under `<site>/seal/wrap/`, `<site>/seal/wrap2/` and `<site>/seal-wrapped/wrap2/`. When there is one, or a site cannot be looked at, the start fails and no marker is written. Else it writes the marker of each site. A marker that is there must name the same mode and installation, or the start fails: a server with another `--root-installation` would make data keys that the others cannot open.
+4. An `under-root` `mint` or `ring` only reads the marker, and refuses one that names another installation. `ring` also refuses a site without a marker, so that a command that looks cannot take an empty store. `mint` goes on there, because it runs before the first start; it has no right to query.
 
 `session site erase` checks nothing. It removes the data keys of both kinds, and the marker with the site.
 
@@ -42,6 +42,7 @@ The guard has limits:
 - An older version of session does not know the marker. It writes wrapped keys into an `under-root` store, and the next `under-root` start refuses.
 - Two processes of different modes that start at the same instant on an empty store can both pass. The next start of either refuses.
 - A running process does not look again.
+- A first `mint` with a wrong `--root-installation`, before any server has started, makes pairs that the right server cannot open. They are revoked, or the store is emptied.
 - Two installations that share the root key and `--root-installation` are not told apart. Their data keys would open for each other, so they must not share both.
 
 ## Consequences
