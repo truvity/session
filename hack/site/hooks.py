@@ -1,13 +1,14 @@
 """What the website needs beside MkDocs (mkdocs.yaml, `hooks`).
 
 - The changelog is a page, made from CHANGELOG.md at the root of the repository, so there is no copy of it.
-- A relative link that works on GitHub works here: a link to a file with no page on the site (source code, a chart, an archived
+- A relative Markdown link that works on GitHub works here (a link in raw HTML is not looked at): a link to a file with no page on the site (source code, a chart, an archived
   record) goes to that file on GitHub, and a link to a file that does not exist fails the strict build.
 - The decision records are pages only when the setting `extra.decision_pages` is on. While it is off, the menu links to GitHub.
 - Every page has its first heading as its title and a description.
 - The word atoom on the start page becomes a link only when the setting `extra.atoom_link` is on. While it is off, the build fails
   on any link to that site.
-- The build fails when a page or a stylesheet would load something from another host.
+- The build fails when the HTML of a page or a stylesheet would load something from another host. Scripts and the inside of an SVG
+  are not looked at.
 """
 
 import logging
@@ -38,7 +39,7 @@ ATOOM = re.compile(r"<!-- atoom-link -->(.*?)<!-- /atoom-link -->")
 def on_files(files, config):
     root = Path(config.config_file_path).parent
     page = File.generated(config, CHANGELOG, content=(root / "CHANGELOG.md").read_text(encoding="utf-8"))
-    page.edit_uri = f"{config.repo_url.rstrip('/')}/edit/master/CHANGELOG.md"
+    page.edit_uri = "../CHANGELOG.md"  # MkDocs joins it to its own edit_uri, edit/master/docs/
     files.append(page)
     for name, uri in MERMAID.items():
         files.append(File.generated(config, uri, abs_src_path=str(root / "dist/site-tools" / name)))

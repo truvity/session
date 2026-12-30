@@ -40,7 +40,7 @@ The same flags are given to every replica, to the Lambda authorizer, to `session
 
 ## Moving to proven wraps and entries
 
-This release uses atoom 0.38.0, a security fix: please update. It is **breaking**. An installation that holds data of an earlier release moves once, in three stages ([decision 0068](decisions/0068-atoom-0.38.0-and-the-stages-of-the-move.md)). A new installation starts on the defaults and has nothing to do here.
+Version 0.12.0 moves to atoom 0.38.0, a security fix: please update. It is **breaking**. An installation that holds data of an earlier release moves once, in three stages ([decision 0068](decisions/0068-atoom-0.38.0-and-the-stages-of-the-move.md)). A new installation starts on the defaults and has nothing to do here.
 
 Until the move is complete, the update is not fully in effect. Do not leave an installation in an earlier stage longer than the stage asks.
 

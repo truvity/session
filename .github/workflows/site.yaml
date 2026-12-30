@@ -26,7 +26,7 @@ permissions: {}
 
 # One deployment at a time, and a newer push does not cancel one that runs. A newer push to a pull request does.
 concurrency:
-  group: site-${{ github.event_name == 'pull_request' && github.ref || 'pages' }}
+  group: site-${{ github.ref == 'refs/heads/master' && 'pages' || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

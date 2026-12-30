@@ -8,7 +8,7 @@ The decisions are in [docs/decisions](decisions/README.md), one record for each 
 
 `session` is the single login component of an installation: the one service that signs a person in, the one that accepts a caller's access token, and the one that tells the upstream who the caller is ([0041](decisions/0041-session-as-the-single-login-component.md)). It is a relying-party component, not an issuer.
 
-- **Browsers.** After an issuer has signed a person in, `session` keeps the website's browser session on the server ([0001](decisions/0001-purpose-scope-and-name.md)). The browser holds one opaque cookie, which carries only a session id. Tokens never reach the browser.
+- **Browsers.** After an issuer has signed a person in, `session` keeps the website's browser session on the server ([0001](decisions/0001-purpose-scope-and-name.md)). The session cookie is opaque and carries only a session id. The access and refresh tokens never reach the browser. At sign-out the ID token goes to the issuer through the browser, as `id_token_hint`.
 - **Bearer callers.** A route may take an access token of the site's issuer in `Authorization: Bearer`, from robots, command-line tools and MCP clients that have no browser ([0040](decisions/0040-bearer-callers-beside-browsers.md)). Such a caller has no session: its token is judged on every request. An issuer may be verify-only (`login: false`): it vouches for bearer tokens and nobody signs in at it (section 10).
 - **The proxy asks.** The proxy in front of the site asks `session` before each request: may this pass, and with which headers?
 - **Built on atoom.** What atoom can own, atoom owns, and what it lacks is asked of atoom (section 16). atoom knows no product ([0006](decisions/0006-built-on-atoom.md)).
@@ -137,7 +137,7 @@ These are the rules every host gets. They do not depend on the proxy ([0004](dec
 | S1 | Cookie `__Host-<site>`: opaque id, `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/`, no `Domain`; no `Max-Age` unless the site sets `session.persistent_cookie` ([0062](decisions/0062-a-site-may-give-the-session-cookie-an-end-date.md)) |
 | S2 | Sessions live on the server, sealed, in an atoom store driver. Each site has an idle and a maximum lifetime |
 | S3 | Sign-in uses authorisation code with PKCE, always. PAR and `private_key_jwt` are used |
-| S4 | Page without session: redirect to sign-in. API call: JSON 401. The API Gateway authorizer cannot redirect, so it returns the error `Unauthorized` (401, never a deny policy) and the browser helper starts sign-in. nginx makes the redirect and the 401 from the markers of the check's 401, with the check's own body. Browser path only: a request with a bearer has no redirect (section 5.4) |
+| S4 | Page without session: redirect to sign-in. API call: JSON 401. The API Gateway authorizer cannot redirect, so it returns the error `Unauthorized` (401, never a deny policy) and the front end starts sign-in. nginx makes the redirect and the 401 from the markers of the check's 401, with the check's own body. Browser path only: a request with a bearer has no redirect (section 5.4) |
 | S5 | State-changing requests need CSRF protection: the header `X-Requested-With: XMLHttpRequest` plus `Origin` and `Sec-Fetch-Site` checks. Headers only ([0015](decisions/0015-envoy-http-mode-csrf-header-and-step-2-choices.md)). A route may set `csrf: same-origin` to drop the header and keep the origin checks ([0049](decisions/0049-csrf-by-origin-alone-on-a-route-whose-upstream-has-its-own-forms.md), section 10). Browser path only: a request with a bearer has no cookie, so there is nothing to ride and no CSRF check (section 5.4) |
 | S6 | Logout is a POST with CSRF, then the issuer's end-session. Back-channel logout deletes the session on all replicas |
 | S8 | The browser's `Authorization`, cookies and identity headers are stripped. In external authorisation the host strips and the allow answer sets them (section 4). On a route that takes a bearer the check reads `Authorization` first, as a credential, and strips it after (section 5.4) |
@@ -525,7 +525,7 @@ Does the token exchange of sluis v1 accept `session`'s sign-in token? No. v1 acc
 
 | Threat | Answer |
 | --- | --- |
-| Token theft from the browser | Tokens never leave the server. The cookie is `HttpOnly` and `__Host-` |
+| Token theft from the browser | The access and refresh tokens never leave the server for the browser. The ID token passes through it once, at sign-out, as `id_token_hint`. The cookie is `HttpOnly` and `__Host-` |
 | Stolen store contents | Session records are sealed and bound to their address. The store key is a keyed hash of the id |
 | Copying a sealed record to another session | The address is authenticated data, so it does not open |
 | Compromise of a data key or the key that wraps it | Keys are per purpose and installation, wrapped by the key port (AWS KMS where the key must not leave), and rotated. A session is short-lived by its maximum lifetime |

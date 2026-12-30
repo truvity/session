@@ -6,6 +6,7 @@ What changed in session, newest first. What is built and what is not is in the
 ## Unreleased
 
 - The documentation is also a website, <https://truvity.github.io/session/>, built from `docs/` with `just site`.
+- The one-machine archive of a release holds `deploy/one-machine/sysusers.conf` too. The archives up to 0.12.0 lack it, and the first command of [the guide](docs/one-machine.md) needs it.
 
 ## v0.12.0 - 2026-12-30
 
@@ -54,7 +55,7 @@ What changed in session, newest first. What is built and what is not is in the
 
 ## v0.7.0 - 2026-12-24
 
-- atoom v0.25.0, under its new module path `atoom.id` (before: v0.22.2 under `github.com/truvity/atoom`), and the emitter of `truvity/audit` v0.30.0 (before: v0.21.0), which is built on the same paths. The off-node proof runs atoom's 0.25.0 store and key drivers.
+- atoom v0.25.0, under its new module path (before: v0.22.2 under `github.com/truvity/atoom`), and the emitter of `truvity/audit` v0.30.0 (before: v0.21.0), which is built on the same paths. The off-node proof runs atoom's 0.25.0 store and key drivers.
 - A KMS access denial is now `permission_denied` in atoom (before: `internal`), so `serve` logs a refused `Decrypt` of a generation with `kind=access_denied` (before: `refused`). A request that needed the key is answered 503 as before, never 401 or 403. A log alert that matched `kind=refused` for a denial matches `kind=access_denied` now.
 
 ### Decision 0059: a sign-in tool and a test stack on one machine (proposed, built)
@@ -288,7 +289,7 @@ Not breaking. The owner decided on 2026-12-08: a site declares only the purposes
 
 ### Docs: record 0045, keys on a card: working keys made in software and sealed to every node's card
 
-No behaviour change. [Record 0045](docs/decisions/0045-keys-on-a-card-working-keys-sealed-to-every-nodes-card.md) is proposed (the owner's direction of 2026-12-08): signing keys never live on a card; they are made in software once and sealed to every node's card through the seal block's recipients, and a card holds one ECDH-P384 recipient key. It answers four cases: a node added, a node removed or a card lost, the cards needed at start, and the software key set of the three core nodes. Docs fixes with it: record 0044's open point no longer says "five purposes for each site" (the code declares four signing purposes for each site, two for a verify-only site, and one wrapping purpose for each installation); `docs/key-rotation.md` says that keys on a card change on events only and that session's signing keys are not on a card; record 0040's limits link the issue that tracks the durable exchange record; records 0039 (D6) and 0040 (the amendment's client-assertion bullet) carry a dated note that a site declares only the purposes it uses, which closes the "separate documentation change" that the entry above names; `docs/design.md` points the slot plan of the card at 0045.
+No behaviour change. [Record 0045](docs/decisions/0045-keys-on-a-card-working-keys-sealed-to-every-nodes-card.md) is proposed (the owner's direction of 2026-12-08): signing keys never live on a card; they are made in software once and sealed to every node's card through the seal block's recipients, and a card holds one ECDH-P384 recipient key. It answers four cases: a node added, a node removed or a card lost, the cards needed at start, and the software key set of a group of machines. Docs fixes with it: record 0044's open point no longer says "five purposes for each site" (the code declares four signing purposes for each site, two for a verify-only site, and one wrapping purpose for each installation); `docs/key-rotation.md` says that keys on a card change on events only and that session's signing keys are not on a card; record 0040's limits link the issue that tracks the durable exchange record; records 0039 (D6) and 0040 (the amendment's client-assertion bullet) carry a dated note that a site declares only the purposes it uses, which closes the "separate documentation change" that the entry above names; `docs/design.md` points the slot plan of the card at 0045.
 
 ### Docs: record 0040, an accepted bearer is audited where it is minted
 
@@ -335,7 +336,7 @@ The rest of [0039](docs/decisions/0039-several-sites-as-tenants-of-one-installat
 
 ### The store and the keys over a socket
 
-The first step of the tier-0 core-node shape ([0044](docs/decisions/0044-store-and-keys-over-a-socket.md), proposed): session can be a client of a store driver and a key driver that run as processes of their own, which atoom's thin mains serve on UNIX sockets. Not breaking beyond the several-sites entry: `--dynamodb-table` and the key drivers in the process work as before. The deployment's review applies (AGENTS.md: the start-up flags and the key slots).
+The first step of the shape for a machine without a cloud ([0044](docs/decisions/0044-store-and-keys-over-a-socket.md), proposed): session can be a client of a store driver and a key driver that run as processes of their own, which atoom's thin mains serve on UNIX sockets. Not breaking beyond the several-sites entry: `--dynamodb-table` and the key drivers in the process work as before. The deployment's review applies (AGENTS.md: the start-up flags and the key slots).
 
 - New flag `--store-socket PATH`: the item port over the socket of a store driver (atoom's `store-rqlite serve --socket`). Exactly one of `--dynamodb-table` and `--store-socket`; `--dynamodb-table` is required only without the socket, and `--dynamodb-endpoint` is refused with it.
 - New flag `--key-socket PATH`: every key slot that `--key` does not name is held by the key driver on the socket (atoom's `key/software` or `key/yubikeypiv` thin main). `--key SLOT=socket` names a slot on it, to mix drivers. The start dials the socket; a driver that is not up fails the start.
@@ -386,7 +387,7 @@ The core of [0040](docs/decisions/0040-bearer-callers-beside-browsers.md) (propo
 
 ### The rotation ring of the signing keys
 
-The token block's rotation ring for both signing purposes ([0038](docs/decisions/0038-signing-key-rotation-on-the-token-blocks-ring.md), owner's answers R1 A, R2 B, R3 and R4 as proposed, R5 A, R6 A, R7 A, R8 B). A rotation no longer breaks apps or issuers: a new key is published before it signs, and the previous key stays in `/_session/jwks` until every token it signed has expired. Before 1.0 a breaking change raises the minor version: the release is 0.3.0. The procedure for operators is [docs/key-rotation.md](docs/key-rotation.md).
+The token block's rotation ring for both signing purposes ([0038](docs/decisions/0038-signing-key-rotation-on-the-token-blocks-ring.md)). A rotation no longer breaks apps or issuers: a new key is published before it signs, and the previous key stays in `/_session/jwks` until every token it signed has expired. Before 1.0 a breaking change raises the minor version: the release is 0.3.0. The procedure for operators is [docs/key-rotation.md](docs/key-rotation.md).
 
 - **Breaking, start-up flags: `--key` names key slots, not purposes.** `client-assertion` and `identity-header` each have two slots, `<purpose>-a` and `<purpose>-b`, both bound at every start: `--key client-assertion-a=awskms --key client-assertion-b=awskms --key identity-header-a=awskms --key identity-header-b=awskms` (and `--key wrapping=awskms` as before). `--key client-assertion=...` and `--key identity-header=...` are refused at start with a message that names the slots. On KMS a slot's key is the alias `alias/<--kms-alias-prefix>/<slot>`, so a site has four signing keys (`ECC_NIST_P256`, `SIGN_VERIFY`), each with `kms:DescribeKey`, `kms:GetPublicKey` and `kms:Sign` for session's role. **Migration, with no gap:** (1) before deploying, add the alias `<purpose>-a` to each existing signing key (the kid is made from the key ARN, so it does not change), make the `-b` keys and grant the role on them, and at an issuer that holds the client assertion's key inline (sluis v1) add the `client-assertion-b` public key to the client's `jwks`; (2) deploy with `--key <slot>=awskms` for the four slots and slot `a` current: the first signature finds no ring and makes the existing key active at once, with the kid readers hold; (3) after the rollout the bare purpose aliases may go. On the key file driver the slots are new files, so a local key directory gets new keys.
 - New: `--signing-slot PURPOSE=a|b`, repeatable, the current slot of a ring: the slot whose key is to sign (`a` when not named). A scheduled rotation binds the spare slot to a new key and restarts with that slot current; the new key is published for `Lead`, then signs; the old key signs for `Overlap` more on the replicas that have not restarted, and leaves the JWKS after `Retain`.
@@ -401,7 +402,7 @@ The token block's rotation ring for both signing purposes ([0038](docs/decisions
 
 ## v0.2.0 - 2026-11-30
 
-atoom 0.12.0 under every module and the audit catalogue's record accepted (0036, owner C1 A, C2 A, C3 A). No flag, site file, record or behaviour changes from v0.1.0. The image is `ghcr.io/truvity/session:0.2.0`.
+atoom 0.12.0 under every module and the audit catalogue's record accepted (0036). No flag, site file, record or behaviour changes from v0.1.0. The image is `ghcr.io/truvity/session:0.2.0`.
 
 ### atoom 0.12.0
 
@@ -414,24 +415,24 @@ The first release. The remote conformance suite (`just test-remote`) passes agai
 
 ### The claim `idp`
 
-- Added (not breaking): the identity header (`X-Session-Identity`) and `/_session/whoami` carry `idp`, the site file's id of the session's issuer ([0035](docs/decisions/0035-the-idp-claim.md), owner decision D115 A), on every site, with one issuer too. An app that keys data by person uses `idp` and `sub` together.
+- Added (not breaking): the identity header (`X-Session-Identity`) and `/_session/whoami` carry `idp`, the site file's id of the session's issuer ([0035](docs/decisions/0035-the-idp-claim.md)), on every site, with one issuer too. An app that keys data by person uses `idp` and `sub` together.
 - Go API: `core.Rules.Issuers` is a list of `core.SiteIssuer` (the id and the identifier), no longer of identifiers.
 - The conformance suite checks `idp` in whoami and in the identity header, locally and through the remote runner (the id `ISSUER=` names).
 
 ### atoom 0.9.0, audit 0.21.0 and the audit catalogue
 
-- **Every atoom module at 0.9.0** and `truvity/audit/emitter` at 0.21.0 ([0036](docs/decisions/0036-atoom-0.9.0-and-the-audit-catalogue.md), owner decision D118 A). `go list -m all` lists one atoom version. `spike/` keeps its pins. The transport message is atoom's generic `Message{id, payload}` (B12). Its bytes are the same as before, so no flag, record or queue changes. `internal/audit.Lines` refuses an empty message with `message.id` and `message.payload`.
+- **Every atoom module at 0.9.0** and `truvity/audit/emitter` at 0.21.0 ([0036](docs/decisions/0036-atoom-0.9.0-and-the-audit-catalogue.md)). `go list -m all` lists one atoom version. `spike/` keeps its pins. The transport message is atoom's generic `Message{id, payload}` (B12). Its bytes are the same as before, so no flag, record or queue changes. `internal/audit.Lines` refuses an empty message with `message.id` and `message.payload`.
 - New: `session catalogue [--release V]` writes the payload of session's `AuditCatalogue`, the one item `default` with `release`, `policy`, `table` and `schemas`, made from the action table in `internal/audit`. The release defaults to the binary's version. The command refuses a release that is not a semantic version, and schemas that fail audit's schema policy. audit's writer quarantines every record of a project without a catalogue.
 - New: the committed catalogue `deploy/audit/audit-catalogue.json`, for the release 0.0.0, which covers every build before the first tag. `just catalogue` writes it, and `just check-catalogue` fails in the CI job `lint` while it is not what the table makes. Signing it as `AuditCatalogue` and publishing it to the writer's source as `audit-catalogue.jws` is the deployment's work, described in 0036.
 
 ### sluis v1 as an issuer
 
-- New, site file: an issuer entry's `client.par`, `required` (the default) or `unavailable` ([0033](docs/decisions/0033-sluis-v1-as-an-issuer.md), owner decisions D92 A and O2 A). With `unavailable` the sign-in at that issuer sends the authorization request on the browser's URL instead of by PAR; the callback's checks are the same (the binding cookie, the state once, the nonce, PKCE S256, RFC 9207 `iss`, the code redeemed with the client's `private_key_jwt` assertion). session refuses to start with `unavailable` when the issuer's discovery offers PAR, so the setting never turns PAR off where the issuer has it, and logs a warning at start for each issuer that signs in without it. Any other value is refused.
+- New, site file: an issuer entry's `client.par`, `required` (the default) or `unavailable` ([0033](docs/decisions/0033-sluis-v1-as-an-issuer.md)). With `unavailable` the sign-in at that issuer sends the authorization request on the browser's URL instead of by PAR; the callback's checks are the same (the binding cookie, the state once, the nonce, PKCE S256, RFC 9207 `iss`, the code redeemed with the client's `private_key_jwt` assertion). session refuses to start with `unavailable` when the issuer's discovery offers PAR, so the setting never turns PAR off where the issuer has it, and logs a warning at start for each issuer that signs in without it. Any other value is refused.
 - New: `just test-sluis-v1`, the sign-in handler against sluis v1 in a container (no PAR, `private_key_jwt`): the authorization request on the URL taken by sluis, session's client assertion accepted at its revocation endpoint and refused the second time, and the logout to its end-session. The image pin is a placeholder until a sluis release has `private_key_jwt`; until then the recipe says so and passes. `SESSION_TEST_SLUIS_V1_BIN` runs the same test against a sluis binary.
 
 ### Several issuers per site
 
-- **Breaking, site file:** a site names its issuers in a list, `issuers` ([0034](docs/decisions/0034-several-issuers-per-site.md), owner decision D84 A). Each entry has an `id`, a `label`, the issuer identifier `issuer`, its `client` and its `scopes`. The top-level `issuer`, `client` and `scopes` are gone, and a file that still has them is refused with a message that names 0034: move them into one entry of `issuers` and give it an `id` and a `label`. With one issuer, behaviour is as before. No migration: nothing is deployed.
+- **Breaking, site file:** a site names its issuers in a list, `issuers` ([0034](docs/decisions/0034-several-issuers-per-site.md)). Each entry has an `id`, a `label`, the issuer identifier `issuer`, its `client` and its `scopes`. The top-level `issuer`, `client` and `scopes` are gone, and a file that still has them is refused with a message that names 0034: move them into one entry of `issuers` and give it an `id` and a `label`. With one issuer, behaviour is as before. No migration: nothing is deployed.
 - New: `/_session/signin`, the sign-in page of a site of several issuers: one plain link for each, "Sign in with \<label\>", no script, session's own neutral template, with a strict `Content-Security-Policy`. `/_session/login` without `issuer=` sends the browser there; `?issuer=<id>` on either path goes to that issuer at once.
 - New: `signin.remember_choice`, a duration, off by default: the issuer a person signed in with is kept in `__Host-<site>-issuer`, and a login that names no issuer goes to it. The check strips the cookie from what the site gets.
 - Each sign-in is a PAR and PKCE flow at the issuer chosen, with the site's client there and an assertion for that issuer; the transaction records the issuer, and a callback whose `iss` names another issuer is refused (the mix-up defence). A session whose issuer the site file no longer names is no session.
@@ -443,10 +444,10 @@ The first release. The remote conformance suite (`just test-remote`) passes agai
 ### atoom 0.8.0: the audit transports NATS and SQS, and the AppConfig source
 
 - **Every atoom module at 0.8.0** ([0032](docs/decisions/0032-atoom-0.8.0-transports-and-the-appconfig-source.md)); `go.mod` adds atoom's `transport/nats`, `transport/sqs` and `source/appconfig`. `spike/` keeps its pins. The token block's rotation ring (atoom's B8b) is not adopted: the first sites rotate no signing key ([0025](docs/decisions/0025-first-version-for-the-first-sites.md)); it is the next step.
-- New: `--audit-nats URL`, atoom's Go NATS JetStream transport driver in the process (D65 A), with `--audit-nats-stream`, `--audit-nats-subject` (required), `--audit-nats-creds` or `--audit-nats-token-file`, and `--audit-nats-tls-ca`. The stream is the deployment's; session only publishes, and JetStream drops a retry by the message's uid.
-- New: `--audit-sqs QUEUE_URL`, atoom's Go SQS transport driver in the process on a FIFO queue, the audit switch of a Lambda function (D44 A).
+- New: `--audit-nats URL`, atoom's Go NATS JetStream transport driver in the process, with `--audit-nats-stream`, `--audit-nats-subject` (required), `--audit-nats-creds` or `--audit-nats-token-file`, and `--audit-nats-tls-ca`. The stream is the deployment's; session only publishes, and JetStream drops a retry by the message's uid.
+- New: `--audit-sqs QUEUE_URL`, atoom's Go SQS transport driver in the process on a FIFO queue, the audit switch of a Lambda function.
 - The audit transport is exactly one of `--audit-socket`, `--audit-nats`, `--audit-sqs` and `--audit-stdout`; none or several are refused at start, and so is a `--audit-nats-*` setting without `--audit-nats`. The message for none changed: "an audit transport is required".
-- New: `--source-appconfig APP/ENV/PROFILE`, atoom's Go AWS AppConfig source driver in the process (D71 A): the site file is the profile `PROFILE`, every other document the profile of its name. Exactly one of `--config-dir` and `--source-appconfig`; the message for none is "--config-dir or --source-appconfig is required".
+- New: `--source-appconfig APP/ENV/PROFILE`, atoom's Go AWS AppConfig source driver in the process: the site file is the profile `PROFILE`, every other document the profile of its name. Exactly one of `--config-dir` and `--source-appconfig`; the message for none is "--config-dir or --source-appconfig is required".
 - New: `just test-nats`, `--audit-nats` against a NATS server with JetStream in a container, in the CI job of the containers: a sign-in's record lands once.
 
 ### Logout across hosts

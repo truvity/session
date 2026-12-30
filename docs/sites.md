@@ -37,7 +37,7 @@ Nothing session loads is signed ([0051](decisions/0051-no-configuration-is-signe
 An installation that was deployed with one site and no `--site` moves to the layout of [0039](decisions/0039-several-sites-as-tenants-of-one-installation.md) with v0.3.0 or later, **with no data carried over**.
 
 - Nothing to do in KMS for the wrapping key and an anchor key: with the default prefix, `--installation` defaulting to the site's name and the aliases `alias/session/<site>/<slot>`, every key is found under today's alias. A deployment that sets `--kms-alias-prefix` names `alias/X/<site>/<slot>` instead of `alias/X/<slot>`: make the aliases, or name the keys with `--key SITE/SLOT=awskms:KEY`. The root (`--root-installation`, `--root-key`) is needed in either shape.
-- The live sessions end once, because the new store keys and the seal scope have nothing in them: people sign in again. Sessions live 8 hours at most.
+- The live sessions end once, because the new store keys and the seal scope have nothing in them: people sign in again. Sessions live 8 hours at most by default (`session.max`).
 - The rings start empty under `<site>/token-ring-wrapped/`: run `session mint` before the service starts (it makes the first generations), and an anchor site's client assertion joins by the shortcut.
 - Tombstones and claimed `jti` start empty: a back-channel logout replayed across the release would be taken once more, and would find no session to end.
 - The pseudonyms of the site change from that day: the audit log shows the same person under a new pseudonym.
@@ -55,7 +55,7 @@ A site leaves an installation when its contract ends, or when it is promoted to 
 1. Remove `--site NAME` from the flags, the document `site-NAME` from the source, and the site's route from the Gateway (or move it, if the site is promoted).
 2. Restart every replica, and wait until none of the old ones runs. `session_site_up{site="NAME"}` disappears from the metrics.
 
-**The command.** `session site erase` takes the flags of `session serve` of the installation **after** the site left it (the same `--dynamodb-table` or `--store-socket`, `--installation`, `--key wrapping=...`, `--key-dir`, `--wraps` and `--entries` when the installation sets them, audit switch and `--site` for the sites that stay), and `--erase-site NAME`. It runs where the service runs, with its role, so it needs no new right.
+**The command.** `session site erase` takes the flags of `session serve` of the installation **after** the site left it (the same store flag: `--dynamodb-table`, `--postgres-dsn-file`, `--postgres-dsn-env` or `--store-socket`; `--installation`, `--key wrapping=...`, `--key-dir`, `--wraps` and `--entries` when the installation sets them, audit switch and `--site` for the sites that stay), and `--erase-site NAME`. It runs where the service runs, with its role, so it needs no new right.
 
 ```text
 session site erase --erase-site docs --installation example --site wiki \
