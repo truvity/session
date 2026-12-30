@@ -22,7 +22,9 @@ import (
 // one place that names all three).
 //
 // With data keys under the root (decision 0073) a data key is opened by Decrypt too, and its context has the domain `seal`. Such a
-// refusal is not of a signing pair: it has a line of its own, with the seal scope, and is not in the count of pairs.
+// refusal is not of a signing pair: it has a line of its own, with the seal scope, and is not in the count of pairs. A data key is
+// made with GenerateDataKey, and a refusal of that call has a line too: a right that is missing there shows nowhere else, because
+// nothing is called under the data root until a data key is needed.
 //
 // What the port can tell apart, and so what is logged:
 //   - an invalid ciphertext (KMS's InvalidCiphertextException or IncorrectKeyException: a blob of another key, another context, or a
@@ -39,7 +41,7 @@ import (
 // dataKeyDomain is the domain of the encryption context of a data key under the root (atoom's record 0099).
 const dataKeyDomain = "seal"
 
-// openLogger is the key client with the refusals of Decrypt logged and counted.
+// openLogger is the key client with the refusals of Decrypt logged and counted, and those of GenerateDataKey logged.
 type openLogger struct {
 	keyv1alpha1connect.KeyStoreServiceClient
 	count func(site, purpose, kind string)
@@ -59,20 +61,38 @@ func (o openLogger) Decrypt(ctx context.Context, req *connect.Request[keyv1alpha
 	return res, err
 }
 
-func (o openLogger) refused(ctx context.Context, m *keyv1alpha1.DecryptRequest, err error) {
-	code := connect.CodeOf(err)
-	reason, _ := refusal.Reason(err)
-	kind := ""
+// GenerateDataKey is the call of the client under it; a refusal is logged.
+func (o openLogger) GenerateDataKey(ctx context.Context, req *connect.Request[keyv1alpha1.GenerateDataKeyRequest]) (*connect.Response[keyv1alpha1.GenerateDataKeyResponse], error) {
+	res, err := o.KeyStoreServiceClient.GenerateDataKey(ctx, req)
+	if err != nil {
+		if kind, code, reason := refusedBy(err); kind != "" {
+			c := req.Msg.GetContext()
+			slog.ErrorContext(ctx, "a data key cannot be made: the root refused the GenerateDataKey", "scope", c.GetScope(),
+				"purpose", c.GetPurpose(), "generation", c.GetGeneration(), "kind", kind, "code", code.String(), "reason", reason)
+		}
+	}
+	return res, err
+}
+
+// refusedBy is the kind of a refusal of the root, with the code and reason of the port; "" is no refusal of the root.
+func refusedBy(err error) (kind string, code connect.Code, reason string) {
+	code = connect.CodeOf(err)
+	reason, _ = refusal.Reason(err)
 	switch {
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		return
 	case code == connect.CodeInvalidArgument && reason == "blob":
 		kind = sites.OpenInvalidCiphertext
 	case code == connect.CodePermissionDenied:
 		kind = sites.OpenAccessDenied
 	case code == connect.CodeInternal, code == connect.CodeFailedPrecondition, code == connect.CodeInvalidArgument:
 		kind = sites.OpenRefused
-	default:
+	}
+	return kind, code, reason
+}
+
+func (o openLogger) refused(ctx context.Context, m *keyv1alpha1.DecryptRequest, err error) {
+	kind, code, reason := refusedBy(err)
+	if kind == "" {
 		return
 	}
 	c := m.GetContext()

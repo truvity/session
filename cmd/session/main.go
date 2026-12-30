@@ -18,7 +18,7 @@
 //	session ring revoke --purpose PURPOSE --kid KID [--ring-site NAME] [serve flags]  revoke one signing key, at once and for good
 //	session site erase --erase-site NAME [--confirm NAME] [serve flags]  offboard a site: a dry run, or with --confirm erase its seal scope and its store items (decision 0039, D9)
 //	session check --site FILE [--site FILE ...]  validate site files (plain YAML), and that no host or name is used twice
-//	session purposes [--installation NAME] --site NAME ... [--site-file FILE ...] [--slot PURPOSE=HH ...]    the key purposes a key driver over a socket declares (decision 0044)
+//	session purposes [--installation NAME] --site NAME ... [--site-file FILE ...] [--data-keys under-root --root-for mint|serve] [--slot PURPOSE=HH ...]    the key purposes a key driver over a socket declares (decision 0044)
 //	session from-securitypolicy [--out-dir DIR] FILE...          Envoy Gateway's oidc/jwt SecurityPolicy to a site file and its manifests (decision 0041)
 //	session catalogue [--release V]  the payload of session's AuditCatalogue, for the release V (this binary's by default)
 //	session version
@@ -190,6 +190,8 @@ type serveFlags struct {
 	// revokedKids are the kids that are always refused (--revoked-kid).
 	wraps, entries string
 	revokedKids    listFlag
+	// dataKeys says where the data keys lie (--data-keys, decision 0073), "" being the default, wrapped.
+	dataKeys string
 	// clock is the time of the token blocks; nil is time.Now. For tests.
 	clock func() time.Time
 	// makeLabRoot lets the local run of `session serve` make the lab root that --root-key lab names (decision 0065).
@@ -246,6 +248,9 @@ func commonFlags(fs *flag.FlagSet, f *serveFlags) {
 		"accepted only with --memory-store-loses-everything, decision 0065); software is refused: the software driver inside session holds no root "+
 		"(a key/software driver of its own over --key-socket, with atoom's lab root, is for development and tests only). serve, authorizer and ring "+
 		"may only decrypt under it and mint may only make pairs under it, whatever the key policy says")
+	fs.StringVar(&f.dataKeys, "data-keys", dataKeysWrapped, "where the data keys lie (decision 0073): wrapped (the default: under the wrapping "+
+		"key) or under-root (under the root, with no wrapping key; serve, authorizer and ring then also make data keys under the root). "+
+		"The same on every process of the installation; to switch, empty the store (docs/key-rotation.md)")
 	fs.StringVar(&f.wraps, "wraps", wrapsProven, "the form of wrap of the data keys: proven (the default, and what a new installation uses) or first-form "+
 		"(only while an installation that holds data of an earlier release moves, docs/key-rotation.md). The same on every process of the installation")
 	fs.StringVar(&f.entries, "entries", entriesProven, "which entries of the signing rings are accepted: proven (the default) or unproven "+
@@ -328,6 +333,9 @@ func (f serveFlags) wrappedRequired() error {
 		return errors.New("--root-installation: 1 to 1024 printable ASCII characters, no space")
 	}
 	if _, err := f.rootChoice(); err != nil {
+		return err
+	}
+	if err := f.dataKeysChoice(); err != nil {
 		return err
 	}
 	if err := f.stageChoice(); err != nil {

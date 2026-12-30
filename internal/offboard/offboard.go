@@ -22,6 +22,9 @@ import (
 // Prefix is the start of every key of the site: <site>/. The slash ends the name, so a site's prefix is never another site's.
 func Prefix(site string) string { return site + "/" }
 
+// DataKeysMarker is the key of the item that says that the site's data keys lie under the root: <site>/data-keys (decision 0073).
+func DataKeysMarker(site string) string { return Prefix(site) + kindDataKeys }
+
 // The kinds of key under a site, as the layout of decision 0039 (D7) names them. A key of another shape is counted as other.
 const (
 	kindSessions     = "sessions"    // <site>/s/: a session, its index entries and the items under it (cached tokens, locks)
@@ -30,6 +33,7 @@ const (
 	kindLogoutJTI    = "logout-jti"  // <site>/o/: claimed jti of back-channel logouts
 	kindWraps        = "seal"        // <site>/seal/ and <site>/seal-wrapped/: the seal blocks' wraps
 	kindRings        = "token-rings" // <site>/token-ring/ and <site>/token-ring-wrapped/
+	kindDataKeys     = "data-keys"   // <site>/data-keys: the mark of data keys under the root
 	kindOther        = "other"       // anything else under the prefix
 	batch            = 50            // deletes in one Transact: store/dynamodb takes 100
 	pageSize         = 500           // the largest page a Query serves
@@ -68,6 +72,8 @@ func kindOf(site, key string) string {
 		return kindWraps
 	case "token-ring", "token-ring-wrapped":
 		return kindRings
+	case kindDataKeys:
+		return kindDataKeys
 	}
 	return kindOther
 }

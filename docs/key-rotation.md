@@ -36,7 +36,74 @@ session serve ... --installation <name> --root-installation <env>/<vendor>-sessi
 - `--entries proven|unproven` says which entries of the signing rings are accepted. `proven` is the default. `unproven` is only for the move. `--entries proven` needs `--wraps proven`.
 - `--revoked-kid KID` (repeatable) is a kid that is always refused: it is not published, not verified and not signed with.
 
+- `--data-keys wrapped|under-root` says where the data keys lie ([below](#where-the-data-keys-lie)). `wrapped` is the default.
+
 The same flags are given to every replica, to the Lambda authorizer, to `session mint`, to `session ring` and to `session site erase`. `mint` accepts and ignores the listener flags of `serve`. With the chart, `--wraps`, `--entries` and `--revoked-kid` are the values `keys.wraps`, `keys.entries` and `keys.revokedKids`.
+
+## Where the data keys lie
+
+session seals what it keeps in the store, and makes its keyed hashes, with data keys. The start-up setting `--data-keys` says where they lie ([decision 0073](decisions/README.md), proposed):
+
+| Mode | Keys in the key store | For |
+| --- | --- | --- |
+| `wrapped` (the default) | the root and the wrapping key | every installation, unchanged |
+| `under-root` | the root only: one key fewer to make, pay for and grant | an empty installation, or one whose sessions may be lost |
+
+An anchored site has its signing key in both modes. The charts have no value for this setting yet.
+
+With `under-root`, `--key wrapping=...` and `--wraps first-form` are refused, and every context under the root, the data keys' too, names the installation of `--root-installation`. **Two installations must not share both the root key and `--root-installation`:** their data keys would be interchangeable.
+
+Every process of an installation has the same mode. Under the root, `serve`, the authorizer and `ring` write an item `<site>/data-keys` that names the mode and `--root-installation`, and every process reads it at its start. A process with another mode, or with `under-root` and another `--root-installation`, does not start and says what differs. A version of session older than this setting does not know the item. A running process does not look again.
+
+### AWS KMS
+
+| Process | `wrapped` | `under-root` |
+| --- | --- | --- |
+| `serve`, `authorizer`, `ring` | root: `kms:DescribeKey`, `kms:Decrypt` (domain `token`). Wrapping key: `kms:DescribeKey`, `kms:GetPublicKey`, `kms:DeriveSharedSecret` | root: `kms:DescribeKey`, `kms:Decrypt` (domains `token` and `seal`), `kms:GenerateDataKey` (domain `seal`). No wrapping key |
+| `mint` | root: `kms:DescribeKey`, `kms:GenerateDataKeyPairWithoutPlaintext` (domain `token`) | the same |
+| `site erase` | wrapping key: `kms:DescribeKey`, `kms:GetPublicKey` | none |
+
+Under the root, each statement keeps the condition on `kms:EncryptionContext:installation` and the five context keys. A statement for the domain `seal` does not list purposes or scopes: they are several, and a later version may add one. Nobody needs `kms:Encrypt`. The rights of an anchored site's signing key are unchanged.
+
+### A key driver over a socket
+
+The driver holds what `session purposes --data-keys ... --root-for serve|mint` declares. Under the root `--root-for` is required.
+
+| Driver of | `wrapped` | `under-root` |
+| --- | --- | --- |
+| `serve`, `authorizer`, `ring`, `site erase` | `wrapping-<installation>`: `agree`. `root-<installation>`: `decrypt` | `root-<installation>`: `decrypt`. `data-root-<installation>`: `data_key`, `decrypt` |
+| `mint` | `root-<installation>`: `encrypt` | the same |
+
+atoom's software driver keeps a file for each root name, so `data-root-<installation>` is a second file beside the root's. It does not start on a directory that holds a key it did not declare: the minter's directory has the root's file only, and the server's has both, with the same root's file.
+
+### The rights on the store
+
+No new right. Every process reads the item `<site>/data-keys` with the right it reads other items with; under the root `serve`, the authorizer and `ring` also write it.
+
+### Switching an installation
+
+A switch moves no data: the store is emptied. **Lost:** every session, sign-ins in progress, cached tokens, tombstones, the signing pairs and their revocations; pseudonyms in audit records are new from then on. Kept: the keys in the key store, site files, the clients at the issuers. An empty installation needs steps 5 to 7 alone.
+
+1. Upgrade to a version that has `--data-keys`, still `wrapped`: an ordinary rolling update.
+2. Give the server's role the new rights and take none away: `kms:GenerateDataKey` and `kms:Decrypt` for the domain `seal` on the root.
+3. Stop every `serve` and authorizer (scale to zero; on Lambda, reserved concurrency 0), stop `mint`'s schedule and wait for a run that is under way.
+4. Empty the store, as when [the store is lost](choose-installation.md#when-the-store-is-lost).
+5. Set `--data-keys under-root` on every process and remove `--key wrapping=...`. Give your own key drivers the new purposes.
+6. Run `session mint` once.
+7. Start `serve` and the authorizer on the same UTC day, and start the schedule again.
+8. Check: `/healthz`, `session ring show`, one sign-in, one sign-out.
+9. When you no longer want to go back, remove the rights on the wrapping key, then delete the key.
+
+**Going back** to `wrapped`, while the wrapping key still exists:
+
+1. Stop every `serve` and authorizer and `mint`'s schedule.
+2. Empty the store.
+3. Set `--data-keys wrapped` (or remove the flag) and `--key wrapping=...`, with the purposes of `wrapped` for your own key drivers.
+4. Run `session mint` once, start `serve` the same UTC day, start the schedule, and check.
+
+An earlier version of session also needs an empty store first: it cannot read data keys under the root, and it does not look at the item. A change of `--root-installation` under `under-root` is a switch too: empty the store.
+
+A missing `kms:GenerateDataKey` ends the first start of `serve` on an empty store, with the ERROR line `a data key cannot be made: the root refused the GenerateDataKey`. On a store that has data, it shows with that line at the first request that needs a new data key.
 
 ## Moving to proven wraps and entries
 
