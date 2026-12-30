@@ -96,7 +96,7 @@ This step only reads, so there is nothing to roll back.
 First find out whether the store is the same one as before. Ask who runs it what happened to it.
 
 - **It never failed or changed.** Make the pairs, below.
-- **It was only away.** Calls to it fail or failed: a `failed` line of `mint` with a store error, `ring reconcile` with an `error`, or checks with the reason `store`. The data is still there. Wait until it answers. Then make the pairs, below.
+- **It was only away.** Calls to it fail or failed: a `failed` line of `mint` with a store error, `ring reconcile` with an `error`, or checks with the reason `store`. The data is still there. Wait until it answers. Then make the pairs, below. It is **not** this case when the errors say that the table, schema or database does not exist: check that the server's settings name the right one, and if they do, it was emptied or replaced. After a failover to a server that lacked the last writes, it counts as restored from an older copy.
 - **It was emptied or replaced.** It answers, but the data is gone: the table or database is new, or `session_login_required_total` with `cause="no_session"` rises for everybody with no failed write. **Do not only mint.** Follow [when the store is lost](../../choose-installation.md#when-the-store-is-lost): stop every `serve`, empty the store, `mint`, start.
 - **It was restored from an older copy** shortly before the fault ([how to see it](sessiondatakeymissing.md#step-2-find-out-why-the-key-is-gone)). The same four steps. **Do not keep the copy.**
 

@@ -56,7 +56,7 @@ The configuration that the tests run is [examples/envoy/envoy.yaml](../examples/
 
 ## Envoy Gateway
 
-[examples/envoy-gateway/site.yaml](../examples/envoy-gateway/site.yaml) states the same rules in Envoy Gateway's API. **It has not been run**, so check it against your Envoy Gateway version. It sets **no check timeout**. The check needs more than 3.5 s by default ([Envoy](#envoy), above): see how your version sets the timeout of `extAuth`, and set it. It has:
+[examples/envoy-gateway/site.yaml](../examples/envoy-gateway/site.yaml) states the same rules in Envoy Gateway's API. **It has not been run**, so check it against your Envoy Gateway version. It sets **no check timeout**. It must be longer than the time session itself may take, which is 3.5 s by default ([Envoy](#envoy), above): see how your version sets the timeout of `extAuth`, and set it. It has:
 
 - an `HTTPRoute` for `/_session/` with no `SecurityPolicy`;
 - the app's `HTTPRoute`, with a `SecurityPolicy` that has `extAuth` (`failOpen: false`, `headersToExtAuth`);

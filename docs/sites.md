@@ -66,11 +66,11 @@ What else changes:
 
 | Where | What to do |
 | --- | --- |
-| `session-infra` | Nothing, when `session.installation` is the same as `installation` above. The table, the two KMS keys and the two roles are one set for all sites. A root key policy that lists the sites needs the new name |
+| `session-infra` | Nothing, when `session.installation` is the same as `installation` above. The table, the two KMS keys and the two roles are one set for all sites. A root key policy that lists the sites needs the new site's name |
 | The issuer | **One client for each site**: an installation never shares a client between two sites. Each client has the addresses of its own host ([register the client](install.md#register-the-client-at-the-issuer)) |
 | The proxy | Route both hosts to their apps and to session ([connect your proxy](proxies.md)) |
 
-If you come from an installation with one site, set `installation` to that site's name. The keys are named after it.
+**If you come from an installation with one site, do not change the name of the installation**, because its keys are named after it. Keep `installation` as it is. If it is not set, set it to the name of the present site. Keep that site's name in `sites`, and rename its document from `config.documents.site` to `site-NAME`.
 
 `session mint` needs no run by hand: `helm upgrade` starts a mint Job for the new list of sites. The new server pods restart until it has finished, and the old pods serve until the new ones are ready.
 

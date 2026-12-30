@@ -7,7 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/truvity/session/charts"
+	"github.com/truvity/session/internal/site"
 )
 
 // The sites page shows the settings of an installation with two sites. The chart takes them, and both sites reach the server.
@@ -36,6 +39,28 @@ func TestTheTwoSitesExampleOfTheSitesPageRenders(t *testing.T) {
 		"--namespace", "session", "--values", values, "--set", "images.session.digest="+digest).CombinedOutput()
 	if err != nil {
 		t.Fatalf("the chart does not render: %v\n%s", err, out)
+	}
+	var example struct {
+		Sites  []string `yaml:"sites"`
+		Config struct {
+			Documents map[string]string `yaml:"documents"`
+		} `yaml:"config"`
+	}
+	if err := yaml.Unmarshal([]byte(block), &example); err != nil {
+		t.Fatal(err)
+	}
+	if len(example.Sites) != 2 {
+		t.Fatalf("the example has the sites %v, want two", example.Sites)
+	}
+	for _, name := range example.Sites {
+		f, err := site.Parse([]byte(example.Config.Documents["site-"+name]))
+		if err != nil {
+			t.Errorf("the site file of %s: %v", name, err)
+			continue
+		}
+		if f.Site != name {
+			t.Errorf("the site file of %s names the site %q", name, f.Site)
+		}
 	}
 	for _, want := range []string{"--installation=docs", "--site=docs", "--site=wiki", "site-docs.jws", "site-wiki.jws"} {
 		if !strings.Contains(string(out), want) {

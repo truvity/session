@@ -4,9 +4,9 @@ At the end, session runs in your cluster, your proxy asks it about each request,
 
 **Sign-ins need a queue for security records.** When the queue does not take a record, session refuses the sign-in with 503. The service starts and looks healthy all the same.
 
-A sign-in waits only until the queue has the record. It does not wait for a reader. You still need an audit writer, which reads the records from the queue and keeps them: without one, nobody stores them. session does not ship a writer. One that works is [truvity/audit](https://github.com/truvity/audit). You bring the queue and the writer.
+A sign-in waits only until the queue has the record. It does not wait for a reader. You still need an audit writer, which reads the records from the queue and keeps them: without one, nobody stores them. session does not ship a writer. [truvity/audit](https://github.com/truvity/audit) is one. To read from SQS it needs atoom's SQS driver beside it, and that has not been tested together with session. You bring the queue and the writer.
 
-The queue on AWS is an SQS **FIFO** queue: its URL ends in `.fifo`, and session refuses another. session sends the message group and the deduplication id itself. The visibility timeout, the redrive policy and the encryption are your choice. The server needs `sqs:SendMessage` on it. Other transports: [one machine](one-machine.md#audit).
+The queue on AWS is an SQS **FIFO** queue: its URL ends in `.fifo`, and session refuses another. session sends the message group and the deduplication id itself. The visibility timeout, the redrive policy and the encryption are your choice. The server needs `sqs:SendMessage` on it. If you encrypt the queue with a KMS key of your own, the server also needs `kms:GenerateDataKey` and `kms:Decrypt` on that key, and `session-infra` does not grant them: without them every sign-in is answered 503. Other transports: [one machine](one-machine.md#audit).
 
 The charts are published with each release. The tests run them in a small cluster with emulators, **not on AWS** ([how it is tested](explanation/how-it-is-tested.md)). AWS Lambda is a planned test: it [has not run there](lambda.md). Other shapes and their state: [Choose an installation](choose-installation.md).
 
