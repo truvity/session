@@ -58,6 +58,7 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- if $underRoot }}
 {{- if $v.keys.wrapping }}{{ fail "keys.wrapping must be empty with keys.dataKeys=under-root (set wrapping: \"\"): there is no wrapping key, the data keys are under the root that keys.root names" }}{{ end }}
 {{- range $v.keys.extra }}{{ if regexMatch "^([^=]*/)?wrapping=" . }}{{ fail (printf "keys.extra has %q: with keys.dataKeys=under-root there is no wrapping key, so take it away" .) }}{{ end }}{{ end }}
+{{- range $v.extraArgs }}{{ if regexMatch "^(--?key=)?([^=]*/)?wrapping=" (toString .) }}{{ fail (printf "extraArgs has %q: with keys.dataKeys=under-root there is no wrapping key, so take it away" (toString .)) }}{{ end }}{{ end }}
 {{- if eq (toString $v.keys.wraps) "first-form" }}{{ fail "keys.wraps=first-form does not go with keys.dataKeys=under-root: there are no wraps under the root, so leave keys.wraps at proven" }}{{ end }}
 {{- end }}
 {{- if and (eq (toString $v.keys.wraps) "first-form") (eq (toString $v.keys.entries) "proven") }}{{ fail "keys.wraps=first-form goes with keys.entries=unproven (docs/key-rotation.md)" }}{{ end }}
