@@ -1,0 +1,245 @@
+package audit
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"log/slog"
+	"math/rand/v2"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"connectrpc.com/connect"
+	natsgo "github.com/nats-io/nats.go"
+
+	transportv1alpha1 "atoom.id/transport/gen/atoom/transport/v1alpha1"
+	"atoom.id/transport/gen/atoom/transport/v1alpha1/transportv1alpha1connect"
+)
+
+const (
+	// reconnectFirst is the longest wait before the first attempt to connect again, and reconnectMax the longest before any later one.
+	// The first is far below DefaultTimeout, so that a best-effort record outlives an ordinary reconnect: a server ends a connection
+	// when the token that opened it expires.
+	reconnectFirst = 200 * time.Millisecond
+	reconnectMax   = 4 * time.Second
+	// shortLived is a connection that a server takes and ends soon: the wait grows over several of them, as over refused attempts.
+	shortLived = 10 * time.Second
+	// linesEvery is how often a line that repeats is written.
+	linesEvery = time.Minute
+)
+
+// reconnectDelay is the wait before the attempt n, from 1: it doubles from reconnectFirst to reconnectMax, and its second half is
+// random, so that replicas that lost one server do not come back at one moment.
+func reconnectDelay(n int) time.Duration {
+	d := reconnectFirst
+	for i := 1; i < n && d < reconnectMax; i++ {
+		d *= 2
+	}
+	d = min(d, reconnectMax)
+	return d/2 + rand.N(d/2) //nolint:gosec // a spread of attempts, not a secret
+}
+
+// natsLink follows the connection to NATS: it writes its lines in the log, says whether it is away, and sends a record again that was
+// on its way when the connection ended.
+type natsLink struct {
+	transportv1alpha1connect.TransportServiceClient // the driver over the connection
+
+	away  *atomic.Bool
+	conn  atomic.Pointer[natsgo.Conn]
+	lines limiter
+	first chan struct{} // closed once a connection has been up
+	open  sync.Once     // closes first
+
+	mu       sync.Mutex
+	ended    chan struct{} // closed when the connection that is up now ends
+	since    time.Time     // when it ended; zero while it is up
+	began    time.Time     // when the last one began
+	short    int           // how many short-lived ones came one after the other
+	why      string        // expired or refused, when the server has said so of the credentials of this connection
+	stopping bool
+}
+
+func newNATSLink(away *atomic.Bool) *natsLink {
+	if away == nil {
+		away = &atomic.Bool{}
+	}
+	away.Store(true)
+	return &natsLink{away: away, first: make(chan struct{}), ended: make(chan struct{})}
+}
+
+// options make the connection never give up. Without IgnoreAuthErrorAbort nats.go closes it for good when a server refuses the
+// credentials twice in a row, whatever MaxReconnects says, and also when it was never up.
+func (l *natsLink) options() []natsgo.Option {
+	return []natsgo.Option{natsgo.MaxReconnects(-1), natsgo.RetryOnFailedConnect(true), natsgo.IgnoreAuthErrorAbort(),
+		natsgo.CustomReconnectDelay(l.delay), natsgo.ConnectHandler(l.up), natsgo.ReconnectHandler(l.up),
+		natsgo.DisconnectErrHandler(l.down), natsgo.ErrorHandler(l.failed), natsgo.ClosedHandler(l.closed)}
+}
+
+// delay is called before each round of attempts, so from the second on one has failed: an ordinary reconnect has no warning.
+func (l *natsLink) delay(n int) time.Duration {
+	if n > 1 {
+		if _, ok := l.lines.due("away", time.Now()); ok {
+			reason := "unreachable"
+			if nc := l.conn.Load(); nc != nil {
+				reason = refusedOr(nc.LastError(), reason)
+			}
+			slog.Warn("the audit connection to NATS is not up, session goes on trying", "reason", reason, "tries", n-1)
+		}
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if n == 1 {
+		if time.Since(l.began) < shortLived {
+			l.short++
+		} else {
+			l.short = 0
+		}
+	}
+	return reconnectDelay(n + l.short)
+}
+
+func (l *natsLink) up(*natsgo.Conn) {
+	l.mu.Lock()
+	since := l.since
+	l.since, l.began, l.why = time.Time{}, time.Now(), ""
+	l.mu.Unlock()
+	l.away.Store(false)
+	l.open.Do(func() { close(l.first) })
+	if since.IsZero() {
+		slog.Info("the audit connection to NATS is up")
+		return
+	}
+	slog.Info("the audit connection to NATS is back", "away_ms", time.Since(since).Milliseconds())
+}
+
+func (l *natsLink) down(*natsgo.Conn, error) {
+	l.mu.Lock()
+	reason := cmp.Or(l.why, "closed")
+	l.since = time.Now()
+	close(l.ended)
+	l.ended = make(chan struct{})
+	stopping := l.stopping
+	l.mu.Unlock()
+	l.away.Store(true)
+	if !stopping {
+		slog.Info("the audit connection to NATS ended, session connects again", "reason", reason)
+	}
+}
+
+// failed takes what the server says beside an answer. Its text is not logged: it may name a subject. A refusal while session connects
+// again is the line of delay.
+func (l *natsLink) failed(_ *natsgo.Conn, _ *natsgo.Subscription, err error) {
+	if why := refusedOr(err, ""); why != "" {
+		if errors.Is(err, natsgo.ErrAuthExpired) || errors.Is(err, natsgo.ErrAccountAuthExpired) {
+			why = "expired"
+		}
+		l.mu.Lock()
+		l.why = why
+		l.mu.Unlock()
+		return
+	}
+	reason := "other"
+	if errors.Is(err, natsgo.ErrPermissionViolation) {
+		reason = "permission"
+	}
+	if _, ok := l.lines.due(reason, time.Now()); ok {
+		slog.Warn("the NATS server reports a fault on the audit connection", "reason", reason)
+	}
+}
+
+// closed is the end that session did not ask for. nats.go does it only on an error of the protocol that it does not know.
+func (l *natsLink) closed(*natsgo.Conn) {
+	l.mu.Lock()
+	stopping := l.stopping
+	l.mu.Unlock()
+	l.away.Store(true)
+	if !stopping {
+		slog.Error("the audit connection to NATS is closed for good: restart this server, nobody can sign in through it")
+	}
+}
+
+// stop says that the end that follows is session's own.
+func (l *natsLink) stop() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.stopping = true
+}
+
+// Emit sends the record, and sends it again each time the connection ends before the answer, until ctx ends: nats.go keeps what is
+// published while it connects again, but nothing brings back what went to a connection that was ending. The message is the same, with
+// the same id, so that the stream drops the second one within its duplicate window, and the writer after it.
+func (l *natsLink) Emit(ctx context.Context, req *connect.Request[transportv1alpha1.EmitRequest]) (*connect.Response[transportv1alpha1.EmitResponse], error) {
+	// Before the first connection nats.go refuses a message with headers at once, because no server has said yet that it takes them.
+	select {
+	case <-l.first:
+	case <-ctx.Done():
+		return nil, connect.NewError(connect.CodeDeadlineExceeded, ctx.Err())
+	}
+	for {
+		l.mu.Lock()
+		ended := l.ended
+		l.mu.Unlock()
+		res, err := l.once(ctx, req.Msg, ended)
+		if err == nil || ctx.Err() != nil {
+			return res, err
+		}
+		select {
+		case <-ended:
+		default:
+			return nil, err
+		}
+	}
+}
+
+// once sends the record and gives up when the connection ends.
+func (l *natsLink) once(ctx context.Context, m *transportv1alpha1.EmitRequest, ended <-chan struct{}) (*connect.Response[transportv1alpha1.EmitResponse], error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		select {
+		case <-ended:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return l.TransportServiceClient.Emit(ctx, connect.NewRequest(m))
+}
+
+// refusedOr is refused for an error with which a server refuses or ends the credentials of a connection, and other for any other.
+// nats.go gives the server's own text for one that it gets while it connects.
+func refusedOr(err error, other string) string {
+	if err == nil {
+		return other
+	}
+	text := strings.ToLower(err.Error())
+	for _, s := range []string{"authorization violation", "authentication expired", "authentication revoked"} {
+		if strings.Contains(text, s) {
+			return "refused"
+		}
+	}
+	return other
+}
+
+// limiter lets one line of a kind through in linesEvery, with the number since the last one.
+type limiter struct {
+	mu   sync.Mutex
+	last map[string]time.Time
+	held map[string]int
+}
+
+func (l *limiter) due(kind string, now time.Time) (n int, ok bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.last == nil {
+		l.last, l.held = map[string]time.Time{}, map[string]int{}
+	}
+	l.held[kind]++
+	if last, ok := l.last[kind]; ok && now.Sub(last) < linesEvery {
+		return 0, false
+	}
+	n = l.held[kind]
+	l.last[kind], l.held[kind] = now, 0
+	return n, true
+}

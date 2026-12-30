@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect"
@@ -64,6 +65,8 @@ type app struct {
 	hostKeys map[string]map[string][]*tokenv1.HostKey
 	// transport is the audit transport, one for the installation; each site has its own emitter over it.
 	transport transportv1alpha1connect.TransportServiceClient
+	// auditAway is true while the connection of --audit-nats is not up; the other transports keep no connection and leave it false.
+	auditAway atomic.Bool
 	// installation is the installation's name; names the sites it serves, in order.
 	installation string
 	names        []string
@@ -180,7 +183,8 @@ func build(ctx context.Context, f serveFlags, serve bool) (*app, error) {
 		}
 		list = append(list, st)
 	}
-	table, err := sites.New(list, sites.Options{AnyHost: len(f.sites) == 0, MoveUnfinished: f.moveUnfinished()})
+	table, err := sites.New(list, sites.Options{AnyHost: len(f.sites) == 0, MoveUnfinished: f.moveUnfinished(),
+		AuditAway: a.auditAway.Load})
 	if err != nil {
 		return nil, err
 	}
@@ -519,7 +523,9 @@ func (a *app) openTransport() error {
 	if a.auditOut != nil {
 		out = a.auditOut
 	}
-	tr, stop, err := auditTransport(a.f.audit, a.cfg, out)
+	f := a.f.audit
+	f.nats.Away = &a.auditAway
+	tr, stop, err := auditTransport(f, a.cfg, out)
 	if err != nil {
 		return err
 	}

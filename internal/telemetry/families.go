@@ -33,5 +33,6 @@ func Families() []Family {
 		{Name: "session_refreshes_total", Help: "Refreshes at an issuer by outcome; ended is a session that the issuer ended."},
 		{Name: "session_ring_last_generation_end_timestamp_seconds", Help: "When the last pair of a signing ring ends, 0 without one.", Gauge: true},
 		{Name: "session_pair_open_refused_total", Help: "Signing pairs that the root key refused to open, by kind."},
+		{Name: "session_audit_disconnected", Help: "Whether the connection to NATS for the audit records is not up.", Gauge: true},
 	}
 }

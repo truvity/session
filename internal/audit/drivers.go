@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 
 	natsgo "github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -37,12 +38,15 @@ type NATSOptions struct {
 	Creds, TokenFile string
 	// TLSCA is a PEM file of the CAs that sign the server's certificate.
 	TLSCA string
+	// Away, when set, is true while the connection is not up.
+	Away *atomic.Bool
 }
 
 // NATS dials NATS and mounts atoom's Go transport/nats driver in this process over that connection, emit side only: the driver
 // makes no stream or consumer (Create off), so the deployment's user needs only to publish on the subject and STREAM.INFO.
-// The connection retries in the background, also at start: while NATS is down an emit fails (a sign-in fails closed, every other
-// event is lost and counted) and the check goes on. stop stops the driver and closes the connection.
+// The connection retries in the background for as long as the process runs, also at start and also when the credentials are refused:
+// while NATS is down an emit fails (a sign-in fails closed, every other event is counted as lost) and the check goes on. A connection
+// that ends and comes back at once loses no record (natsLink). stop stops the driver and closes the connection.
 func NATS(o NATSOptions) (transportv1alpha1connect.TransportServiceClient, func(), error) {
 	switch {
 	case o.URL == "" || o.Stream == "" || o.Subject == "":
@@ -50,7 +54,8 @@ func NATS(o NATSOptions) (transportv1alpha1connect.TransportServiceClient, func(
 	case o.Creds != "" && o.TokenFile != "":
 		return nil, nil, errors.New("audit: a NATS credentials file and a token file are exclusive")
 	}
-	copts := []natsgo.Option{natsgo.Name("session"), natsgo.MaxReconnects(-1), natsgo.RetryOnFailedConnect(true)}
+	link := newNATSLink(o.Away)
+	copts := append([]natsgo.Option{natsgo.Name("session")}, link.options()...)
 	switch {
 	case o.Creds != "":
 		copts = append(copts, natsgo.UserCredentials(o.Creds))
@@ -72,18 +77,21 @@ func NATS(o NATSOptions) (transportv1alpha1connect.TransportServiceClient, func(
 	if err != nil {
 		return nil, nil, err
 	}
+	link.conn.Store(nc)
+	end := func() { link.stop(); nc.Close() }
 	js, err := jetstream.New(nc)
 	if err != nil {
-		nc.Close()
+		end()
 		return nil, nil, err
 	}
 	svc, err := natstransport.New(natstransport.Options{JetStream: js, Stream: o.Stream, Subject: o.Subject, Consumer: NATSConsumer, Emitter: Emitter})
 	if err != nil {
-		nc.Close()
+		end()
 		return nil, nil, err
 	}
 	client, stop := mount(svc.Handler())
-	return client, func() { stop(); nc.Close() }, nil
+	link.TransportServiceClient = client
+	return link, func() { stop(); end() }, nil
 }
 
 // SQS mounts atoom's Go transport/sqs driver in this process over the given client and FIFO queue (a Lambda function, which has no

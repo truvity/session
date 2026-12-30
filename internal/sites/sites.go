@@ -73,6 +73,8 @@ type Table struct {
 	noSite atomic.Int64
 	// moveUnfinished is Options.MoveUnfinished.
 	moveUnfinished bool
+	// auditAway is Options.AuditAway.
+	auditAway func() bool
 }
 
 // Options configure New.
@@ -82,6 +84,9 @@ type Options struct {
 	AnyHost bool
 	// MoveUnfinished says that the installation runs in a stage of the move (decision 0068): the gauge session_move_unfinished.
 	MoveUnfinished bool
+	// AuditAway says whether the audit transport keeps a connection that is not up now: the gauge session_audit_disconnected. Nil is
+	// a transport without a connection of its own.
+	AuditAway func() bool
 }
 
 // Host normalises a host for the match (D2): lower case, and a port 443 dropped.
@@ -93,7 +98,7 @@ func New(list []*Site, o Options) (*Table, error) {
 	if o.AnyHost && len(list) != 1 {
 		return nil, fmt.Errorf("sites: a table that answers any host has one site, not %d", len(list))
 	}
-	t := &Table{sites: list, byHost: map[string]*Site{}, moveUnfinished: o.MoveUnfinished}
+	t := &Table{sites: list, byHost: map[string]*Site{}, moveUnfinished: o.MoveUnfinished, auditAway: o.AuditAway}
 	names := map[string][]*Site{}
 	hosts := map[string][]*Site{}
 	for _, s := range list {
@@ -244,6 +249,7 @@ func (t *Table) Samples(yield func(core.Sample)) {
 		yield(core.Sample{Name: "session_site_unavailable_total", Labels: []core.Label{site}, Value: s.answered.Load()})
 	}
 	yield(core.Sample{Name: "session_move_unfinished", Value: number(t.moveUnfinished)})
+	yield(core.Sample{Name: "session_audit_disconnected", Value: number(t.auditAway != nil && t.auditAway())})
 	yield(core.Sample{Name: "session_no_site_total", Value: t.noSite.Load()})
 }
 
