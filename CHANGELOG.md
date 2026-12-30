@@ -3,6 +3,10 @@
 What changed in session, newest first. What is built and what is not is in the
 [design](docs/design.md#16-status-and-next-steps).
 
+## Unreleased
+
+- The documentation is also a website, <https://truvity.github.io/session/>, built from `docs/` with `just site`.
+
 ## v0.12.0 - 2026-12-30
 
 - **Breaking**: atoom 0.38.0 (before: v0.37.0), a security fix: please update ([decision 0068](docs/decisions/0068-atoom-0.38.0-and-the-stages-of-the-move.md), proposed). What a deployment must change:
