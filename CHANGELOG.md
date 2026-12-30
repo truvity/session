@@ -3,12 +3,15 @@
 What changed in session, newest first. What is built and what is not is in the
 [design](docs/design.md#16-status-and-next-steps).
 
-## v0.13.3
+## Unreleased
 
 - A new setting, `--data-keys wrapped|under-root`, on `serve`, `authorizer`, `mint`, `ring`, `site erase` and `session purposes` ([where the data keys lie](docs/key-rotation.md#where-the-data-keys-lie), [decision 0073](docs/decisions/0073-data-keys-under-the-root-and-a-key-service.md), proposed). `wrapped`, the default, is what session did before. With `under-root` the data keys lie under the root: one key fewer to make, pay for and grant, and the server needs one more right on the root, to make a data key. Not breaking: **the default changes nothing**, but for one read of an item, `<site>/data-keys`, for each site at a start, with the right that reads the store's other items. What to know:
   - `under-root` is for an empty installation, or one whose sessions may be lost. No data is moved: [a switch empties the store](docs/key-rotation.md#switching-an-installation), and so does a change of `--root-installation` under it.
   - A process under `under-root` whose `--root-installation` does not fit the store does not start, and neither do `serve` and the authorizer when they find wrapped data keys in it; `session ring` also asks for a first start of `serve`. A `wrapped` process leaves out a site that holds data keys under the root, and serves the others. A version of session without this setting does not check: empty the store before going back to one.
   - The charts take it as [`keys.dataKeys`](docs/install.md#data-keys-under-the-root) (`session`) and `session.dataKeys` (`session-infra`), the default `wrapped`, whose render is unchanged. With `under-root`, `keys.wrapping` must be empty, and `session-infra` makes no wrapping key and gives the server's role the rights on the root instead. A wrapping key that exists is not deleted.
+
+## v0.13.3
+
 - The chart has five more alerts, on with `monitoring.rules.enabled` like the others ([what each means](docs/install.md#monitoring)): `SessionSigningPairsEnding` and `SessionIssuerRefusesClient` (critical), `SessionSignInFailing`, `SessionSiteBusy` and `SessionLogoutUnfinished` (warning). No new value: the first uses `monitoring.rules.mint.maxAgeHours`, `SessionSiteBusy` uses `monitoring.rules.unavailablePercent`. Not breaking; an installation with the alerts on may get new alerts after the update.
 - atoom 0.41.0 (before: 0.40.1). Not breaking: the stored items keep their form, and there is no new flag or right. The driver images of atoom, where a deployment runs them as processes of their own, move to 0.41.0. What a deployment may notice:
   - Making a data key ends after 20 seconds, a call that waits for another call to make it gives up when its own time ends, and keys of different sites and purposes are no longer made one after another.
