@@ -684,7 +684,7 @@ This section describes `master`. The [changelog](../CHANGELOG.md) says which rel
 | AWS Lambda | Runs in AWS's emulator. Not run on real AWS Lambda | [Lambda](lambda.md) |
 | A small board with the key on a hardware token | Tested in CI with a software key driver. Not run on a board | Section 3 |
 | sluis v2 as the issuer | Not tested | Section 12 |
-| The root at a key service over the network, with an example and a test | Decided, not built (`--data-keys under-root`, of the same decision, is built) | Section 9, [0073](decisions/0073-data-keys-under-the-root-and-a-key-service.md) |
+| The root at a key service over the network, with an example and a test | Example and test built; not production ready | Section 9, [0073](decisions/0073-data-keys-under-the-root-and-a-key-service.md) |
 | The in-path mode, `session` as a reverse proxy | Described, not built | [0002](decisions/0002-own-go-service-and-external-authorisation.md) |
 | A browser helper in TypeScript for the 401, whoami and the sign-out | Decided, not built | [0003](decisions/0003-repository-contents.md) |
 | A route policy that tells a bearer caller from a browser | Not built. A decision is not told which of the two asks | [Policy](policy.md#what-a-decision-reads) |

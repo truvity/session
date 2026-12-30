@@ -3,7 +3,7 @@
 Status: proposed (the deployment's review is open)
 Date: 2026-12-30
 
-The setting `--data-keys`, its guard and the charts' values are built. The key service, its example and its test are not.
+The setting `--data-keys`, its guard, the charts' values, and the key service's example and test are built. The key service shape is not production ready.
 
 ## Context
 
