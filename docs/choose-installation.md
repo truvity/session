@@ -34,7 +34,7 @@ The states below: **released** means a published version that you can install. *
 
 | Shape | State | You need |
 | --- | --- | --- |
-| Kubernetes on AWS | **Released.** Our tests use emulators of AWS only | Kubernetes 1.30, nodes without swap; a table, two keys and two roles, [which a second chart can make](install.md#on-aws-kms-and-dynamodb) |
+| Kubernetes on AWS | **Released.** Our tests run against emulators of AWS, not against AWS itself | Kubernetes 1.30, nodes without swap; a table, two keys and two roles, [which a second chart can make](install.md#on-aws-kms-and-dynamodb) |
 | Kubernetes with PostgreSQL | **In test:** PostgreSQL tested in CI, KMS with emulators only | The same, with a database for the table, [which the second chart can make too](install.md#without-aws-postgresql) |
 | Kubernetes with a key driver of yours | **In test, not production ready.** The sockets are tested in CI, with the software key driver | A driver that holds the root, a second one for `mint` |
 | Kubernetes with a self-hosted key service | **In test, not production ready.** Tested against a stand-in; the `wrapped` and the `under-root` form each ran once, with one site and two replicas, against a real key service in a test cluster | A service that offers atoom's seal contract, and the image of atoom's driver for it |

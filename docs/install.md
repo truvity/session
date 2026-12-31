@@ -27,7 +27,7 @@ The charts are published with each release. The tests run them in a small cluste
 
 ## What an installation needs
 
-Every shape needs a [site file](#write-the-site-file), a [client at an issuer](#register-the-client-at-the-issuer), one store, a root key and a wrapping key, an audit transport with a writer, and a [proxy](proxies.md). The issuer must accept a client with a key (`private_key_jwt`). Tested with Keycloak 26.8 and sluis version 1 ([what each test covers](explanation/how-it-is-tested.md)). Other shapes: [One machine](one-machine.md), [AWS Lambda](lambda.md).
+Every shape needs a [site file](#write-the-site-file), a [client at an issuer](#register-the-client-at-the-issuer), one store, a root key and a wrapping key, an audit transport with a writer, and a [proxy](proxies.md). The issuer must accept a client with a key (`private_key_jwt`). Tested with Keycloak 26.8, and by hand with sluis version 1 ([how it is tested](explanation/how-it-is-tested.md#sluis-version-1)). Other shapes: [One machine](one-machine.md), [AWS Lambda](lambda.md).
 
 ## Kubernetes with the charts: what must exist first
 
@@ -162,7 +162,7 @@ First give your audit writer session's catalogue. Without it, the writer quarant
 docker run --rm ghcr.io/truvity/session:X.Y.Z catalogue --release X.Y.Z > audit-catalogue.json
 ```
 
-Put the file, unchanged, in your writer's source as the document `audit-catalogue`. Do it again before each upgrade ([design, Audit](design.md#audit)).
+Put the file, unchanged, in your writer's source as the document `audit-catalogue`. atoom's file driver reads this document from the file `audit-catalogue.jws`, although it holds plain JSON. Do it again before each upgrade ([design, Audit](design.md#audit)).
 
 This is one complete settings file, [the example for DynamoDB and KMS](../examples/kubernetes/kms-dynamodb/values.yaml). Save it as `values.yaml`:
 

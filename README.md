@@ -1,6 +1,6 @@
 # session
 
-`session` signs people in to the websites behind your gateway, at the OpenID Connect issuer you already have, and keeps their tokens on the server. It also accepts the access tokens of callers that have no browser. One installation does this for all its sites, behind Envoy Gateway or nginx. The authorizer for AWS API Gateway is tested in an emulator, not yet on AWS.
+`session` signs people in to the websites behind your gateway, at the OpenID Connect issuer you already have, and keeps their tokens on the server. It also accepts the access tokens of callers that have no browser. One installation does this for all its sites, behind Envoy or nginx. The authorizer for AWS API Gateway is tested in an emulator, not yet on AWS.
 
 The documentation is also a website: <https://truvity.github.io/session/>. The latest release is on the [releases page](https://github.com/truvity/session/releases). The [changelog](CHANGELOG.md) lists every release.
 

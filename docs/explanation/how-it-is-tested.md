@@ -81,7 +81,7 @@ The suite also covers two findings of an earlier reference stand ([0013](../deci
 
 ### Drivers over a socket
 
-`just test-socket-drivers` runs the suite again, with the store and the keys as processes of their own ([0044](../decisions/0044-store-and-keys-over-a-socket.md)). This is the [small board shape](../design.md#installation-shapes): an rqlite cluster of three voters, atoom's rqlite store driver and software key driver over sockets. It measures the resident memory and the latency of a check, and kills the rqlite leader under load.
+`just test-socket-drivers` runs the suite again, with the store and the keys as processes of their own ([0044](../decisions/0044-store-and-keys-over-a-socket.md)). This is the [small board shape](../design.md#installation-shapes): an rqlite cluster of three voters, atoom's rqlite store driver and software key driver over sockets. It measures the resident memory and the latency of a check, and kills the rqlite leader under load. It also runs the binary on PostgreSQL through atoom's PostgreSQL store driver, and stops and starts the database.
 
 ## sluis version 1
 

@@ -18,7 +18,7 @@
 - **What you need**
 
     - Envoy or nginx in front of your sites.
-    - An issuer that accepts a client with a key (`private_key_jwt`), such as Keycloak. `session` takes no client secret. Tested with Keycloak 26.8 and sluis version 1.
+    - An issuer that accepts a client with a key (`private_key_jwt`), such as Keycloak. `session` takes no client secret. Tested with Keycloak 26.8, and by hand with sluis version 1 ([how it is tested](explanation/how-it-is-tested.md#sluis-version-1)).
     - PostgreSQL or DynamoDB.
     - A key in AWS KMS, for production today. It works from outside AWS too. A self-hosted key service is in test.
     - A place for the audit records: NATS, SQS or a socket, with a writer behind it. Without it nobody can sign in.
