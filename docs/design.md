@@ -319,7 +319,7 @@ Design consequences ([0010](decisions/0010-logout-pointer-items.md), [0031](deci
 
 ## 9. Built on atoom: ports, blocks, policy, audit
 
-`session` is built on [atoom](https://github.com/truvity/atoom) and has no port interfaces of its own ([0006](decisions/0006-built-on-atoom.md)). The check core is a block, built inside this repository ([0009](decisions/0009-session-core-block.md)).
+`session` is built on [atoom](https://atoom.id) and has no port interfaces of its own ([0006](decisions/0006-built-on-atoom.md)). The check core is a block, built inside this repository ([0009](decisions/0009-session-core-block.md)).
 
 | Need | From atoom | First implementation |
 | --- | --- | --- |
@@ -390,7 +390,7 @@ The key port holds the keys of the `private_key_jwt` assertions, of the signed i
 
 - It seals the session record, the sign-in record and the cached tokens (AES-256-GCM, bound to the store key as the address) and makes the keyed hashes of the store keys (HMAC-SHA384). `session` decides which fields it seals. Fields that index entries or conditions use stay readable.
 - Each data key is wrapped for the key purpose `wrapping-<installation>` (ECDH-P384, on the key file or on KMS as an `ECC_NIST_P384` `KEY_AGREEMENT` key, with `kms:DeriveSharedSecret`). The wraps live in session's store under `seal/`, in the form `--wraps` says ([0068](decisions/0068-atoom-0.38.0-and-the-stages-of-the-move.md)). Every replica of an installation uses the same wrapping key.
-- An instance opens a data key once and keeps it 15 minutes, so the key port, and KMS, is asked once a key, not for each request.
+- An instance opens a data key once and keeps it 15 minutes, so the key port, and KMS, is asked once a key in 15 minutes, not for each request.
 - `session` declares its purposes to the block and hands it its rules. The core may seal, open and hash under them. The token block may sign and read the public key under the anchor key of an anchor site. The token server, through the second seal block (installation `--root-installation`), may `sign_wrapped`, `revoke_wrapped` and `check_wrapped` for the two signing purposes of its own site and `mac` of `ring-entry` in its rings' own scopes, and nothing else.
 
 An operator makes new data keys for the sealing purposes with `session data-keys rotate`, a process of its own with the rules to rotate them and nothing else ([0077](decisions/0077-an-operator-rotates-the-data-keys.md), [the procedure](key-rotation.md#rotating-the-data-keys)). The keys of the keyed hashes stay, because the hashes are the names under which the store finds a session.

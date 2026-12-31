@@ -45,9 +45,6 @@ jobs:
           persist-credentials: false
       - uses: truvity/ci-actions/setup-devbox@82e404675ef3f826755e2939d1072cddcd07ed26 # v3.9.0
       - run: devbox run -- just site
-        env:
-          # The repository variable that makes atoom on the start page a link. Unset is off.
-          SITE_ATOOM_LINK: ${{ vars.SITE_ATOOM_LINK }}
       # 404 is Pages switched off. Any other failure of the call fails the job.
       - name: Is GitHub Pages on?
         id: pages

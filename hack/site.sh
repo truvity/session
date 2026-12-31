@@ -5,9 +5,6 @@
 #   hack/site.sh build [OUT]       build strictly into OUT (default dist/site): a broken link fails the build
 #   hack/site.sh serve [ADDRESS]   show it on this machine and rebuild on a change (default 127.0.0.1:8000)
 #
-# SITE_ATOOM_LINK=true makes the word atoom on the start page a link (mkdocs.yaml, extra.atoom_link). Without it, the default,
-# the build fails when any page links to that address.
-#
 # It needs curl and the python3 of devbox.json. The Python packages are pinned in hack/site/requirements.txt and Mermaid, which
 # draws the diagrams, below. Both are fetched once into dist/. The site itself loads nothing from another host.
 set -euo pipefail

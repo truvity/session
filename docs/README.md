@@ -81,11 +81,11 @@ Kubernetes with the Helm chart, one Linux machine with systemd, or AWS Lambda. A
 ## Where to go next
 
 - **Move to it:** [from oauth2-proxy](replacing-oauth2-proxy.md) or [from the OIDC filter of Envoy Gateway](migrating-from-envoy-gateway-oidc.md).
-- **Check how it is secured:** the [threat model](design.md#13-threat-model-summary), [the keys](key-rotation.md) and [how it is tested](design.md#14-testing). The [decision records](decisions/README.md) give the reason for each choice.
+- **Check how it is secured:** the [threat model](design.md#13-threat-model-summary), [the keys](key-rotation.md) and [how it is tested](explanation/how-it-is-tested.md). The [decision records](decisions/README.md) give the reason for each choice.
 
 ## Built with
 
-`session` uses <!-- atoom-link -->atoom<!-- /atoom-link -->, a public library of building blocks, for its keys, its encryption and its storage. There is nothing extra to install, unless you choose a driver that runs beside `session`. The library is early, and its interfaces can still change. `session` pins one version.
+`session` is an example of a product on [atoom](https://atoom.id), a public library of building blocks. It uses atoom for its keys, its encryption and its storage. There is nothing extra to install, unless you choose a driver that runs beside `session`. The library is early, and its interfaces can still change. `session` pins one version.
 
 [Cedar](https://www.cedarpolicy.com/), as the Go library [cedar-go](https://github.com/cedar-policy/cedar-go), decides who may reach a route. OpenID Connect and the signed tokens come from [go-oidc](https://github.com/coreos/go-oidc), [oauth2](https://pkg.go.dev/golang.org/x/oauth2) and [go-jose](https://github.com/go-jose/go-jose).
 
