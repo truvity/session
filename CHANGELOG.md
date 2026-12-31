@@ -10,6 +10,7 @@ What changed in session, newest first. What is built and what is not is in the
   - A call that runs out of time has the reason `slow`, not `store`, in the driver's log. The `reason` labels of session do not change.
   - A failed check at the driver's start says which call failed, at which seal purpose and scope, and how the driver signed in.
   - When the service refuses a token as unauthenticated and the token file holds another one by then, the call is sent once more.
+- With atoom 0.43.0, opened data keys and signing pairs also end their time in memory by the wall clock: after a host was suspended, or its clock was set back, they are opened again. That is a few more calls on the key at that moment.
 
 ## v0.15.1
 
