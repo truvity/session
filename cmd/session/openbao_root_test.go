@@ -204,8 +204,9 @@ func TestSessionWithItsRootInOpenBao(t *testing.T) {
 	allowed(cookie)
 	script("bao-stop")
 	allowed(cookie)
-	t.Logf("OpenBao stopped: a session in use is still allowed; a new sign-in: %d",
-		browse(t, s.listen, host, core.PathLogin).StatusCode)
+	// This server was started again and has taken no sign-in since: its start opened what one needs (decision 0080).
+	allowed(signIn())
+	t.Logf("OpenBao stopped: a session in use is still allowed, and a new sign-in goes through")
 	// A schema with no pairs yet: on the other one there is nothing left to mint today, and the run does not ask the root.
 	refused("mint with OpenBao stopped", "the root layer of the key port did not serve the call",
 		append([]string{"mint"}, flags("a", rootA, "session_down", "mint-a")...)...)

@@ -80,6 +80,7 @@ Each record stands alone: status and date, context, decision, consequences and r
 | [0076](0076-the-minter-waits-for-its-socket-and-key-store-is-a-word.md) | `mint` waits up to 30 seconds for the socket of its key driver, and still makes one attempt for each ring; a data key that cannot be made or opened is `key_store` in logs and counters, not `store` (proposed) |
 | [0077](0077-an-operator-rotates-the-data-keys.md) | `session data-keys rotate` makes new data keys for what the sites seal, with the role of `serve`; a 503 because a data key is gone from the store is `rotate`, with a log line and an alert that say what to do (proposed) |
 | [0078](0078-the-authorizer-reads-a-due-policy-before-it-decides.md) | The authorizer reads a policy document that is due before it decides, at most 1.5 s, and keeps the set in force when it cannot (proposed) |
+| [0080](0080-a-start-opens-the-data-keys-of-a-sign-in.md) | A start of `serve` opens the data keys that a sign-in uses, best effort and at most 5 s, so that a sign-in right after a restart needs no key store (proposed) |
 
 ## How the records are kept
 

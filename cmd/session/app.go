@@ -109,6 +109,8 @@ type siteApp struct {
 	file   *site.File
 	signer signin.Signer
 	ident  signin.Signer
+	// sealer is the site's seal block, over its data keys (startkeys.go).
+	sealer *sealer.Sealer
 	// tokens are the token blocks of the site that hold a ring: the wrapped rings', and the anchor client assertion's when the site
 	// has one.
 	tokens []tokenv1alpha1connect.TokenServiceClient
@@ -809,6 +811,7 @@ func (a *app) assemble(ctx context.Context, sa *siteApp, doc []byte, serve bool)
 		return err
 	}
 	sa.core, sa.signer, sa.ident, sa.tokens, sa.keyRing = c, signer, identity, sg.tokens(), sg.keyRing
+	sa.sealer = sg.blocks.Sealer
 	if !serve {
 		return nil
 	}
@@ -903,6 +906,8 @@ func (a *app) run(ctx context.Context, f serveFlags) error {
 			ReadHeaderTimeout: 10 * time.Second})
 	}
 	errs := make(chan error, len(servers)+1)
+	// Before the server listens: the data keys of a sign-in, so that one works when the key store goes away after the start.
+	a.openDataKeysAtStart(ctx)
 	a.startRunners(ctx)
 	if f.checkGRPC != "" {
 		ln, err := net.Listen("tcp", f.checkGRPC)
