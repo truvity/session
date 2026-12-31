@@ -181,7 +181,7 @@ func TestSiteEraseRemovesOneSitesRecordsAndNoOtherSites(t *testing.T) {
 			t.Fatalf("%q was deleted with the site", k)
 		}
 	}
-	// Cryptographic erasure: what docs sealed no longer opens, even though a copy of it were kept; what wiki sealed still does.
+	// Cryptographic erasure: what docs sealed no longer opens with what the store holds, also when the sealed items stayed; what wiki sealed still does.
 	if st.opens(t, "docs") {
 		t.Fatal("what the erased site sealed still opens")
 	}
