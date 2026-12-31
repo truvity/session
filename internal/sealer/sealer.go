@@ -259,9 +259,9 @@ func openBare(ctx context.Context, o SiteOptions, rules seal.Rules) (*bare, erro
 func (b *bare) Stop() { b.stop() }
 
 // Erase deletes every wrap of the site's seal scope, every purpose, generation and recipient (the seal block's Erase): what the site
-// sealed, its sessions, sign-in transactions and cached tokens, no longer opens with what the store holds: a copy made before still has the wrapped data keys. It returns
-// the number of wraps deleted. Another instance that still serves the site stops opening within the cache's life (15 minutes), which
-// is why the site must not be served any more; the command that calls it refuses a site that is.
+// sealed, its sessions, sign-in transactions and cached tokens, no longer opens with what the store holds: a copy made before still
+// has the wrapped data keys. It returns the number of wraps deleted. Another instance that still serves the site stops opening within
+// the cache's life (15 minutes), which is why the site must not be served any more; the command that calls it refuses a site that is.
 func Erase(ctx context.Context, o SiteOptions) (int, error) {
 	b, err := openBare(ctx, o, EraseRules(o.Site))
 	if err != nil {
