@@ -5,6 +5,7 @@ What changed in session, newest first. What is built and what is not is in the
 
 ## Unreleased
 
+- **Fix:** of two sign-out requests for one session at the same moment, the second could be answered without the redirect to the issuer's sign-out that the first got. It now gets the same one. session's own session always ended, and nobody gained access. Requests join on one replica only, and the [design](docs/design.md#8-logout) now says what two replicas do. Not breaking: no flag, right or value changes.
 - The chart `session` has new values, all optional. Unset, it renders what it rendered before. Not breaking: no flag or right changes.
   - `audit.nats.serviceAccountToken` (`enabled`, `audience`, `expirationSeconds`): a projected ServiceAccount token as the NATS token, mounted in the server's pods only. It does not go with `tokenSecret` or `credsSecret`.
   - `networkPolicy.egress.serverRules` and `mintRules`: egress rules of one of the two, beside `rules`. `networkPolicy.egress.dnsCIDRs`: DNS egress to these addresses only.
