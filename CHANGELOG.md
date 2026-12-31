@@ -3,7 +3,7 @@
 What changed in session, newest first. What is built and what is not is in the
 [design](docs/design.md#16-status-and-next-steps).
 
-## Unreleased
+## v0.16.0
 
 - **Fix:** of two sign-out requests for one session at the same moment, the second could be answered as one without a live session: without `id_token_hint`, so that an issuer may ask the person to confirm, and on a site of several issuers that remembers no choice without the issuer's sign-out at all. It now gets the same answer as the first. session's own session always ended, and nobody gained access. Requests join on one replica only, and the [design](docs/design.md#8-logout) now says what two replicas do. Not breaking: no flag, right or value changes.
 - The chart `session` has new values, all optional. Unset, it renders what it rendered before. Not breaking: no flag or right changes.
