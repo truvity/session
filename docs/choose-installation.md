@@ -71,32 +71,7 @@ What the state rests on:
 
 ## When the store is lost
 
-The store has no backup to restore, and needs none. **Do not restore an old copy:** it brings back sessions that were signed out and signing pairs that were revoked. The way back is an empty store:
-
-- everybody signs in again;
-- `session mint` makes new signing pairs. The issuer and your apps follow them by themselves when they read `/_session/jwks`. Keycloak reads it again when it meets a new key, but not within 10 seconds of the last time: a sign-in before that is refused (502), and works after it;
-- pseudonyms in audit records are new from then on.
-
-The root and the wrapping key are not in the store, and stay as they are. Without the root no pair can be opened, and without the wrapping key no session: then empty the store too.
-
-**Do it in this order, also when session seems to work again by itself:**
-
-1. Stop every `serve` (and Lambda authorizer).
-2. Make the store empty, again if `serve` or `mint` has already run on the new one.
-3. Run `session mint` once.
-4. Start `serve`, on the same UTC day.
-
-A `serve` that keeps running when its store is replaced signs people in again after the next `mint`. But the next process that starts, at an upgrade or when a node goes, refuses with `no data key is made for a ring that is in use`. The log then also names a run of `session ring show` with `--entries unproven`: that is for other cases. After a lost store, follow the four steps.
-
-| Shape | Stop and start | An empty store |
-| --- | --- | --- |
-| Kubernetes | `replicaCount: 0` in the values and back, or `kubectl scale`; `mint` with `kubectl create job --from=cronjob/session-mint mint-now` | DynamoDB: delete the table and make it again, with the expiry on `ttl`; a table of `session-infra` has [deletion protection](install.md#what-stays-after-an-uninstall). PostgreSQL: `DROP SCHEMA atoom_store CASCADE` on the primary; `mint` makes the tables |
-| One machine | [Losing the database](one-machine.md#losing-the-database) | the same page |
-| AWS Lambda | Reserved concurrency 0 on both functions and back; `mint` where you run it | As DynamoDB above. Not tested |
-| Trial in a cluster | As Kubernetes | Delete the `postgres` pod |
-| Trial on your computer | Start it again: the memory store is lost at every stop, and it needs no `mint` | |
-
-`just test-shapes` takes the four steps for the three chart examples and signs a person in again. `just test-one-machine`, a job of CI, stops `serve`, empties the database and deletes the wrapping key (AWS KMS form): `serve` then does not start, and after `mint` it does. It signs nobody in. `just test-one-machine-systemd` signs a person in under systemd, but does not sign in again after an emptied database in that form.
+The store needs no backup, and an old copy must not be restored: stop every server, start on an empty store after one `session mint`, and everybody signs in again. The steps for each shape, and what is tested: [Back up session, and come back after a loss](how-to/backup-and-restore.md#after-a-lost-store).
 
 ## The root in OpenBao
 

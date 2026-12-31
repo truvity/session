@@ -146,6 +146,7 @@ atoom is pinned to its release 0.43.0 in `go.mod`, one version for every atoom m
 - [Design](docs/design.md): purpose, shapes, behaviour contract, flows, the use of atoom, site file, repository contents, threat model, status and open questions.
 - [Decision records](docs/decisions/README.md): one record for each subject (0017 is reserved; 0046 to 0048 have no record), with the table that maps the old numbers.
 - [Choosing an installation](docs/choose-installation.md): the store, the root key and the place, what each combination needs, how far it is tested, and what to do when the store is lost.
+- [Back up and restore](docs/how-to/backup-and-restore.md): what to keep safe, why not to restore an old store, and the way back after a lost store or root key.
 - [Installing](docs/install.md): Kubernetes with the charts in seven steps, the first start, and the alerts.
 - [Connect your proxy](docs/proxies.md): Envoy, Envoy Gateway, nginx and other proxies, and switching the policy of a live route.
 - [One machine, no cluster](docs/one-machine.md): systemd units, PostgreSQL on the same machine, nginx or Envoy in front, and which root keys work there.

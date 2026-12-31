@@ -63,7 +63,7 @@ A failed check writes no log line of its own. These steps only read.
 
 The session store failed a read, or took longer than `storeTimeout`, or a session's record does not open. Find the store type: `helm -n NAMESPACE get values RELEASE` shows `store.type`. Look at the store's health, capacity, throttling and network path. With `dynamodb`, look at the table and at the server's right to read it. With `postgres`, look at the database and its connections.
 
-A store that was only away needs no more than that. A store that was emptied, replaced or restored from a copy does not repair itself: follow [when the store is lost](../../choose-installation.md#when-the-store-is-lost).
+A store that was only away needs no more than that. A store that was emptied, replaced or restored from a copy does not repair itself: follow [when the store is lost](../backup-and-restore.md#after-a-lost-store).
 
 Up to 0.14.1, `store` also means that the key store failed (read `key_store` below), or that a data key is gone from the store (`rotate` below). Up to 0.14.1 there is no `session data-keys rotate`: for a data key that is gone, upgrade to a release that has the command, then follow [SessionDataKeyMissing](sessiondatakeymissing.md).
 

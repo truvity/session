@@ -23,6 +23,7 @@ nav:
       - Agents: agents.md
   - Operate:
       - Signing keys: key-rotation.md
+      - Back up and restore: how-to/backup-and-restore.md
       - Monitoring: monitoring.md
       - Alerts:
           - SessionDown: how-to/alerts/sessiondown.md

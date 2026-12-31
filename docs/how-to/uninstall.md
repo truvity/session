@@ -37,7 +37,7 @@ No `session` pod and no release is listed.
 
 `helm uninstall` of `session-infra` removes the roles and their associations. It **leaves everything that holds data or a key**: the table, the keys, their aliases and the PostgreSQL cluster. Installing again with the same release name and namespace takes the objects back.
 
-There is no backup. When a store is lost, everybody signs in again and `session mint` makes new pairs ([stop the servers first](../choose-installation.md#when-the-store-is-lost)). A restored copy would bring back sessions that were signed out.
+There is no backup of the store: when it is lost, everybody signs in again ([what to back up, and the way back](backup-and-restore.md)).
 
 **Argo CD** takes Helm's `helm.sh/resource-policy: keep` as "do not delete with the application" only. It would still prune an object that is no longer rendered: after a change of `store.type`, of `clusterName` or of the release name. For the PostgreSQL cluster that means its volumes. So these objects also carry `argocd.argoproj.io/sync-options: Prune=false,Delete=false`. Argo CD then shows a left object as out of sync until you remove it by hand.
 
