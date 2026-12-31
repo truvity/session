@@ -43,7 +43,7 @@ Keep this order, even if session seems to recover by itself. Otherwise the next 
 3. Run `session mint` once.
 4. Start `serve`, then the schedule. Do this on the same UTC day as step 3: a later `mint` retires that day's pairs, and a first `serve` after it refuses. If it does refuse, go back to step 2.
 
-Kubernetes, release `session` (under GitOps, set `replicaCount: 0` instead of scaling). Stop:
+Kubernetes, release `session`. Under another release name the Deployment and the CronJob are named differently: `kubectl -n session get deployment,cronjob` shows them, so put those names in the commands. Under GitOps, set `replicaCount: 0` instead of scaling. Stop:
 
 ```sh
 k() { kubectl -n session "$@"; }
@@ -66,7 +66,7 @@ k patch cronjob session-mint -p '{"spec":{"suspend":false}}'
 
 | Shape | How to stop, empty and start |
 | --- | --- |
-| DynamoDB | Delete the table and make it again: binary keys `pk` and `sk`, expiry on `ttl`. A `session-infra` table has [deletion protection](../install.md#what-stays-after-an-uninstall) |
+| DynamoDB | Delete the table and make it again, with the tool that made it: binary keys `pk` and `sk`, expiry on `ttl`. A `session-infra` table has [deletion protection](../install.md#what-stays-after-an-uninstall) |
 | PostgreSQL | On the primary: `DROP SCHEMA IF EXISTS atoom_store CASCADE`; it drops the grants too. Put your `--postgres-schema` for `atoom_store`, and the role of `serve` for `session`. A role that may create them gets the tables from `mint`. Otherwise [make them with `store-postgres schema`](../one-machine.md#postgresql-the-connection-string-and-the-tables), then `GRANT USAGE ON SCHEMA atoom_store TO session; GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA atoom_store TO session;` |
 | One machine | Make a lost [role and database](../one-machine.md#install) again. Then `systemctl stop session-mint.timer session-mint.service session.service && runuser -u postgres -- psql -d session -qc 'DROP SCHEMA IF EXISTS atoom_store CASCADE' && systemctl start session-mint.service && systemctl start session.service session-mint.timer` |
 | AWS Lambda | Reserved concurrency 0 on both functions; empty the DynamoDB table as above; run `mint` where you run it; give the concurrency back. Not tested |
