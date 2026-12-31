@@ -52,7 +52,7 @@ store:
     # set image, by digest, of the atoom version of session (go.mod). The pod runs as uid 65532; a driver that runs as
     # another user needs --allow-uid 65532 or --socket-gid in its args.
     sidecar:
-      image: ghcr.io/opwerm/atoom-store-rqlite:0.43.0@sha256:f899b81b366779b8725a2fc819e9f7438b6c40c6fae8885fa95f1daf8a93b13e
+      image: ghcr.io/opwerm/atoom-store-rqlite:0.43.1@sha256:ae807a82f7d7964f813a6e4f883ca57ccf840d10a59a33d500261bd323a767ac
 
 keys:
   rootInstallation: ""   # --root-installation, verbatim, as the root key's policy pins it
@@ -126,7 +126,7 @@ storeTimeout: ""         # --store-timeout, e.g. 1500ms; empty is the program's 
 exchangeTimeout: ""      # --exchange-timeout; empty is the program's default
 siteMaxInflight: 0       # --site-max-inflight; 0 is no cap
 
-# Unset on purpose. With an fsGroup, Kubernetes makes mounted volumes setgid, and atoom 0.43.0's file key driver refuses a
+# Unset on purpose. With an fsGroup, Kubernetes makes mounted volumes setgid, and atoom 0.43.1's file key driver refuses a
 # setgid state directory. Set it only when no key files are on a volume.
 fsGroup: null
 
