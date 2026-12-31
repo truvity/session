@@ -3,6 +3,14 @@
 What changed in session, newest first. What is built and what is not is in the
 [design](docs/design.md#16-status-and-next-steps).
 
+## Unreleased
+
+- **atoom 0.43.0.** Not breaking: no flag, right or value of the charts changes, and nothing has to be done to the data. A key driver in a sidecar should move with it: the images that the chart and the tests pin are of 0.43.0. What a deployment may notice, with a root at a key service and an `atoom-key-service` built again from this release:
+  - The driver writes, for each minute with calls, a line `calls to the key service in one minute` for each operation, and a warning when the service says `too many`.
+  - A call that runs out of time has the reason `slow`, not `store`, in the driver's log. The `reason` labels of session do not change.
+  - A failed check at the driver's start says which call failed, at which seal purpose and scope, and how the driver signed in.
+  - When the service refuses a token as unauthenticated and the token file holds another one by then, the call is sent once more.
+
 ## v0.15.1
 
 - With `--audit-nats`, an ordinary reconnect no longer loses an audit record, and refused credentials no longer end the connection for good. Not breaking: no flag, right or value changes, and an answer is still held at most 1 second for a best-effort record. Before:
