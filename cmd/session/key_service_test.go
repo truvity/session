@@ -935,7 +935,7 @@ func keyServiceRefusedDoesNotCount(t *testing.T) {
 }
 
 // mintRate is a limit of calls that the first mint of four sites meets at any time of the day: it makes 16 pairs, and 8 in the first
-// hour of a day (UTC), when the next day's are not due yet (signin.MintAhead). What one run leaves fits in the next one.
+// hour of a day (UTC), when the next day's are not due yet (signin.MintAhead).
 func mintRate() int {
 	if time.Since(time.Now().UTC().Truncate(signin.Interval)) < signin.Interval-signin.MintAhead {
 		return 6
@@ -987,8 +987,9 @@ func mintOverTheLimit(t *testing.T, sites, rate int, per time.Duration, used int
 		t.Errorf("the run without a time named did not fail (%d calls refused)", limited)
 	}
 	if err != nil {
-		// limit forgets the calls of the window: the next run of the scheduler is long after it.
-		s.service.limit(rate, per, retryAfter)
+		// limit forgets the calls of the window: the next run of the scheduler is long after it. When the first hour of the day ends
+		// between the two runs, the next one also makes the next day's pairs: 12 calls are enough for that.
+		s.service.limit(max(rate, 12), per, retryAfter)
 		s.service.forget()
 		used, program = 0, 0
 		if err := run("next"); err != nil {
