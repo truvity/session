@@ -3,7 +3,7 @@
 What changed in session, newest first. What is built and what is not is in the
 [design](docs/design.md#16-status-and-next-steps).
 
-## Unreleased
+## v0.15.3
 
 - **Fix:** a busy `serve` on a machine with many processors was stopped by the kernel at the memory limit of its container (512 MiB in the chart), because Go had no memory limit of its own. Now, when `GOMEMLIMIT` is not set, `serve` sets Go's memory limit to 75 % of the memory limit of its cgroup (version 2, else version 1; the smallest of the cgroup and its parents) and says at its start, in the line `memory limit of Go`, what holds. A `GOMEMLIMIT` of your own wins, also `off`. Without a limit of a cgroup nothing changes. Not breaking: no flag, right or value changes.
 - **Fix:** a `serve` that was restarted and then lost its key store before the first sign-in answered every sign-in with 503. Its start now also opens the data keys that a sign-in uses, so for 15 minutes after a start a sign-in needs no key store. That holds only after a start without the warning `a data key of a sign-in is not opened at the start`, not across a new UTC day or month, and never on a site with an anchor key ([the exceptions](docs/key-rotation.md#when-the-key-store-is-not-available)). When they cannot be opened, the start says so and goes on, at most 5 seconds later, and a sign-in opens them as before. For each site that people sign in at, a start makes more calls on the key: with wrapped data keys (the default) 10, or 5 where there are no data keys yet; with the data keys under the root 5, or 10 where there are none yet ([decision 0079](docs/decisions/0079-a-start-opens-the-data-keys-of-a-sign-in.md), proposed). Not breaking: no flag, right or value changes.
