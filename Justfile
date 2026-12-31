@@ -26,6 +26,9 @@ atoom_store_rqlite_image := "ghcr.io/opwerm/atoom-store-rqlite:0.43.0@sha256:f89
 atoom_key_software_image := "ghcr.io/opwerm/atoom-key-software:0.43.0@sha256:f2205cdffa1730013cce32bca7e72e8513da19ac9a1c953fd96e8a549e67cfe5"
 postgres_image := "postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325"
 atoom_store_postgres_image := "ghcr.io/opwerm/atoom-store-postgres:0.43.0@sha256:4fae0652dcc1d153e24580dac55eab718dfe7668e6305e7bbc0f6bce2369c447"
+# OpenBao and atoom's OpenBao key driver, for the root in OpenBao (test-openbao-root).
+openbao_image := "openbao/openbao:2.7.4@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908"
+atoom_key_openbao_image := "ghcr.io/opwerm/atoom-key-openbao:0.43.0@sha256:281cbf97a828bf95e2d9a48bb7e0e6580bd075de3307699fc77f35ed08cd8358"
 # The charts in a cluster (test-chart-postgres, test-chart-dynamodb): the node image that kind 0.32.0 was released with, a registry for the
 # image of the tree, the CloudNativePG operator with its manifest and the PostgreSQL it runs by default (the smaller variant), and ACK's
 # controller. The operators' versions are those of the schemas in charts/testdata/crds.
@@ -608,6 +611,14 @@ test-oidf:
 test-key-service:
     SESSION_TEST_KEY_SERVICE=required go test -count=1 -v -run '^TestSessionWithItsRootAtAKeyService$' ./cmd/session 2>&1 \
       | awk '!/^=== (RUN|PAUSE|CONT|NAME)/ && !/^PASS$/ && !/INFO / && !/^\{/' ; test "${PIPESTATUS[0]}" -eq 0
+
+# The one root in OpenBao (docs/choose-installation.md, "The root in OpenBao"): the built binary on PostgreSQL, with its data keys under the root, over atoom's
+# OpenBao key driver for `serve` and another for `mint`, against a real OpenBao. Everything runs in containers, the binary too,
+# which locks its memory. hack/openbao-root.sh makes the keys, policies and tokens. Not part of `check`: CI runs it for what it
+# tests (openbao.yaml) and it gates no merge.
+test-openbao-root:
+    OPENBAO_IMAGE="{{ openbao_image }}" KEY_OPENBAO_IMAGE="{{ atoom_key_openbao_image }}" POSTGRES_IMAGE="{{ postgres_image }}" \
+      bash hack/openbao-root.sh
 
 # The off-node proof of the tier-0 core-node shape (decision 0044): session on drivers that are processes of their own, reached over
 # UNIX sockets with --store-socket and --key-socket. A three-node rqlite cluster, atoom's store-rqlite thin main in front of one

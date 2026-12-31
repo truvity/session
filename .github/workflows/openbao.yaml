@@ -1,0 +1,43 @@
+# The one root in OpenBao (`just test-openbao-root`, docs/choose-installation.md, "The root in OpenBao"): session on PostgreSQL over atoom's OpenBao key
+# driver, against a real OpenBao. No secret and no cloud account: every key and token is made in the job and dies with it.
+#
+# Not required for a merge: it is a workflow of its own, outside the `check` job of ci.yaml, because it runs only for what it
+# tests. A required job that is skipped by a path filter would block a pull request.
+name: openbao
+
+on:
+  pull_request:
+    paths:
+      - hack/openbao-root.sh
+      - Justfile
+      - cmd/**
+      - core/**
+      - internal/**
+      - go.mod
+      - go.sum
+      - devbox.json
+      - devbox.lock
+      - .github/workflows/openbao.yaml
+  # Monday, for what changes without a commit here.
+  schedule:
+    - cron: "47 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: openbao-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  openbao:
+    name: the root in OpenBao
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: truvity/ci-actions/setup-devbox@82e404675ef3f826755e2939d1072cddcd07ed26 # v3.9.0
+      - run: devbox run -- just test-openbao-root
