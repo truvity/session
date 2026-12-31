@@ -81,19 +81,20 @@ func TestSessionWithItsRootInOpenBao(t *testing.T) {
 		res := browse(t, s.listen, host, core.PathLogin+"?return_to=%2Fapp")
 		loc, err := url.Parse(res.Header.Get("Location"))
 		if err != nil || res.StatusCode != http.StatusFound || !strings.HasPrefix(res.Header.Get("Location"), issuer.srv.URL+"/auth") {
-			t.Fatalf("login: %d %q (the issuer refused: %v)", res.StatusCode, res.Header.Get("Location"), issuer.refused())
+			t.Fatalf("login: %d %q (the issuer refused: %v)\n%s", res.StatusCode, res.Header.Get("Location"), issuer.refused(), serverSaid(t, s))
 		}
 		code, state := issuer.authorize(t, loc.Query().Get("request_uri"))
 		res = browse(t, s.listen, host, core.PathCallback+"?"+url.Values{"code": {code}, "state": {state}}.Encode(), res.Cookies()...)
 		if res.StatusCode != http.StatusFound || res.Header.Get("Location") != "/app" {
-			t.Fatalf("callback: %d %q (the issuer refused: %v)", res.StatusCode, res.Header.Get("Location"), issuer.refused())
+			t.Fatalf("callback: %d %q (the issuer refused: %v)\n%s", res.StatusCode, res.Header.Get("Location"), issuer.refused(),
+				serverSaid(t, s))
 		}
 		for _, c := range res.Cookies() {
 			if c.Name == "__Host-docs" && c.Value != "" {
 				return c
 			}
 		}
-		t.Fatalf("the callback set no session cookie: %v", res.Header.Values("Set-Cookie"))
+		t.Fatalf("the callback set no session cookie: %v\n%s", res.Header.Values("Set-Cookie"), serverSaid(t, s))
 		return nil
 	}
 	check := func(cookies ...*http.Cookie) *http.Response {
@@ -202,9 +203,12 @@ func TestSessionWithItsRootInOpenBao(t *testing.T) {
 		}
 	}
 	allowed(cookie)
+	if said := serverSaid(t, s); strings.Contains(said, dataKeyNotOpened) {
+		t.Fatalf("the server's start did not open its data keys, so a sign-in with OpenBao stopped cannot work:\n%s", said)
+	}
 	script("bao-stop")
 	allowed(cookie)
-	// This server was started again and has taken no sign-in since: its start opened what one needs (decision 0080).
+	// This server was started again and has taken no sign-in since: its start opened what one needs (decision 0079).
 	allowed(signIn())
 	t.Logf("OpenBao stopped: a session in use is still allowed, and a new sign-in goes through")
 	// A schema with no pairs yet: on the other one there is nothing left to mint today, and the run does not ask the root.
@@ -230,6 +234,22 @@ func TestSessionWithItsRootInOpenBao(t *testing.T) {
 	s.stop()
 	s = startSessionOn(t, bin, listen, onServe)
 	allowed(cookie)
+}
+
+// serverSaid are the warnings, the errors and the refused sign-in paths of the server's log, for a failure to explain itself.
+func serverSaid(t *testing.T, s *running) string {
+	t.Helper()
+	b, err := os.ReadFile(s.log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var said []string
+	for _, l := range strings.Split(string(b), "\n") {
+		if strings.Contains(l, `"level":"WARN"`) || strings.Contains(l, `"level":"ERROR"`) || strings.Contains(l, "sign-in path refused") {
+			said = append(said, l)
+		}
+	}
+	return "the server said:\n" + tail(strings.Join(said, "\n"), 4000)
 }
 
 // launched is a `serve` that may not be up yet: its admin address, its output and its end.

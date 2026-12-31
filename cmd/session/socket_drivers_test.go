@@ -259,9 +259,10 @@ func runSession(bin string, args ...string) (string, error) {
 	return string(out), err
 }
 
-// running is a `session serve` process of the binary: its addresses and its pid.
+// running is a `session serve` process of the binary: its addresses, its pid and the file of its log.
 type running struct {
 	listen, check, admin string
+	log                  string
 	pid                  int
 	stop                 func()
 }
@@ -283,6 +284,7 @@ func startSessionOn(t *testing.T, bin, listen string, flags []string) *running {
 		t.Fatal(err)
 	}
 	cmd.Stdout, cmd.Stderr = io.Discard, logFile
+	r.log = logFile.Name()
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}

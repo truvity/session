@@ -2,13 +2,17 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/truvity/session/core"
+	"github.com/truvity/session/internal/sealer"
 )
 
-// The data keys of a sign-in, opened at the start of `session serve` (decision 0080). The signing pairs are opened by the start
+// The data keys of a sign-in, opened at the start of `session serve` (decision 0079). The signing pairs are opened by the start
 // before this (startSite, decision 0070); the data keys were opened by the first request that needed one, so a server that was
 // restarted and then lost its key store could not take a sign-in.
 
@@ -30,26 +34,44 @@ func (a *app) openDataKeysAtStart(ctx context.Context) {
 
 // openDataKeys opens the data keys of a sign-in by using each once and discarding what it gives: the keys of the sign-in record and
 // of the session record, the two keyed hashes of store keys, and this month's pseudonym key of the audit records. The key of the
-// exchanged tokens is not one of them: a sign-in does not exchange. The first failure ends it, so that a store that is away is
-// asked once for a site.
+// exchanged tokens is not one of them: a sign-in does not exchange.
+//
+// The five are asked for side by side, so that each is started within the limit also when the key store is slow: the seal block goes
+// on with an open that its caller has left, and keeps what comes. A store that is away is so asked for five keys for each site. The
+// error is all the failures, each with its purpose.
 func (s *siteApp) openDataKeys(ctx context.Context) error {
 	if s.sealer == nil || !s.file.HasLoginIssuer() {
 		return nil
 	}
 	// The input is no store key and no person: nothing that is made here is kept or compared.
 	in := []byte("session start")
-	for _, p := range []string{core.PurposeSignInRecord, core.PurposeSessionRecord} {
-		if _, err := s.sealer.Seal(ctx, p, in, in); err != nil {
-			return err
-		}
-	}
-	for _, p := range []string{core.PurposeSessionKey, core.PurposeLookupKey} {
-		if _, err := s.sealer.Mac(ctx, p, in); err != nil {
-			return err
-		}
-	}
+	seal := func(p string) error { _, err := s.sealer.Seal(ctx, p, in, in); return err }
+	mac := func(p string) error { _, err := s.sealer.Mac(ctx, p, in); return err }
 	// The epoch is the UTC month as YYYYMM, as the audit emitter names it.
-	now := time.Now().UTC()
-	_, err := s.sealer.Pseudonym(ctx, "session start", in, uint32(now.Year()*100+int(now.Month()))) //nolint:gosec // G115: a year and a month
-	return err
+	pseudonym := func(string) error {
+		now := time.Now().UTC()
+		_, err := s.sealer.Pseudonym(ctx, "session start", in, uint32(now.Year()*100+int(now.Month()))) //nolint:gosec // G115: a year and a month
+		return err
+	}
+	keys := []struct {
+		purpose string
+		open    func(string) error
+	}{
+		{core.PurposeSignInRecord, seal},
+		{core.PurposeSessionRecord, seal},
+		{core.PurposeSessionKey, mac},
+		{core.PurposeLookupKey, mac},
+		{sealer.PseudonymPurpose, pseudonym},
+	}
+	errs := make([]error, len(keys))
+	var wg sync.WaitGroup
+	for i, k := range keys {
+		wg.Go(func() {
+			if err := k.open(k.purpose); err != nil {
+				errs[i] = fmt.Errorf("%s: %w", k.purpose, err)
+			}
+		})
+	}
+	wg.Wait()
+	return errors.Join(errs...)
 }
