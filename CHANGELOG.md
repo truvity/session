@@ -3,6 +3,10 @@
 What changed in session, newest first. What is built and what is not is in the
 [design](docs/design.md#16-status-and-next-steps).
 
+## Unreleased
+
+- A new test, `just test-openbao-root` (session on PostgreSQL with its one root in OpenBao's Transit engine), and its documentation ([the root in OpenBao](docs/choose-installation.md#the-root-in-openbao), not production ready). Not breaking: no program, flag or chart change.
+
 ## v0.15.2
 
 - **atoom 0.43.0.** Not breaking: no flag, right or value of the charts changes, and nothing has to be done to the data. A key driver in a sidecar should move with it: the images that the chart and the tests pin are of 0.43.0. What a deployment may notice, with a root at a key service and an `atoom-key-service` built again from this release:
