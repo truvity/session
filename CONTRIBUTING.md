@@ -42,7 +42,7 @@ A pull request that touches none of them needs no such review.
 
 | Contract | Files and paths | Why the deployment cares |
 | --- | --- | --- |
-| The site file | `internal/site/` (the schema and its strict loader), `examples/site.yaml`, [design section 10](docs/design.md#10-site-configuration) | Every deployed site file is decoded strictly: a key renamed, removed or made required stops a running site at its next start. |
+| The site file | `internal/site/` (the schema and its strict loader), `examples/site.yaml`, [settings of a site](docs/site-settings.md) (design section 10) | Every deployed site file is decoded strictly: a key renamed, removed or made required stops a running site at its next start. |
 | The start-up flags and commands | `cmd/session/main.go` (`commonFlags`, `serve`, `authorizer`, the commands in the package comment), `cmd/session/ring.go` | The deployment's charts and Lambda definitions pass these flags; a flag renamed or refused fails the start. |
 | The audit catalogue | `deploy/audit/audit-catalogue.json` and the action table it is made from, `internal/audit/table.go` (`just catalogue`, `just check-catalogue`) | The deployment signs and publishes the catalogue to the writer of each environment; a new action or field must be published before a release that emits it. |
 | The images | `.goreleaser.yaml` (the names `ghcr.io/truvity/session` and `ghcr.io/truvity/session-echo`, the base, the user, the executable paths), `.github/workflows/image.yaml` and `release.yaml` (the tags `master-<commit>` and `X.Y.Z`) | The deployment pins the images by name and digest and runs them as built. |
