@@ -51,7 +51,6 @@ import (
 	"atoom.id/transport/gen/atoom/transport/v1alpha1/transportv1alpha1connect"
 
 	"github.com/truvity/session/core"
-	"github.com/truvity/session/internal/apigateway"
 	"github.com/truvity/session/internal/atoomx"
 	"github.com/truvity/session/internal/audit"
 	"github.com/truvity/session/internal/site"
@@ -633,7 +632,7 @@ func authorizer(args []string) error {
 	// The table is the authorizer's check: with --site it refuses a request whose host is not the site's, as a deny (D2 and D8).
 	// The start may have changed a ring: its record is sent before the environment can be frozen.
 	app.finishRecords(ctx)
-	startLambda(app.finishingRecords((&apigateway.Authorizer{Core: app.table}).Handle), lambda.WithContext(ctx))
+	startLambda(app.authorizerHandler(), lambda.WithContext(ctx))
 	return nil
 }
 

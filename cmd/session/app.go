@@ -116,6 +116,8 @@ type siteApp struct {
 	keyRing *audit.KeyRing
 	// runners run beside the servers until the context ends: the policy loader's refresh, and in serve the rings' Reconcile.
 	runners []func(context.Context) error
+	// policy is the site's policy engine, nil when the site file names no policy. The authorizer reloads it when it is due.
+	policy  *policy.Engine
 	closers []func()
 }
 
@@ -142,7 +144,10 @@ func (a *app) close() {
 // authorizer tries to open the pairs that sign now, best effort (decision 0075).
 func build(ctx context.Context, f serveFlags, serve bool) (*app, error) {
 	// A Lambda execution environment is frozen between requests, and its monotonic clock does not count that time: what the seal and
-	// token blocks keep for a time is timed by the wall clock (decision 0075).
+	// token blocks keep for a time is timed by the wall clock (decision 0075). Since atoom 0.43.0 the blocks count that time
+	// themselves for their opened keys and pairs, but not for every limit: the seal block repeats its notice of an untrusted item
+	// (internal/sealer/clock_test.go holds this), the token block ends the wait before a next try, and session's own limit of the
+	// lines of sealFacts, by the monotonic clock of a time.Now.
 	if f.harden.Place.Lambda() && f.clock == nil {
 		f.clock = wallClock
 	}
@@ -755,12 +760,13 @@ func (a *app) assemble(ctx context.Context, sa *siteApp, doc []byte, serve bool)
 	bundle := ""
 	if sf.Policy != nil {
 		bundle = sf.Policy.Document
-		eng, err := policy.Start(ctx, policy.Options{Source: a.src.Source, Name: sf.Policy.Document})
+		eng, err := policy.Start(ctx, policy.Options{Source: a.src.Source, Name: sf.Policy.Document, Now: a.f.clock})
 		if err != nil {
 			return fmt.Errorf("policy document: %w", err)
 		}
 		slog.Info("policy document", "site", sa.name, "digest", eng.Digest())
 		sa.runners = append(sa.runners, eng.Run)
+		sa.policy = eng
 		pol = eng
 	}
 	sg, err := a.openSigning(ctx, sa, bundle)

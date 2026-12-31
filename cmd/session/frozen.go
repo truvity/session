@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"log/slog"
 	"time"
+
+	"github.com/truvity/session/internal/apigateway"
 )
 
 // What a process that may be frozen after its answer does differently (decision 0075).
@@ -51,6 +53,41 @@ func (a *app) openPairsAtStart(ctx context.Context) {
 				"site", s.name, "error", err.Error())
 		}
 	}
+}
+
+// policyLimit bounds what a check waits for a policy document that is due, all sites together: what a call of the store may take
+// (--store-timeout's default). A test shortens it.
+var policyLimit = 1500 * time.Millisecond
+
+// reloadPolicies reads the policy documents that are due again before a check decides: the timer of the engine's Run does not
+// advance while the function is frozen. A document that cannot be read in policyLimit leaves the set in force, as a failed read
+// always does.
+func (a *app) reloadPolicies(ctx context.Context) {
+	end := time.Now().Add(policyLimit)
+	if d, ok := ctx.Deadline(); ok && d.Add(-recordsMargin).Before(end) {
+		end = d.Add(-recordsMargin)
+	}
+	ctx, cancel := context.WithDeadline(ctx, end)
+	defer cancel()
+	for _, s := range a.sites {
+		if s.policy != nil {
+			s.policy.ReloadIfDue(ctx)
+		}
+	}
+}
+
+// reloadingPolicies is handle with reloadPolicies before it.
+func (a *app) reloadingPolicies(handle func(context.Context, json.RawMessage) (any, error)) func(context.Context, json.RawMessage) (any, error) {
+	return func(ctx context.Context, event json.RawMessage) (any, error) {
+		a.reloadPolicies(ctx)
+		return handle(ctx, event)
+	}
+}
+
+// authorizerHandler is the handler of the authorizer function: the policy documents that are due are read, the check decides, and
+// the audit records of the rings' changes are sent before the answer.
+func (a *app) authorizerHandler() func(context.Context, json.RawMessage) (any, error) {
+	return a.finishingRecords(a.reloadingPolicies((&apigateway.Authorizer{Core: a.table}).Handle))
 }
 
 // wallClock is time.Now without its monotonic reading, which does not count the time a process stood still.
