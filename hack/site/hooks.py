@@ -7,8 +7,6 @@
   record) goes to that file on GitHub, and a link to a file that does not exist fails the strict build.
 - The decision records are pages only when the setting `extra.decision_pages` is on. While it is off, the menu links to GitHub.
 - Every page has its first heading as its title and a description.
-- The word atoom on the start page becomes a link only when the setting `extra.atoom_link` is on. While it is off, the build fails
-  on any link to that site.
 - The build fails when the HTML of a page or a stylesheet would load something from another host. Scripts and the inside of an SVG
   are not looked at.
 """
@@ -19,7 +17,6 @@ import re
 from datetime import date
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from mkdocs.exceptions import PluginError
 from mkdocs.structure.files import File
@@ -36,7 +33,6 @@ MERMAID = {"mermaid.min.js": "assets/mermaid.min.js", "mermaid.LICENSE.txt": "as
 # A code span (group 1), which is left as it is, or the target and the anchor of a link (groups 2 and 3).
 LINK = re.compile(r"(`+)(?!`).*?(?<!`)\1(?!`)|\]\(([^)\s#]+)(#[^)\s]*)?\)")
 FENCE = re.compile(r"^\s*(```+|~~~+)")
-ATOOM = re.compile(r"<!-- atoom-link -->(.*?)<!-- /atoom-link -->")
 # What stands between these reads on GitHub as it is. The site puts the newest release of CHANGELOG.md there.
 NEWEST = re.compile(r"<!-- newest-release -->(.*?)<!-- /newest-release -->")
 # A release's heading in CHANGELOG.md. Not every one has a date.
@@ -115,11 +111,6 @@ def on_files(files, config):
 def on_page_markdown(markdown, page, config, files):
     uri = page.file.src_uri
     if uri == "README.md":
-        markdown, places = ATOOM.subn(
-            lambda m: f"[{m[1]}]({config.extra['atoom_url']})" if atoom_link(config) else m[1], markdown
-        )
-        if places != 1:
-            log.warning("docs/README.md has %d places for the link to atoom, want 1", places)
         markdown, places = NEWEST.subn(lambda m: newest_release(config), markdown)
         if places != 1:
             log.warning("docs/README.md has %d places for the newest release, want 1", places)
@@ -129,10 +120,6 @@ def on_page_markdown(markdown, page, config, files):
     page.meta.setdefault("title", first_heading(markdown) or page.title)
     page.meta.setdefault("description", config.extra["descriptions"].get(uri) or describe(markdown, uri, page.meta["title"]))
     return fix_links(markdown, uri, config, files)
-
-
-def atoom_link(config):
-    return str(config.extra["atoom_link"]).lower() == "true"
 
 
 # Links
@@ -208,7 +195,7 @@ def describe(markdown, uri, title):
     return title
 
 
-# The built site: nothing from another host, and no link that the setting has switched off
+# The built site loads nothing from another host
 
 LOADING_RELS = {"stylesheet", "icon", "preload", "modulepreload", "prefetch", "preconnect", "dns-prefetch", "manifest"}
 ELSEWHERE = re.compile(r"^\s*(https?:)?//", re.I)
@@ -216,19 +203,17 @@ CSS_ELSEWHERE = re.compile(r"(@import\s*|url\()\s*[\"']?\s*(https?:)?//[^\"')]+"
 
 
 class Page(HTMLParser):
-    """What a page makes the browser fetch from another host, and what it links to."""
+    """What a page makes the browser fetch from another host."""
 
     def __init__(self, html):
         super().__init__()
         self.loads = []
-        self.links = []
         self.in_style = False
         self.feed(html)
 
     def handle_starttag(self, tag, attrs):
         attrs = {k: v or "" for k, v in attrs}
         self.in_style = tag == "style"
-        self.links += [attrs[a] for a in ("href", "xlink:href", "action") if a in attrs]
         urls = [attrs.get(a, "") for a in ("src", "poster")] + attrs.get("srcset", "").split(",")
         if tag == "link" and LOADING_RELS & set(attrs.get("rel", "").lower().split()):
             urls.append(attrs.get("href", ""))
@@ -249,18 +234,13 @@ class Page(HTMLParser):
 
 
 def on_post_build(config):
-    atoom = urlsplit(config.extra["atoom_url"]).hostname
-    loads, links = [], []
+    loads = []
     for file in sorted(Path(config.site_dir).rglob("*")):
         name = file.relative_to(config.site_dir)
         if file.suffix == ".html":
             page = Page(file.read_text(encoding="utf-8"))
             loads += [f"{name}: {url}" for url in page.loads]
-            hosts = [(url, (urlsplit(url.strip()).hostname or "").lower()) for url in page.links]
-            links += [f"{name}: {url}" for url, host in hosts if host == atoom or host.endswith("." + atoom)]
         elif file.suffix == ".css":
             loads += [f"{name}: {m[0]}" for m in CSS_ELSEWHERE.finditer(file.read_text(encoding="utf-8"))]
     if loads:
         raise PluginError("the site would load from another host:\n  " + "\n  ".join(loads))
-    if links and not atoom_link(config):
-        raise PluginError(f"the setting atoom_link is off, and the site links to {atoom}:\n  " + "\n  ".join(links))
