@@ -2,7 +2,7 @@
 
 `session` signs people in to the websites behind your gateway, at the OpenID Connect issuer you already have, and keeps their tokens on the server. The gateway asks `session` about each request: may this pass? It can take the place of oauth2-proxy. It has a generator for moving from the OIDC filter of Envoy Gateway; it has not been run with Envoy Gateway.
 
-**State: released, and early.** <!-- newest-release -->The newest [release](https://github.com/truvity/session/releases)<!-- /newest-release --> is below 1.0: a new minor version can break an installation. The [changelog](../CHANGELOG.md) says what to change. The tests use emulators of AWS, and none runs against AWS itself.
+**State: released, and early.** <!-- newest-release -->The newest [release](https://github.com/truvity/session/releases)<!-- /newest-release --> is below 1.0: a new minor version can break an installation. The [changelog](../CHANGELOG.md) says what to change. The tests use emulators of AWS, and none runs against AWS itself. Truvity runs `session` on AWS, with DynamoDB and AWS KMS.
 
 <div class="grid cards" markdown>
 
