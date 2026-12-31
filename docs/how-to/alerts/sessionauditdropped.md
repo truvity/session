@@ -107,4 +107,17 @@ Sign in once, and see the record arrive at the writer. The counter must stop ris
 - Note the time span of the outage. The records of that span, except sign-ins, are missing for good.
 - Tell the people who own the audit log. They may need to reconstruct from the issuer's log and the proxy's access log.
 
+## How the connection to NATS behaves
+
+Background for `--audit-nats`. You do not need it for the steps.
+
+**The connection ends regularly**: a NATS server closes it when the token that opened it expires.
+
+- session waits at most 0.2 seconds before the first attempt to connect again (longer when the connection had lasted under 10 seconds), and then at growing and random distances of at most 4 seconds. The time away is that wait and the time to connect.
+- It reads the credentials' file at each attempt, and never gives up, also when the server refuses the credentials.
+- A record that was on its way when the connection ended is sent again with the same message id: a stream keeps one of the two when the second comes within its duplicate window, and after that the writer drops the second by its id. So a reconnect that fits in the second of a best-effort record loses nothing.
+- When the connection is away for longer, a best-effort record is counted as lost after its second, and a sign-in is refused with 503 after its 10 seconds. **Both records may still arrive**, because session keeps in memory what it has published until the connection is back or the process ends. So the count of lost records is an upper limit, and the log can hold a successful sign-in that the person was refused. That memory is at most 8 MB; beyond it a record fails at once and is gone.
+- Before the first connection of a process nothing is published: a record waits for the connection, a best-effort one for its second, and so does the answer to its check.
+- What is on the way to a server that died without closing the connection is noticed only by the pings of the connection, after minutes.
+
 Sources: [the rule](../../../charts/session/templates/prometheusrule.yaml), [the design of audit](../../design.md#audit), [the emitter](../../../internal/audit/audit.go).

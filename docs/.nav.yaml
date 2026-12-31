@@ -15,7 +15,9 @@ nav:
       - Try it: how-to/trial.md
       - Uninstall: how-to/uninstall.md
   - Configure:
-      - Sites: sites.md
+      - Sites:
+          - Settings of a site: site-settings.md
+          - Add, move, remove: sites.md
       - Policy: policy.md
       - Apps: apps.md
       - Agents: agents.md

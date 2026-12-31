@@ -12,7 +12,7 @@ It reads the `SecurityPolicy` and the `HTTPRoute` it protects (any number of fil
 
 | File | What it is |
 | --- | --- |
-| `site.yaml` | The site file ([design section 10](design.md#10-site-configuration)). It passes `session check`, which the generator runs on it before it writes it |
+| `site.yaml` | The site file ([settings of a site](site-settings.md)). It passes `session check`, which the generator runs on it before it writes it |
 | `extauth-securitypolicy.yaml` | The `SecurityPolicy` of the same name and targets, with `extAuth` in place of `oidc` and `jwt`, and `headersToExtAuth` |
 | `session-routes.yaml` | The `HTTPRoute` of `/_session/`, and of the protected resource metadata when a route takes a bearer. No `SecurityPolicy` goes on it |
 | `client-registration.txt` | What to ask of the issuer's administrator, for each issuer: the redirect URI, the post-logout redirect URI, the back-channel logout URI, the JWKS URL, `private_key_jwt` |

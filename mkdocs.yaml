@@ -98,10 +98,11 @@ extra:
     proxies.md: Connect Envoy, Envoy Gateway or nginx to session, what does not work, and how to change the check of a live route.
     how-to/trial.md: Try session without a cloud key, with the sign-in stack, a run on your computer or a trial in a cluster.
     how-to/uninstall.md: Remove session, what stays after an uninstall, and how to remove the data and keys for good.
-    explanation/how-it-is-tested.md: What the tests of a session installation run, and what they do not prove.
+    explanation/how-it-is-tested.md: The conformance suite of session and the tests of an installation, what they run and what they do not prove.
     lambda.md: The packaging of session for AWS Lambda behind an API Gateway, its settings, and what is not proven there yet.
     one-machine.md: session as a systemd service on one Linux machine, with PostgreSQL on the same machine and nginx or Envoy in front.
     sites.md: How one installation of session serves several sites, and how a site is added, moved and offboarded.
+    site-settings.md: Every setting of a site file of session, with its issuers, lifetimes, policy, route table and callers without a browser.
     policy.md: Who may reach a route, decided by a Cedar policy, what a decision reads and how the policy document is loaded.
     apps.md: What an app behind session gets, what its front end calls, and how its back end verifies the signed identity header.
     agents.md: How AI agents, MCP clients and robots call a site behind session with an access token of your issuer.

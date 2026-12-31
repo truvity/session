@@ -27,7 +27,7 @@ The charts are published with each release. The tests run them in a small cluste
 
 ## What an installation needs
 
-Every shape needs a [site file](#write-the-site-file), a [client at an issuer](#register-the-client-at-the-issuer), one store, a root key and a wrapping key, an audit transport with a writer, and a [proxy](proxies.md). The issuer must accept a client with a key (`private_key_jwt`); session is tested with Keycloak. Other shapes: [One machine](one-machine.md), [AWS Lambda](lambda.md).
+Every shape needs a [site file](#write-the-site-file), a [client at an issuer](#register-the-client-at-the-issuer), one store, a root key and a wrapping key, an audit transport with a writer, and a [proxy](proxies.md). The issuer must accept a client with a key (`private_key_jwt`). Tested with Keycloak 26.8 and sluis version 1 ([what each test covers](explanation/how-it-is-tested.md)). Other shapes: [One machine](one-machine.md), [AWS Lambda](lambda.md).
 
 ## Kubernetes with the charts: what must exist first
 
@@ -73,7 +73,7 @@ Result: a version number and two names, written down.
 
 ### Write the site file
 
-Copy the text under `config.documents.site` from the [settings file](#kubernetes-with-the-chart) below into `site.yaml`. Set your host, your issuer and your client id. Set `site:` in the site file to your installation name: with one site, the chart `session` looks for the keys under that name (`alias/session/<site>/root` and `/wrapping`). All settings are in [design, section 10](design.md#10-site-configuration), with a full [example](../examples/site.yaml). Then check the file with the program in the image:
+Copy the text under `config.documents.site` from the [settings file](#kubernetes-with-the-chart) below into `site.yaml`. Set your host, your issuer and your client id. Set `site:` in the site file to your installation name: with one site, the chart `session` looks for the keys under that name (`alias/session/<site>/root` and `/wrapping`). All settings are in [Settings of a site](site-settings.md), with a full [example](../examples/site.yaml). Then check the file with the program in the image:
 
 ```sh
 docker run --rm -v "$PWD:/site:ro" ghcr.io/truvity/session:X.Y.Z check --site /site/site.yaml
