@@ -357,7 +357,7 @@ When the service is back, the drivers listen within 10 seconds and `serve` answe
 
 ### An outage while it runs
 
-What is open in memory stays for up to 15 minutes. A sign-in that needs a key that is not in memory answers 503 at once (for 15 minutes after a start of `serve` there is none, except as [key-rotation.md](key-rotation.md#when-the-key-store-is-not-available) lists), and within 15 minutes signed-in people get 503 too ([key-rotation.md](key-rotation.md#when-the-key-store-is-not-available)). Everything recovers by itself when the service is back, and nothing has to be restarted. The log and the counters say `key_store`. A `mint` that fails is in a restart loop, not in the state `failed`: watch the age of the last successful mint, not only failed units.
+What is open in memory stays for up to 15 minutes. A sign-in that needs a key that is not in memory answers 503 at once. For 15 minutes after a start of `serve` there is none, but only after a start without the warning `a data key of a sign-in is not opened at the start`, not across a new UTC day or month, and never on a site with an anchor key ([the exceptions](key-rotation.md#when-the-key-store-is-not-available)). Within 15 minutes signed-in people get 503 too ([key-rotation.md](key-rotation.md#when-the-key-store-is-not-available)). Everything recovers by itself when the service is back, and nothing has to be restarted. The log and the counters say `key_store`. A `mint` that fails is in a restart loop, not in the state `failed`: watch the age of the last successful mint, not only failed units.
 
 ### A thief of the disk, while the token is a plain file
 

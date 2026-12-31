@@ -13,7 +13,7 @@ import (
 	"github.com/truvity/session/core"
 )
 
-// Decision 0080: `session serve` opens at its start what a sign-in opens, so that a server that was restarted and then lost its key
+// Decision 0079: `session serve` opens at its start what a sign-in opens, so that a server that was restarted and then lost its key
 // store still takes a sign-in. The production wiring of serve runs over the KMS double, with a fault in front of it.
 
 // switchedStore is the key store of a test: it notes the calls, and fails or holds all of them when told to.
@@ -21,14 +21,22 @@ type switchedStore struct {
 	mu    sync.Mutex
 	away  bool
 	hang  bool
+	slow  time.Duration // what each call takes before it answers
 	calls []string
 }
 
 func (s *switchedStore) fault(ctx context.Context, op string) error {
 	s.mu.Lock()
 	s.calls = append(s.calls, op)
-	away, hang := s.away, s.hang
+	away, hang, slow := s.away, s.hang, s.slow
 	s.mu.Unlock()
+	if slow > 0 {
+		select {
+		case <-time.After(slow):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	if hang {
 		<-ctx.Done()
 		return ctx.Err()
@@ -43,6 +51,12 @@ func (s *switchedStore) set(away, hang bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.away, s.hang = away, hang
+}
+
+func (s *switchedStore) setSlow(d time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.slow = d
 }
 
 // take is the calls since the last take.
@@ -173,9 +187,36 @@ func TestAStartThatCannotOpenTheDataKeys(t *testing.T) {
 				}
 				s.store.set(false, false)
 				if got := s.signIn(t); got != http.StatusFound {
-					t.Errorf("a sign-in with the store back answered %d", got)
+					t.Errorf("a sign-in with the store back answered %d\n%s", got, logs.String())
 				}
 			})
 		}
+	}
+}
+
+// A key store that is slow and then away: the start still opens all the data keys within its 5 seconds, because it asks for them side
+// by side. The stand has no data keys yet, so this is the start with the most calls.
+func TestASignInAfterASlowKeyStoreIsGone(t *testing.T) {
+	for _, shape := range dataKeyShapes {
+		t.Run(shape.name, func(t *testing.T) {
+			s := newSignInStand(t, shape.underRoot)
+			prev := buildApp
+			t.Cleanup(func() { buildApp = prev })
+			// Slow from here on: what the start does before the data keys is not what is tested.
+			buildApp = func(ctx context.Context, f serveFlags, serve bool) (*app, error) {
+				a, err := build(ctx, f, serve)
+				s.store.take()
+				s.store.setSlow(1100 * time.Millisecond)
+				return a, err
+			}
+			logs := &lockedBuffer{}
+			startServe(t, s.admin, logs, s.args)
+			t.Logf("calls of the start for the data keys: %v", s.store.take())
+			s.store.set(true, false)
+			s.store.setSlow(0)
+			if got := s.signIn(t); got != http.StatusFound {
+				t.Fatalf("a sign-in with the store away answered %d\n%s", got, logs.String())
+			}
+		})
 	}
 }
