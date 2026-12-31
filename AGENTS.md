@@ -16,7 +16,7 @@ The working rules of this repository, for AI agents. People follow the same rule
 
 Some files are a contract with the deployments that run session: the deployment's charts, flags, keys and pins follow them. A pull request that changes one of them needs a review by the deployment's maintainers before it merges, and its body says what the deployment must change (a flag to add or rename, a key to make, a site file to rewrite, a pin to move). Everything else needs no such review.
 
-- The site file: its schema and loader, `internal/site/`, and `examples/site.yaml`, design section 10.
+- The site file: its schema and loader, `internal/site/`, and `examples/site.yaml`, docs/site-settings.md.
 - The start-up flags and commands: `cmd/session/main.go` (`commonFlags`, `serve`, `authorizer`) and `cmd/session/ring.go`.
 - The audit catalogue: `deploy/audit/audit-catalogue.json` and the action table it is made from, `internal/audit/table.go`.
 - The images: `.goreleaser.yaml` (names `ghcr.io/truvity/session` and `ghcr.io/truvity/session-echo`, base, user, executable paths) and `.github/workflows/image.yaml` and `release.yaml` (tags `master-<commit>` and `X.Y.Z`).
