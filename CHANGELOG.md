@@ -11,6 +11,7 @@ What changed in session, newest first. What is built and what is not is in the
   - `mint.backoffLimit` (3), `mint.timeZone` (none) and `mint.startingDeadlineSeconds` (1800).
   - `podDisruptionBudget.maxUnavailable`, in place of `minAvailable`; the chart refuses both. The default of `minAvailable` is now empty, which is 1.
   - `commonLabels`: further labels of every object and pod, in no selector.
+- A new page: [Move an installation from your own manifests to the chart](docs/how-to/move-to-the-chart.md), side by side, without signing people out. It is not tried against a real installation ([decision 0080](docs/decisions/0080-an-installation-moves-to-the-chart-side-by-side.md), proposed).
 
 ## v0.15.3
 
