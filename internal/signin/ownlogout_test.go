@@ -278,6 +278,21 @@ func TestAPersonsLogoutsAtOnceAreOne(t *testing.T) {
 	s.once(t)
 }
 
+// A request that is in before another one's work starts, and reads the session after that work deleted it, joins the work too.
+func TestAPersonsLogoutThatReadsAfterTheDeleteJoins(t *testing.T) {
+	s := newOwnSite(t)
+	reading, release := make(chan struct{}), make(chan struct{})
+	hold := func() { close(reading); <-release }
+	s.mem.BeforeGet.Store(&hold)
+	late := make(chan *httptest.ResponseRecorder)
+	go func() { late <- s.post(context.Background(), s.id) }()
+	<-reading
+	signedOut(t, s.post(context.Background(), s.id))
+	close(release)
+	signedOut(t, <-late)
+	s.once(t)
+}
+
 // A person who signs in again while the old logout goes on stays signed in.
 func TestAPersonWhoSignsInAgainDuringALogoutStaysSignedIn(t *testing.T) {
 	s := newOwnSite(t)
