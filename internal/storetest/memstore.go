@@ -47,6 +47,8 @@ type Store struct {
 	HoldWrites atomic.Pointer[chan struct{}]
 	// BeforeGet, when set, is called by the next Get, once, before it reads.
 	BeforeGet atomic.Pointer[func()]
+	// BeforeTransact, when set, is called by the next Transact, once, before it writes.
+	BeforeTransact atomic.Pointer[func()]
 
 	fail *failure // FailTransactOnce's pending failure, under mu
 }
@@ -261,6 +263,9 @@ func (s *Store) Query(ctx context.Context, req *connect.Request[storev1.QueryReq
 // Transact is the driver's Transact, behind the faults of writes.
 func (s *Store) Transact(ctx context.Context, req *connect.Request[storev1.TransactRequest]) (*connect.Response[storev1.TransactResponse], error) {
 	s.Transacts.Add(1)
+	if hook := s.BeforeTransact.Swap(nil); hook != nil {
+		(*hook)()
+	}
 	if err := s.gate(ctx); err != nil {
 		return nil, err
 	}
