@@ -26,6 +26,10 @@ In place of the chart's name in object names and labels; at most 40 characters a
 
 The name of the objects, at most 40 characters are used; empty is the release name, followed by the chart's name if it does not hold it.
 
+<a id="session.commonLabels"></a>[**`commonLabels`**](#session.commonLabels) · map · default `{}`
+
+Further labels of every object of the chart and of its pods, e.g. `{app.kubernetes.io/part-of: web}`. No selector uses them. The labels that the chart sets itself (app.kubernetes.io/name, instance, component, version and managed-by, and helm.sh/chart) are refused. A label of podLabels, or of the PodMonitor or the rules, wins over one of these.
+
 <a id="session.replicaCount"></a>[**`replicaCount`**](#session.replicaCount) · integer · default `2`
 
 The pods of `serve`.
@@ -284,6 +288,20 @@ nats | sqs | socket | stdout (stdout reaches no audit writer: development only).
 
 `{name: ..., key: ...}`: the CA of the NATS server, PEM (`--audit-nats-tls-ca`).
 
+<a id="session.audit.nats.serviceAccountToken"></a>[**`audit.nats.serviceAccountToken`**](#session.audit.nats.serviceAccountToken) (group): A token of the server's ServiceAccount, projected by Kubernetes, as the token for NATS, in place of tokenSecret and credsSecret (`--audit-nats-token-file`; the program reads the file at every connect). Your NATS server must accept it. Only the server's pods mount it, not the minter's.
+
+<a id="session.audit.nats.serviceAccountToken.enabled"></a>[**`audit.nats.serviceAccountToken.enabled`**](#session.audit.nats.serviceAccountToken.enabled) · boolean · default `false`
+
+Mount the token and pass its file to `serve`.
+
+<a id="session.audit.nats.serviceAccountToken.audience"></a>[**`audit.nats.serviceAccountToken.audience`**](#session.audit.nats.serviceAccountToken.audience) · string · default `""`
+
+The audience that your NATS server expects. Required when enabled.
+
+<a id="session.audit.nats.serviceAccountToken.expirationSeconds"></a>[**`audit.nats.serviceAccountToken.expirationSeconds`**](#session.audit.nats.serviceAccountToken.expirationSeconds) · integer · default `3600`
+
+The lifetime of the token that Kubernetes is asked for; at least 600.
+
 <a id="session.audit.sqs.queueUrl"></a>[**`audit.sqs.queueUrl`**](#session.audit.sqs.queueUrl) · string · default `""`
 
 `--audit-sqs`, the URL of the FIFO queue.
@@ -357,6 +375,18 @@ The schedule of the CronJob that runs `session mint`.
 <a id="session.mint.firstRun"></a>[**`mint.firstRun`**](#session.mint.firstRun) · boolean · default `true`
 
 A Job at install, and again when the pods' spec or the documents change.
+
+<a id="session.mint.backoffLimit"></a>[**`mint.backoffLimit`**](#session.mint.backoffLimit) · integer · default `3`
+
+Further attempts of a Job of the CronJob; 0 is one attempt for each scheduled time. The first Job has 6.
+
+<a id="session.mint.timeZone"></a>[**`mint.timeZone`**](#session.mint.timeZone) · string · default `""`
+
+The time zone of schedule, e.g. Etc/UTC; empty is the one of the cluster's controller manager.
+
+<a id="session.mint.startingDeadlineSeconds"></a>[**`mint.startingDeadlineSeconds`**](#session.mint.startingDeadlineSeconds) · integer · default `1800`
+
+A run that could not start this long after its time is skipped; at least 10.
 
 <a id="session.mint.serviceAccount"></a>[**`mint.serviceAccount`**](#session.mint.serviceAccount) (group): The minter's identity: may only make pairs under the root.
 
@@ -480,7 +510,19 @@ DNS plus `rules`; you list the store, the key service, the issuers and audit.
 
 <a id="session.networkPolicy.egress.rules"></a>[**`networkPolicy.egress.rules`**](#session.networkPolicy.egress.rules) · list · default `[]`
 
-NetworkPolicy egress rules.
+NetworkPolicy egress rules, of the server's policy and of the minter's.
+
+<a id="session.networkPolicy.egress.serverRules"></a>[**`networkPolicy.egress.serverRules`**](#session.networkPolicy.egress.serverRules) · list · default `[]`
+
+Further egress rules of the server only, e.g. to the issuer and to NATS.
+
+<a id="session.networkPolicy.egress.mintRules"></a>[**`networkPolicy.egress.mintRules`**](#session.networkPolicy.egress.mintRules) · list · default `[]`
+
+Further egress rules of the minter only.
+
+<a id="session.networkPolicy.egress.dnsCIDRs"></a>[**`networkPolicy.egress.dnsCIDRs`**](#session.networkPolicy.egress.dnsCIDRs) · list · default `[]`
+
+The addresses that DNS may be asked at, e.g. ["10.0.0.10/32"]; empty is port 53 anywhere. Some network plugins see the address of the DNS pods and not of their Service: list what yours sees.
 
 ### session: monitoring
 
@@ -536,9 +578,13 @@ SessionItemsSkipped: how many skipped ring entries of a site are expected. 0 for
 
 For the server's pods; made only with replicaCount above 1.
 
-<a id="session.podDisruptionBudget.minAvailable"></a>[**`podDisruptionBudget.minAvailable`**](#session.podDisruptionBudget.minAvailable) · integer or string · default `1`
+<a id="session.podDisruptionBudget.minAvailable"></a>[**`podDisruptionBudget.minAvailable`**](#session.podDisruptionBudget.minAvailable) · integer or string or null · default `null`
 
-Its minAvailable.
+Its minAvailable, a number or a percentage; with maxUnavailable empty too, it is 1.
+
+<a id="session.podDisruptionBudget.maxUnavailable"></a>[**`podDisruptionBudget.maxUnavailable`**](#session.podDisruptionBudget.maxUnavailable) · integer or string or null · default `null`
+
+Its maxUnavailable, in place of minAvailable; set only one of the two.
 
 ## The chart session-infra
 

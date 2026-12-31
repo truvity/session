@@ -15,17 +15,23 @@ metadata:
   labels: {{- include "session.labels" . | nindent 4 }}
 spec:
   schedule: {{ .Values.mint.schedule | quote }}
+  {{- with .Values.mint.timeZone }}
+  timeZone: {{ . | quote }}
+  {{- end }}
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
-  startingDeadlineSeconds: 1800
+  startingDeadlineSeconds: {{ int .Values.mint.startingDeadlineSeconds }}
   jobTemplate:
     metadata:
       labels:
         {{- include "session.selector" . | nindent 8 }}
         app.kubernetes.io/component: mint
+        {{- with .Values.commonLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
     # A few attempts: a driver sidecar may not listen yet when the first one asks. After them, the next hour is the retry.
-    spec: {{- include "session.mintJobSpec" (dict "root" . "backoff" 3) | nindent 6 }}
+    spec: {{- include "session.mintJobSpec" (dict "root" . "backoff" (int .Values.mint.backoffLimit)) | nindent 6 }}
 {{- if .Values.mint.firstRun }}
 {{- $spec := include "session.mintJobSpec" (dict "root" . "backoff" 6) }}
 ---

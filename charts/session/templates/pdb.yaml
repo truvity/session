@@ -5,7 +5,13 @@ metadata:
   name: {{ include "session.fullname" . }}
   labels: {{- include "session.labels" . | nindent 4 }}
 spec:
-  minAvailable: {{ .Values.podDisruptionBudget.minAvailable }}
+  {{- with .Values.podDisruptionBudget }}
+  {{- if not (kindIs "invalid" .maxUnavailable) }}
+  maxUnavailable: {{ .maxUnavailable }}
+  {{- else }}
+  minAvailable: {{ if kindIs "invalid" .minAvailable }}1{{ else }}{{ .minAvailable }}{{ end }}
+  {{- end }}
+  {{- end }}
   selector:
     matchLabels:
       {{- include "session.selector" . | nindent 6 }}
