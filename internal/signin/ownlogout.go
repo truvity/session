@@ -50,10 +50,8 @@ func (h *Handler) endSession(ctx context.Context, id string) (*core.Session, int
 
 	if run == nil {
 		s, err := h.core.Load(ctx, id)
-		if errors.Is(err, core.ErrNotFound) {
-			return nil, http.StatusOK
-		}
-		if err != nil {
+		gone := errors.Is(err, core.ErrNotFound)
+		if err != nil && !gone {
 			reason := core.FailedStore(err)
 			if core.CallerGone(ctx, err) {
 				reason = "caller_gone"
@@ -63,7 +61,12 @@ func (h *Handler) endSession(ctx context.Context, id string) (*core.Session, int
 			return nil, http.StatusServiceUnavailable
 		}
 		l.mu.Lock()
+		// The run of another request may have deleted the session before this one read it: this one joins that run too.
 		if run = o.run; run == nil {
+			if gone {
+				l.mu.Unlock()
+				return nil, http.StatusOK
+			}
 			if l.owning >= maxLogouts {
 				l.mu.Unlock()
 				h.core.Metrics().CountLogoutUnfinished()
