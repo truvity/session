@@ -23,7 +23,7 @@ Sessions, signing pairs and data keys are in the store and under the keys, not i
 - The objects have new names. What names them (a gateway's backend, a dashboard, an alert, a policy outside the manifests) follows.
 - An operator whose own selectors are only the name label sets `nameOverride`, and keeps it.
 - Going back is possible until the old objects are removed.
-- The procedure is not tried against a real installation.
+- The procedure is tried on a test cluster, not on a real installation. The page says what was not tried.
 
 ## Roads not taken
 

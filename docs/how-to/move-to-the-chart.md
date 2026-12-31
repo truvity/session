@@ -2,7 +2,7 @@
 
 At the end, the pods of the chart `session` serve your sites, your own manifests are gone, and the people who were signed in still are. The chart is installed beside what runs, under another release name. Both use the same store and the same keys. Traffic moves in one step, and you can move it back.
 
-**Not tried.** Nobody has run this procedure against a real installation. It rests on reading the code and on the chart's render tests. Try it on a test installation first.
+**Tried once, on a test cluster only.** On a one-node [kind](https://kind.sigs.k8s.io) cluster, with Envoy in front, the gRPC check and the way of the Service's selector, about 8,600 requests of a signed-in session were sent during the install, the move, going back, the second move and the removal. All were answered, and the sessions stayed. **Not tried:** DynamoDB and KMS of AWS, ServiceAccounts bound to a cloud identity, a gateway controller, the way of the gateway's backend, several nodes, a GitOps tool, a real audit queue or stream. Nobody has moved a real installation yet, so move a test installation of yours first.
 
 ## When it applies
 
@@ -101,7 +101,7 @@ Check the new pods before they get traffic:
     kubectl -n session logs -l app.kubernetes.io/instance=session-chart,app.kubernetes.io/component=server --tail=-1 | grep -E '"served":|not opened at the start'
     ```
 
-2. `session ring show` lists the same kids in a new pod as in an old one. `helm get notes session-chart -n session` prints the command.
+2. `session ring show` lists the same kids in a new pod as in an old one. `helm get notes session-chart -n session` prints the command for a new pod. In an old pod, give it the store, key and audit flags of your `serve` container. With those of `mint` it stops with `an audit transport is required`.
 3. The chart's minter runs:
 
     ```sh
@@ -150,19 +150,28 @@ A GitOps tool puts a change by hand back. Make these changes in the source of yo
 
 ## Check that it worked
 
-1. In the browser that signed in before, reload the site. You are still signed in, and `https://docs.example.com/_session/whoami` answers with who you are.
-2. Sign out and in again. Your audit writer has the record.
-3. The old pods get no more checks: their `session_checks_total` on `/metrics` stops growing. A proxy that holds a long connection to the Service's address can stay on an old pod until the pod stops.
+**While an old pod runs, a page that still works proves nothing about the new pods.** Envoy keeps its gRPC connection to an old pod after the Service has changed: in the trial the new pods got no check for over a minute, until the old pods stopped. So stop the old pods first, and then look:
+
+1. Scale your Deployment to zero, and wait until its last pod is gone. Keep the Deployment: it is your way back.
+
+    ```sh
+    kubectl -n session scale deployment/session --replicas=0
+    ```
+
+2. In the browser that signed in before, reload the site. You are still signed in, and `https://docs.example.com/_session/whoami` answers with who you are.
+3. The new pods get the checks: `session_checks_total` on their `/metrics` grows. One of them may get all of them, for the same reason.
+4. Sign out and in again. Your audit writer has the record.
+
+When one of these fails, [go back](#go-back).
 
 ## Remove the old objects
 
 Keep the ServiceAccounts, the Secrets, the store and the keys, and your Service when it is the front. A GitOps tool that prunes would delete what you only stop rendering: mark these to be kept first.
 
-1. Scale your Deployment to zero. Sign in once more.
-2. Delete your Deployment and your PodDisruptionBudget.
-3. When the last old pod is gone, delete your NetworkPolicies.
-4. When the chart's minter has made a pair ([how to see it](#the-minters)), delete your CronJob.
-5. Delete your old ConfigMap of the site files, unless the chart uses it (`config.existingConfigMap`).
+1. Delete your Deployment, which has no pods any more, and your PodDisruptionBudget.
+2. Delete your NetworkPolicies.
+3. When the chart's minter has made a pair ([how to see it](#the-minters)), delete your CronJob.
+4. Delete your old ConfigMap of the site files, unless the chart uses it (`config.existingConfigMap`).
 
 ## Go back
 
@@ -170,7 +179,19 @@ Before you remove anything:
 
 1. Give your CronJob `suspend: false`, and see one run succeed.
 2. Scale your Deployment up again if you scaled it down, and wait until it is ready.
-3. Set your Service's selector and `targetPort`, or the gateway's backend, back.
-4. `helm uninstall session-chart -n session`. It does not remove your ServiceAccounts, the store or the keys.
+3. Set your Service's selector and each `targetPort`, or the gateway's backend, back to what you wrote down. For a Service whose selector was `app.kubernetes.io/name: session`, with the target ports `http` and `grpc`:
+
+    ```sh
+    kubectl -n session patch service session --type=json -p='[
+      {"op":"test","path":"/spec/ports/0/port","value":8080},
+      {"op":"test","path":"/spec/ports/1/port","value":9001},
+      {"op":"replace","path":"/spec/selector","value":{"app.kubernetes.io/name":"session"}},
+      {"op":"add","path":"/spec/ports/0/targetPort","value":"http"},
+      {"op":"add","path":"/spec/ports/1/targetPort","value":"grpc"}
+    ]'
+    ```
+
+4. Reload the site. For the same reason as above, the proxy may stay on a new pod until that pod stops.
+5. `helm uninstall session-chart -n session`. It does not remove your ServiceAccounts, the store or the keys.
 
 Sessions made through the chart's pods stay, because the store is the same. After you have removed your objects, going back means applying your manifests again, and then the same steps.
