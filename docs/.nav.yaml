@@ -2,6 +2,7 @@
 # The label is the short name in the menu; the title of the page is its own first heading.
 nav:
   - Start: README.md
+  - When not to use it: when-to-take-something-else.md
   - Migrate:
       - From oauth2-proxy: replacing-oauth2-proxy.md
       - From Envoy Gateway OIDC: migrating-from-envoy-gateway-oidc.md

@@ -6,14 +6,16 @@ At the end, your proxy asks session about each request and sends the paths under
 
 ## Which proxies work
 
+The states: **released** means a published version that you can install. **In test** means it runs, but not yet for work you depend on. **Planned test** means the real run has not happened.
+
 | Proxy | State |
 | --- | --- |
-| Envoy | Tested in CI, with `ext_authz` over gRPC and over HTTP |
-| Envoy Gateway | An example that **has not been run**. Check it against your version |
-| nginx | Tested in CI, with `auth_request` |
+| Envoy | **Released.** Tested in CI, with `ext_authz` over gRPC and over HTTP |
+| Envoy Gateway | **Planned test:** an example that **has not been run**. Check it against your version |
+| nginx | **Released.** Tested in CI, with `auth_request` |
 | Another proxy that speaks Envoy `ext_authz` | It works with session's protocol. Not tested |
 | Traefik `forwardAuth`, Caddy `forward_auth` | **Do not work.** They send the original request in other headers |
-| AWS API Gateway | A [Lambda authorizer](lambda.md), with code and tests. It has not run in a real account |
+| AWS API Gateway | **Planned test:** it has run in an emulator of AWS Lambda, not on AWS Lambda itself. See the [Lambda authorizer](lambda.md) |
 
 **What was run with Envoy.** The tests of this repository run Envoy 1.39.6: the [example configuration](../examples/envoy/envoy.yaml) over gRPC and over HTTP (`just test-envoy` and the browser tests of the conformance suite), and the [sign-in stack](../examples/stack/README.md) over gRPC. **Envoy Gateway:** no test here runs it, the [Envoy Gateway example](../examples/envoy-gateway/site.yaml) has not been run, and no decision record names a version of it. The same browser tests run through nginx. They do not run through API Gateway.
 

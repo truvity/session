@@ -30,19 +30,21 @@ A **shape** is one way to put together a place, a store and a root key. The firs
 
 Every shape also needs a gateway that asks session about each request, a client at your issuer and, for real use, an audit transport with a writer behind it: without a working transport every sign-in is answered 503 ([what an installation needs](install.md#what-an-installation-needs)).
 
+The states below: **released** means a published version that you can install. **In test** means it runs, but not yet for work you depend on. **Planned test** means the real run has not happened.
+
 | Shape | State | You need |
 | --- | --- | --- |
-| Kubernetes on AWS | **Tested with emulators only** | Kubernetes 1.30, nodes without swap; a table, two keys and two roles, [which a second chart can make](install.md#on-aws-kms-and-dynamodb) |
-| Kubernetes with PostgreSQL | **PostgreSQL tested in CI, KMS with emulators only** | The same, with a database for the table, [which the second chart can make too](install.md#without-aws-postgresql) |
-| Kubernetes with a key driver of yours | **Not production ready.** The sockets are tested in CI, with the software key driver | A driver that holds the root, a second one for `mint` |
-| Kubernetes with a self-hosted key service | **Not production ready.** Tested against a stand-in; the `wrapped` and the `under-root` form each ran once, with one site and two replicas, against a real key service in a test cluster | A service that offers atoom's seal contract, and the image of atoom's driver for it |
-| One machine | **PostgreSQL and the systemd units tested in CI, KMS with an emulator only** | Linux with systemd 250, PostgreSQL, a network path to KMS |
-| One machine with a self-hosted key service | **Not production ready.** Tested in CI against a stand-in, under systemd and in containers. Never run against a real service in this shape | Linux with systemd 250, PostgreSQL, a key service on another machine, an identity token from a file that you provide |
-| PostgreSQL with the root in OpenBao | **Not production ready.** Tested in containers on one machine, against a real OpenBao without TLS; never with the chart or under systemd | PostgreSQL, an OpenBao with Transit, two key drivers, an empty installation |
-| AWS Lambda | **Not production ready.** Tested with emulators only, never run on AWS Lambda | An API Gateway, a scheduler that runs `session mint` |
-| Trial in a cluster | **For development only** | One node, an issuer |
-| Trial on your computer | **For development only** | An issuer |
-| Trial with everything in it | **For development only**, tested in CI | Docker |
+| Kubernetes on AWS | **Released.** Our tests use emulators of AWS only | Kubernetes 1.30, nodes without swap; a table, two keys and two roles, [which a second chart can make](install.md#on-aws-kms-and-dynamodb) |
+| Kubernetes with PostgreSQL | **In test:** PostgreSQL tested in CI, KMS with emulators only | The same, with a database for the table, [which the second chart can make too](install.md#without-aws-postgresql) |
+| Kubernetes with a key driver of yours | **In test, not production ready.** The sockets are tested in CI, with the software key driver | A driver that holds the root, a second one for `mint` |
+| Kubernetes with a self-hosted key service | **In test, not production ready.** Tested against a stand-in; the `wrapped` and the `under-root` form each ran once, with one site and two replicas, against a real key service in a test cluster | A service that offers atoom's seal contract, and the image of atoom's driver for it |
+| One machine | **In test:** PostgreSQL and the systemd units tested in CI, KMS with an emulator only | Linux with systemd 250, PostgreSQL, a network path to KMS |
+| One machine with a self-hosted key service | **In test, not production ready.** Tested in CI against a stand-in, under systemd and in containers. Never run against a real service in this shape | Linux with systemd 250, PostgreSQL, a key service on another machine, an identity token from a file that you provide |
+| PostgreSQL with the root in OpenBao | **In test, not production ready.** Tested in containers on one machine, against a real OpenBao without TLS; never with the chart or under systemd | PostgreSQL, an OpenBao with Transit, two key drivers, an empty installation |
+| AWS Lambda | **Planned test, not production ready:** it has run in an emulator of AWS Lambda, not on AWS Lambda itself | An API Gateway, a scheduler that runs `session mint` |
+| Trial in a cluster | **In test, for development only** | One node, an issuer |
+| Trial on your computer | **In test, for development only** | An issuer |
+| Trial with everything in it | **In test, for development only.** Tested in CI | Docker |
 
 What each shape uses, and where to install it:
 

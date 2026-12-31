@@ -92,6 +92,7 @@ extra:
   # What a search engine shows under a page's title. A page that is not here gets its first sentences.
   descriptions:
     README.md: session signs people in to the websites behind your gateway, at the OpenID Connect issuer you already have, and keeps their tokens on the server.
+    when-to-take-something-else.md: For whom session is the wrong choice, what to take instead, and what session costs.
     choose-installation.md: Which store, root key and place to take for session, what each needs, how far it is tested, and what to do when the store is lost.
     install.md: Install session on Kubernetes in seven steps, with the Helm charts, a complete settings file, the first start and the alerts.
     proxies.md: Connect Envoy, Envoy Gateway or nginx to session, what does not work, and how to change the check of a live route.
