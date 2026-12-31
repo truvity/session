@@ -18,6 +18,7 @@ import (
 	"github.com/aws/smithy-go"
 
 	"github.com/truvity/session/internal/audit"
+	"github.com/truvity/session/internal/freezetest"
 	"github.com/truvity/session/internal/kmstest"
 	"github.com/truvity/session/internal/sealer"
 	"github.com/truvity/session/internal/sealer/sealertest"
@@ -27,7 +28,13 @@ import (
 // authorizerBuild builds the authorizer of a minted installation, as `session authorizer` does after the hardening.
 func authorizerBuild(t *testing.T, m *mintStand) (*app, error) {
 	t.Helper()
-	var f serveFlags
+	return authorizerBuildAt(t, m, nil)
+}
+
+// authorizerBuildAt is authorizerBuild with a clock in place of the one that build chooses.
+func authorizerBuildAt(t *testing.T, m *mintStand, clock func() time.Time) (*app, error) {
+	t.Helper()
+	f := serveFlags{}
 	fs := newFlagSet("authorizer")
 	commonFlags(fs, &f)
 	if err := fs.Parse(append(m.args, "--audit-stdout")); err != nil {
@@ -36,6 +43,7 @@ func authorizerBuild(t *testing.T, m *mintStand) (*app, error) {
 	t.Setenv("AWS_LAMBDA_RUNTIME_API", "127.0.0.1:1")
 	f.harden.Place = place.Here()
 	f.opensPairs = true
+	f.clock = clock
 	a, err := build(context.Background(), f, false)
 	if err == nil {
 		t.Cleanup(a.close)
@@ -98,6 +106,34 @@ func TestTheAuthorizerOpensThePairAtItsStart(t *testing.T) {
 	if now := a.f.clock(); now != now.Round(0) {
 		// time.Time's == tells a monotonic reading from none, which Equal does not.
 		t.Errorf("the blocks' clock has a monotonic reading: %v", now)
+	}
+}
+
+// Decision 0078: the token and seal blocks of atoom count the time a process stood still for the pair they keep opened, also with a
+// clock that has a monotonic reading, as time.Now.
+func TestAnOpenedPairDoesNotOutliveAFreeze(t *testing.T) {
+	m := mintedSites(t, "docs")
+	start := time.Now()
+	clock := &standingClock{}
+	clock.set(start)
+	a, err := authorizerBuildAt(t, m, clock.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sign := func() int {
+		t.Helper()
+		before := rootDecrypts(m.kms)
+		if _, err := a.sites[0].ident.Sign(context.Background(), map[string]any{}); err != nil {
+			t.Fatal(err)
+		}
+		return rootDecrypts(m.kms) - before
+	}
+	if n := sign(); n != 0 {
+		t.Fatalf("the pair of the start was opened again %d time(s)", n)
+	}
+	clock.set(freezetest.Frozen(start, 20*time.Minute))
+	if n := sign(); n == 0 {
+		t.Fatal("the pair outlived a time in which the process stood still that is longer than it may be kept")
 	}
 }
 

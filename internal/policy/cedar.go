@@ -28,10 +28,10 @@ import (
 	"slices"
 	"sort"
 	"strconv"
-	"sync"
 	"sync/atomic"
 	"time"
 
+	"atoom.id/common/age"
 	atpolicy "atoom.id/policy"
 	sourcev1 "atoom.id/source/gen/atoom/source/v1alpha1"
 	"atoom.id/source/gen/atoom/source/v1alpha1/sourcev1alpha1connect"
@@ -85,6 +85,8 @@ type Options struct {
 	PollEvery time.Duration
 	// Log, when set, is told of every reload that is not unchanged; slog's default when nil.
 	Log *slog.Logger
+	// Now is the time by which ReloadIfDue decides; time.Now when nil.
+	Now func() time.Time
 }
 
 // held is a compiled policy set and the digest of the bytes it was made from.
@@ -99,10 +101,12 @@ type Engine struct {
 	log     *slog.Logger
 	current atomic.Pointer[held]
 
-	mu        sync.Mutex // one pass at a time
-	version   string     // the version label of the source for the set in force
-	last      time.Time  // the time of the last read by Run
+	gate      chan struct{} // holds one value: one pass at a time, and a wait for it that can be given up
+	version   string        // the version label of the source for the set in force
+	last      time.Time     // the time of the last read by Run
 	pollAfter time.Duration
+	tried     time.Time // when the last pass began
+	away      bool      // the last pass did not reach the document
 }
 
 // Start reads and compiles the document once. A cold start without a valid set is refused.
@@ -123,7 +127,10 @@ func Start(ctx context.Context, o Options) (*Engine, error) {
 	if log == nil {
 		log = slog.Default()
 	}
-	e := &Engine{opts: o, log: log}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	e := &Engine{opts: o, log: log, gate: make(chan struct{}, 1)}
 	if out := e.Reload(ctx); out.Result != atpolicy.Applied {
 		return nil, fmt.Errorf("policy: no valid policy document %q at start: %w", o.Name, out.Err)
 	}
@@ -136,9 +143,42 @@ func (e *Engine) Digest() string { return e.current.Load().digest }
 // Reload is one pass: read the document, compile it and swap the set in, or keep the set in force. It is safe to call at any time;
 // Run calls it. A document that does not parse, does not validate or is not a plain Cedar bundle is Rejected, and the set stays.
 func (e *Engine) Reload(ctx context.Context) atpolicy.Outcome {
-	e.mu.Lock()
-	defer e.mu.Unlock()
+	e.gate <- struct{}{}
+	defer func() { <-e.gate }()
+	return e.reload(ctx)
+}
+
+// ReloadIfDue makes one pass when the time after which the source is to be read again has passed since the last one began: the
+// source's poll_after, else PollEvery, at least MinInterval, and at least PollEvery after a pass that did not reach the document.
+// It is for a process that can stand still, such as an AWS Lambda function, where the timer of Run does not advance: the age is
+// that of atoom's package age, which counts that time. It is called before a decision, and ctx bounds the wait for a pass of Run
+// and the call to the source, not the compiling of a new document. A pass that fails or is cut off keeps the set in force, as
+// Reload does.
+func (e *Engine) ReloadIfDue(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
+	select {
+	case e.gate <- struct{}{}:
+	case <-ctx.Done():
+		return
+	}
+	defer func() { <-e.gate }()
+	every := e.opts.PollEvery
+	if e.pollAfter > 0 && (!e.away || e.pollAfter > every) {
+		every = e.pollAfter
+	}
+	if age.Of(e.opts.Now(), e.tried) < max(every, e.opts.MinInterval) {
+		return
+	}
+	e.reload(ctx)
+}
+
+// reload is Reload with the gate held.
+func (e *Engine) reload(ctx context.Context) atpolicy.Outcome {
+	e.tried = e.opts.Now()
 	out := e.pass(ctx)
+	e.away = out.Result == atpolicy.Unavailable
 	if cur := e.current.Load(); cur != nil {
 		out.Digest = cur.digest
 	}
@@ -355,8 +395,8 @@ func (e *Engine) runWatch(ctx context.Context) error {
 }
 
 func (e *Engine) pollAfterHeld() time.Duration {
-	e.mu.Lock()
-	defer e.mu.Unlock()
+	e.gate <- struct{}{}
+	defer func() { <-e.gate }()
 	return e.pollAfter
 }
 

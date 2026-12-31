@@ -663,6 +663,7 @@ The main records by topic. [Decision records](decisions/README.md) lists every o
 | Data keys under the root, and the root at a key service | [0073](decisions/0073-data-keys-under-the-root-and-a-key-service.md) |
 | A person's own logout that is finished although the answer of the delete is lost or the browser goes away | [0074](decisions/0074-session-finishes-the-persons-logout-too.md) |
 | New data keys by an operator, and what a server says when one is gone | [0077](decisions/0077-an-operator-rotates-the-data-keys.md) |
+| A policy document that is due on a Lambda authorizer that was frozen | [0078](decisions/0078-the-authorizer-reads-a-due-policy-before-it-decides.md) |
 
 ## 16. Status and next steps
 

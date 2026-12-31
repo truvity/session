@@ -79,6 +79,7 @@ Each record stands alone: status and date, context, decision, consequences and r
 | [0075](0075-the-authorizer-on-lambda-before-a-first-run.md) | On Lambda what is kept for a time is timed by the wall clock; the authorizer finishes the audit records of a ring's change inside the request and opens the signing pair at its start; the functions' memory, timeout and rights (proposed) |
 | [0076](0076-the-minter-waits-for-its-socket-and-key-store-is-a-word.md) | `mint` waits up to 30 seconds for the socket of its key driver, and still makes one attempt for each ring; a data key that cannot be made or opened is `key_store` in logs and counters, not `store` (proposed) |
 | [0077](0077-an-operator-rotates-the-data-keys.md) | `session data-keys rotate` makes new data keys for what the sites seal, with the role of `serve`; a 503 because a data key is gone from the store is `rotate`, with a log line and an alert that say what to do (proposed) |
+| [0078](0078-the-authorizer-reads-a-due-policy-before-it-decides.md) | The authorizer reads a policy document that is due before it decides, at most 1.5 s, and keeps the set in force when it cannot (proposed) |
 
 ## How the records are kept
 

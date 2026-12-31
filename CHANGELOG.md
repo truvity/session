@@ -11,6 +11,7 @@ What changed in session, newest first. What is built and what is not is in the
   - A failed check at the driver's start says which call failed, at which seal purpose and scope, and how the driver signed in.
   - When the service refuses a token as unauthenticated and the token file holds another one by then, the call is sent once more.
 - With atoom 0.43.0, opened data keys and signing pairs also end their time in memory by the wall clock: after a host was suspended, or its clock was set back, they are opened again. That is a few more calls on the key at that moment.
+- **On AWS Lambda,** before a check the authorizer reads a policy document from AppConfig that is due, also after it stood still. It waits for that at most 1.5 seconds. When the read fails or takes longer, the document in force stays, as before, and a check does not try again for at least 30 seconds ([decision 0078](docs/decisions/0078-the-authorizer-reads-a-due-policy-before-it-decides.md), proposed). Not breaking: no flag, right or value changes. A check can be slower by that wait when AppConfig is slow.
 
 ## v0.15.1
 

@@ -51,6 +51,6 @@ session's loader (`internal/policy`) keeps the set: it reads the document throug
 
 - the document is validated against its schema in strict mode, every policy checked against it;
 - the set is compiled once and swapped in atomically; a reload that fails keeps the last good set, and is logged; a cold start without a valid set refuses the site (503 `site_unavailable`);
-- the loader reads the document again on a change, as the source says it can (a watch, a poll, or never on a Lambda layer), at least a second apart; each reload's outcome is a line in the operational log;
+- the loader reads the document again on a change, as the source says it can (a watch, a poll, or never on a Lambda layer), at least a second apart; each reload's outcome is a line in the operational log. On AWS Lambda the authorizer also reads a document that is due before a check ([a function that was frozen](lambda.md#a-function-that-was-frozen));
 - there is no `seq`: whatever the source serves last, if it is valid, is in force, so an older document replaces a newer one when the source serves it;
 - a decision does no I/O and carries the digest of its set: the SHA-384 of the document's bytes, in lower-case hex, the `policy_digest` of the audit event.
