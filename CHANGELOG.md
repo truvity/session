@@ -13,6 +13,7 @@ What changed in session, newest first. What is built and what is not is in the
   - `commonLabels`: further labels of every object and pod, in no selector.
   - `helm upgrade --reuse-values` renders as before. The values of the earlier release then hold `podDisruptionBudget.minAvailable`, so set it to `null` when you set `maxUnavailable`.
 - A new page: [Move an installation from your own manifests to the chart](docs/how-to/move-to-the-chart.md), side by side, without signing people out. It is tried on a test cluster, not on a real installation ([decision 0080](docs/decisions/0080-an-installation-moves-to-the-chart-side-by-side.md), proposed).
+- **atoom 0.43.1.** Not breaking: no flag, right or value of the charts changes, and nothing has to be done to the data. It repairs the software key driver only: several processes may start on one empty key directory at the same time. A key driver in a sidecar should move with it: the images that the chart and the tests pin are of 0.43.1.
 
 ## v0.15.3
 
