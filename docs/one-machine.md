@@ -155,18 +155,7 @@ With nginx, set `--check-grpc=` in `serve.env` in place of `--check-grpc 127.0.0
 
 ## Losing the database
 
-The database holds the sessions **and the signing rings**. If it is lost or emptied, everybody is signed out, and `serve` signs nothing and cannot start until new generations are made. Stop `serve` first ([the order](choose-installation.md#when-the-store-is-lost)):
-
-```
-systemctl stop session.service
-```
-
-Make the role and the database again (above). When `serve` or `mint` has already run on the new database (the timer starts `mint` every hour), empty it: `runuser -u postgres -- psql -d session -qc 'DROP SCHEMA atoom_store CASCADE'`. Then, both on the same UTC day:
-
-```
-systemctl start session-mint.service
-systemctl start session.service
-```
+A lost or emptied database signs everybody out, and `serve` cannot start until `mint` has made new signing pairs: [the steps and commands](how-to/backup-and-restore.md#after-a-lost-store).
 
 ## A stolen disk, or a copy of it
 
@@ -436,6 +425,6 @@ They do **not** check:
 - AWS KMS, its key policy, or `--key wrapping=awskms`: an emulator holds the root;
 - an audit writer behind NATS, or Envoy with these files;
 - the units of the [test machine](#a-test-machine-without-aws) under systemd;
-- the other command blocks, among them those for a lost database, the revoke after a theft and the wait for the clock.
+- the other command blocks, among them the revoke after a theft and the wait for the clock.
 
 Try the first start on a test machine before you rely on it, and look at `journalctl -u session -u session-mint` for a refusal by the sandbox.

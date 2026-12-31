@@ -106,6 +106,7 @@ extra:
     telemetry.md: The metrics, logs and traces of session, how to send them to an OpenTelemetry collector, and what is never sent.
     migrating-from-envoy-gateway-oidc.md: Moving a site from Envoy Gateway's OIDC filter to session with a generator, field by field, and going back.
     replacing-oauth2-proxy.md: What session does in place of each oauth2-proxy feature, what it does not do, and the order of the move.
+    how-to/backup-and-restore.md: What of session to back up, why not to restore an old copy of its store, and how to come back after a lost store or root key.
     reference/cli.md: Every command of session and its flags, with their values and defaults.
     reference/chart-values.md: Every value of the charts session and session-infra, with its type, default and meaning.
     design.md: How session works, from sign-in, tokens for each API and logout to keys, sites and the threat model.

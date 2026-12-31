@@ -102,7 +102,7 @@ A switch moves no data: the store is emptied. **Lost:** every session, sign-ins 
 1. Upgrade to a version that has `--data-keys`, still `wrapped`: an ordinary rolling update.
 2. Give the server's role **and the root's key policy** the new rights and take none away: `kms:GenerateDataKey` and `kms:Decrypt` for the domain `seal` on the root; a permissions boundary on the role, if it has one, must allow them too. A key policy that pins the domain `token` refuses them whatever the role allows.
 3. Stop every `serve` and authorizer (scale to zero; on Lambda, reserved concurrency 0), stop `mint`'s schedule and wait for a run that is under way.
-4. Empty the store, as when [the store is lost](choose-installation.md#when-the-store-is-lost).
+4. Empty the store, as when [the store is lost](how-to/backup-and-restore.md#after-a-lost-store).
 5. Set `--data-keys under-root` on every process and remove `--key wrapping=...`. Give your own key drivers the new purposes.
 6. Run `session mint` once.
 7. Start `serve` and the authorizer on the same UTC day, and start the schedule again.
@@ -257,14 +257,14 @@ Readers' copies of the JWKS may hold the revoked key for up to `max-age` (300 se
   2. Wait until the last old server is gone. Rotate nothing before that.
   3. Run the command once, with the new version, and look at `finished`.
 - **When a server says that the newest data key is gone from the store**: the ERROR line of that name, and the reason `rotate` for its 503s ([SessionDataKeyMissing](how-to/alerts/sessiondatakeymissing.md) has every step). The order matters:
-  1. **Look why the key is missing.** If an older copy of the store was put back, **do not rotate**: that copy also brings back sessions that were signed out and signing pairs that were revoked. Empty the store, [in this order](choose-installation.md#when-the-store-is-lost). If only the item is missing and it comes back now, the refusal ends by itself.
+  1. **Look why the key is missing.** If an older copy of the store was put back, **do not rotate**: that copy also brings back sessions that were signed out and signing pairs that were revoked. Empty the store, [in this order](how-to/backup-and-restore.md#after-a-lost-store). If only the item is missing and it comes back now, the refusal ends by itself.
   2. **Otherwise restart all servers**: a rolling restart of `serve` and the authorizer. Wait until the last old one is gone. The refusal ends here.
   3. **Then run the command once.** It is a process of its own and does not know which key a running server has used, so before the restart it is too early.
   4. **Never put the old item back** after that.
 
 **Going back a version after a rotation works**: 0.14.1 opened what 0.15.0 had sealed under the new key, and signed nobody out (tried with one site, on emulators). When you go forward again, run the command once more after the last old server is gone.
 
-An installation that starts on a new, empty store has nothing to rotate. That is also the other way through an update: with an empty store everybody signs in again. Stop every server first, [in this order](choose-installation.md#when-the-store-is-lost).
+An installation that starts on a new, empty store has nothing to rotate. That is also the other way through an update: with an empty store everybody signs in again. Stop every server first, [in this order](how-to/backup-and-restore.md#after-a-lost-store).
 
 **When a new, empty store is the only way.** When the WARN line `a data key is not used for new values`, with the reason `passed_over`, names `session-key` or `lookup-key` after an update, do not rotate: start on a new, empty store.
 

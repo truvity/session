@@ -105,7 +105,7 @@ This step only reads.
 
 **Do not rotate, and do not only restart.** The copy holds sessions that were signed out and signing keys that were revoked. An empty store is the only safe way back.
 
-Everybody must sign in again, and this cannot be undone. Follow the four steps of [when the store is lost](../../choose-installation.md#when-the-store-is-lost), in their order: stop every server, empty the store, run `session mint` once, start the servers. Then go to step 5.
+Everybody must sign in again, and this cannot be undone. Follow the four steps of [after a lost store](../backup-and-restore.md#after-a-lost-store), in their order: stop every server, empty the store, run `session mint` once, start the servers. Then go to step 5.
 
 ### Step 4: One item is missing: restart all servers, then rotate once
 
@@ -164,6 +164,6 @@ Sign in, open a page, and sign out. Run step 1 again after 15 minutes: no new li
 - The alert ends about 15 minutes after the last refused sign-in. The sign-in of step 5 is the proof.
 - People who were signed out at the idle limit must sign in again.
 - [SessionStoreWriteFailed](sessionstorewritefailed.md) and [SessionCheckUnavailable](sessioncheckunavailable.md) (reason `rotate`) can fire together with this alert. They end with the same repair.
-- Stop what removed the key: a clean-up job, or a restore. Only session deletes from its store, and the store [needs no backup](../../choose-installation.md#when-the-store-is-lost).
+- Stop what removed the key: a clean-up job, or a restore. Only session deletes from its store, and the store [needs no backup](../backup-and-restore.md).
 
 Sources: [the rule](../../../charts/session/templates/prometheusrule.yaml), [the log line](../../../cmd/session/stage.go), [the command](../../../cmd/session/datakeysrotate.go), [the decision](../../decisions/0077-an-operator-rotates-the-data-keys.md).
