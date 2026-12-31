@@ -133,7 +133,7 @@ The [design, section 16](docs/design.md#16-status-and-next-steps), lists what is
 | `internal/sites` | The dispatcher of an installation of several sites (decision record 0039): the host table, the 404 of a host no site has, the 503 of a site not served, each site's cap of checks in flight |
 | `internal/site` | The site file: its issuers (one or more, decision 0034), lifetimes, policy and routes |
 | `internal/egcompat` | The generator behind `session from-securitypolicy`: reads Envoy Gateway's `SecurityPolicy` (`oidc`, `jwt`) and `HTTPRoute`, writes session's files and the report of what could not be carried over; its golden tests are in `testdata/` |
-| `internal/storetest` | A test double of the store port (from before atoom had a Go memory store) |
+| `internal/storetest` | atoom's memory store for the tests, with faults, call counts and a clock of the test's own |
 
 ## Building
 

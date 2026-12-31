@@ -1,38 +1,38 @@
-// Package storetest is a test double of atoom's store port: the item contract (store/docs/store-port.md) over a map, served as
-// the generated ConnectRPC handler and reached through the generated client on the in-memory transport, as a real driver is.
+// Package storetest is atoom's memory driver (store/memory) with what a test of session needs around it: faults, call counts, a
+// look at the items and a clock of the test's own. It is served as the generated ConnectRPC handler and reached through the
+// generated client on the in-memory transport, as a real driver is. The item contract (versions, conditions, queries, what a
+// request may be) is the driver's; nothing of it is repeated here. It is for tests only.
 //
-// It was written when atoom's memory driver (store/memory) was Rust only, so a Go test could not link it in process; atoom has a
-// Go one since 0.35.0, and moving the tests to it is a change of its own. It is for tests
-// only: it keeps nothing, has no change log, and is not a driver. The same tests run against atoom's store/dynamodb driver on
-// DynamoDB Local (core's dynamodb_test.go), which holds this double to the real contract.
+// The driver expires items by the wall clock and takes no other. So an expiry is kept in the driver far beyond the wall clock, and
+// an item is removed here, before each call, when the test's clock has reached the expiry that its writer named.
 package storetest
 
 import (
-	"bytes"
 	"context"
-	"fmt"
-	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"atoom.id/common/call"
 	"atoom.id/common/refusal"
 	storev1 "atoom.id/store/gen/atoom/store/v1alpha1"
 	"atoom.id/store/gen/atoom/store/v1alpha1/storev1alpha1connect"
+	"atoom.id/store/memory"
 
 	"github.com/truvity/session/internal/atoomx"
 )
 
 // Store is the double.
 type Store struct {
+	// The calls session does not make stay unimplemented, so that none of the driver's goes around the faults.
 	storev1alpha1connect.UnimplementedItemServiceHandler
 
-	mu    sync.Mutex
-	items map[string]*storev1.DriverItem
+	mu    sync.Mutex // one call of the driver at a time, so that no write comes between an expiry and its removal
+	items *memory.Store
 	now   func() time.Time
 
 	// Gets counts the Get calls, LinearGets those with linearizable set; Transacts counts the Transact calls.
@@ -93,7 +93,9 @@ func New(now func() time.Time) *Store {
 	if now == nil {
 		now = time.Now
 	}
-	return &Store{items: map[string]*storev1.DriverItem{}, now: now}
+	items, err := memory.New(memory.Options{AllowRestore: true}) // SetItem restores
+	must(err)
+	return &Store{items: items, now: now}
 }
 
 // Client mounts the double on the in-memory transport and returns the generated client and a stop function.
@@ -103,30 +105,72 @@ func (s *Store) Client() (storev1alpha1connect.ItemServiceClient, func()) {
 	return storev1alpha1connect.NewItemServiceClient(hc, "http://store", call.ClientOptions()...), stop
 }
 
-// Len is the number of live items.
-func (s *Store) Len() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	n := 0
-	for _, it := range s.items {
-		if s.live(it) {
-			n++
+// beyond is added to the expiry of an item in the driver, which by its own clock then never reaches it.
+const beyond = 200 * 365 * 24 * time.Hour
+
+func shift(t *timestamppb.Timestamp, by time.Duration) *timestamppb.Timestamp {
+	if t == nil {
+		return nil
+	}
+	return timestamppb.New(t.AsTime().Add(by))
+}
+
+// restored gives items that came from the driver the expiry their writer named.
+func restored(items ...*storev1.DriverItem) {
+	for _, it := range items {
+		it.ExpiresAt = shift(it.GetExpiresAt(), -beyond)
+	}
+}
+
+// live removes the items whose expiry the test's clock has reached and returns the others, in key order. The caller holds mu.
+func (s *Store) live() []*storev1.DriverItem {
+	var out []*storev1.DriverItem
+	var expired []*storev1.Delete
+	for token := []byte(nil); ; {
+		res, err := s.items.Query(context.Background(), connect.NewRequest(&storev1.QueryRequest{PageToken: token, PageSize: 500}))
+		must(err)
+		restored(res.Msg.GetItems()...)
+		for _, it := range res.Msg.GetItems() {
+			if it.GetExpiresAt() == nil || s.now().Before(it.GetExpiresAt().AsTime()) {
+				out = append(out, it)
+			} else {
+				expired = append(expired, &storev1.Delete{Key: it.GetKey()})
+			}
+		}
+		if token = res.Msg.GetNextPageToken(); len(token) == 0 {
+			break
 		}
 	}
-	return n
+	for _, d := range expired {
+		s.remove(d)
+	}
+	return out
 }
+
+// remove deletes one item of the driver. The caller holds mu.
+func (s *Store) remove(d *storev1.Delete) {
+	_, err := s.items.Transact(context.Background(), connect.NewRequest(&storev1.TransactRequest{Deletes: []*storev1.Delete{d}}))
+	must(err)
+}
+
+// must panics on an error that only a fault of this double could cause.
+func must(err error) {
+	if err != nil {
+		panic("storetest: " + err.Error())
+	}
+}
+
+// Len is the number of live items.
+func (s *Store) Len() int { return len(s.Keys()) }
 
 // Keys returns the live keys, sorted.
 func (s *Store) Keys() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []string
-	for k, it := range s.items {
-		if s.live(it) {
-			out = append(out, k)
-		}
+	for _, it := range s.live() {
+		out = append(out, string(it.GetKey()))
 	}
-	sort.Strings(out)
 	return out
 }
 
@@ -134,22 +178,26 @@ func (s *Store) Keys() []string {
 func (s *Store) Item(key string) *storev1.DriverItem {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	it, ok := s.items[key]
-	if !ok || !s.live(it) {
-		return nil
+	for _, it := range s.live() {
+		if string(it.GetKey()) == key {
+			return it
+		}
 	}
-	return proto.Clone(it).(*storev1.DriverItem)
+	return nil
 }
 
-// SetItem writes an item directly, bypassing the contract (to test a tampered store).
+// SetItem writes an item as it is, its version too, whatever is there (to test a tampered store).
 func (s *Store) SetItem(it *storev1.DriverItem) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.items[string(it.GetKey())] = proto.Clone(it).(*storev1.DriverItem)
-}
-
-func (s *Store) live(it *storev1.DriverItem) bool {
-	return it.GetExpiresAt() == nil || s.now().Before(it.GetExpiresAt().AsTime())
+	it = proto.Clone(it).(*storev1.DriverItem)
+	it.ExpiresAt = shift(it.GetExpiresAt(), beyond)
+	s.remove(&storev1.Delete{Key: it.GetKey()})
+	res, err := s.items.Restore(context.Background(), connect.NewRequest(&storev1.RestoreRequest{Items: []*storev1.StoredItem{{Item: it}}}))
+	must(err)
+	if res.Msg.GetOutcomes()[0] != storev1.RestoreOutcome_RESTORE_OUTCOME_RESTORED {
+		panic("storetest: the item was not set: " + res.Msg.GetOutcomes()[0].String())
+	}
 }
 
 func (s *Store) gate(ctx context.Context) error {
@@ -166,24 +214,12 @@ func (s *Store) gate(ctx context.Context) error {
 	return nil
 }
 
-func validKey(k []byte) bool {
-	if len(k) == 0 || len(k) > 512 {
-		return false
-	}
-	for _, c := range k {
-		if c <= ' ' || c > '~' {
-			return false
-		}
-	}
-	return true
-}
-
 // Capabilities names the double.
 func (s *Store) Capabilities(context.Context, *connect.Request[storev1.CapabilitiesRequest]) (*connect.Response[storev1.CapabilitiesResponse], error) {
 	return connect.NewResponse(&storev1.CapabilitiesResponse{Store: "storetest"}), nil
 }
 
-// Get reads one item; absent or expired is not_found, reason absent.
+// Get is the driver's Get.
 func (s *Store) Get(ctx context.Context, req *connect.Request[storev1.ItemGetRequest]) (*connect.Response[storev1.ItemGetResponse], error) {
 	s.Gets.Add(1)
 	if req.Msg.GetLinearizable() {
@@ -192,70 +228,32 @@ func (s *Store) Get(ctx context.Context, req *connect.Request[storev1.ItemGetReq
 	if err := s.gate(ctx); err != nil {
 		return nil, err
 	}
-	if !validKey(req.Msg.GetKey()) {
-		return nil, refusal.New(connect.CodeInvalidArgument, "address", "key")
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	it, ok := s.items[string(req.Msg.GetKey())]
-	if !ok || !s.live(it) {
-		return nil, refusal.New(connect.CodeNotFound, "absent", "key")
+	s.live()
+	res, err := s.items.Get(ctx, req)
+	if err == nil {
+		restored(res.Msg.GetItem())
 	}
-	return connect.NewResponse(&storev1.ItemGetResponse{Item: proto.Clone(it).(*storev1.DriverItem)}), nil
+	return res, err
 }
 
-// Query lists the items under a prefix, or with an index entry, in key order, paged.
+// Query is the driver's Query.
 func (s *Store) Query(ctx context.Context, req *connect.Request[storev1.QueryRequest]) (*connect.Response[storev1.QueryResponse], error) {
 	if err := s.gate(ctx); err != nil {
 		return nil, err
 	}
-	m := req.Msg
-	size := int(m.GetPageSize())
-	switch {
-	case size == 0:
-		size = 100
-	case size < 0:
-		return nil, refusal.New(connect.CodeInvalidArgument, "batch", "page_size")
-	case size > 500:
-		size = 500
-	}
-	if len(m.GetIndexValue()) > 0 && m.GetIndex() == "" {
-		return nil, refusal.New(connect.CodeInvalidArgument, "index", "index")
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var keys []string
-	for k, it := range s.items {
-		if !s.live(it) || !bytes.HasPrefix([]byte(k), m.GetPrefix()) || (len(m.GetPageToken()) > 0 && k <= string(m.GetPageToken())) {
-			continue
-		}
-		if m.GetIndex() != "" && !hasEntry(it, m.GetIndex(), m.GetIndexValue()) {
-			continue
-		}
-		keys = append(keys, k)
+	s.live()
+	res, err := s.items.Query(ctx, req)
+	if err == nil {
+		restored(res.Msg.GetItems()...)
 	}
-	sort.Strings(keys)
-	res := &storev1.QueryResponse{LogEpoch: 1}
-	for i, k := range keys {
-		if i == size {
-			res.NextPageToken = []byte(keys[i-1])
-			break
-		}
-		res.Items = append(res.Items, proto.Clone(s.items[k]).(*storev1.DriverItem))
-	}
-	return connect.NewResponse(res), nil
+	return res, err
 }
 
-func hasEntry(it *storev1.DriverItem, name string, value []byte) bool {
-	for _, e := range it.GetIndexes() {
-		if e.GetName() == name && bytes.Equal(e.GetValue(), value) {
-			return true
-		}
-	}
-	return false
-}
-
-// Transact applies the conditions, then the deletes, then the puts, all or none.
+// Transact is the driver's Transact, behind the faults of writes.
 func (s *Store) Transact(ctx context.Context, req *connect.Request[storev1.TransactRequest]) (*connect.Response[storev1.TransactResponse], error) {
 	s.Transacts.Add(1)
 	if err := s.gate(ctx); err != nil {
@@ -273,72 +271,27 @@ func (s *Store) Transact(ctx context.Context, req *connect.Request[storev1.Trans
 	}
 	f := s.takeFailure(req.Msg)
 	if f == nil {
-		return s.transact(req.Msg)
+		return s.transact(ctx, req.Msg)
 	}
 	if f.applied {
-		if _, err := s.transact(req.Msg); err != nil {
+		if _, err := s.transact(ctx, req.Msg); err != nil {
 			return nil, err
 		}
 	}
 	return nil, refusal.New(connect.CodeUnavailable, "engine", "")
 }
 
-func (s *Store) transact(m *storev1.TransactRequest) (*connect.Response[storev1.TransactResponse], error) {
-	if len(m.GetConditions())+len(m.GetPuts())+len(m.GetDeletes()) > 256 {
-		return nil, refusal.New(connect.CodeInvalidArgument, "batch", "")
-	}
-	touched := map[string]bool{}
-	for i, p := range m.GetPuts() {
-		if !validKey(p.GetKey()) {
-			return nil, refusal.New(connect.CodeInvalidArgument, "address", fmt.Sprintf("puts[%d].key", i))
-		}
-		if touched[string(p.GetKey())] {
-			return nil, refusal.New(connect.CodeInvalidArgument, "batch", fmt.Sprintf("puts[%d].key", i))
-		}
-		touched[string(p.GetKey())] = true
-		if p.GetLog() {
-			return nil, refusal.New(connect.CodeUnimplemented, "log", fmt.Sprintf("puts[%d].log", i))
-		}
-	}
-	for i, d := range m.GetDeletes() {
-		if !validKey(d.GetKey()) {
-			return nil, refusal.New(connect.CodeInvalidArgument, "address", fmt.Sprintf("deletes[%d].key", i))
-		}
-		if touched[string(d.GetKey())] {
-			return nil, refusal.New(connect.CodeInvalidArgument, "batch", fmt.Sprintf("deletes[%d].key", i))
-		}
-		touched[string(d.GetKey())] = true
+func (s *Store) transact(ctx context.Context, m *storev1.TransactRequest) (*connect.Response[storev1.TransactResponse], error) {
+	m = proto.Clone(m).(*storev1.TransactRequest)
+	for _, p := range m.GetPuts() {
+		p.ExpiresAt = shift(p.GetExpiresAt(), beyond)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for i, c := range m.GetConditions() {
-		it, ok := s.items[string(c.GetKey())]
-		present := ok && s.live(it)
-		switch e := c.GetExpect().(type) {
-		case *storev1.Condition_Absent:
-			if present {
-				return nil, refusal.New(connect.CodeAborted, "version", fmt.Sprintf("conditions[%d]", i))
-			}
-		case *storev1.Condition_Version:
-			if !present || it.GetVersion() != e.Version {
-				return nil, refusal.New(connect.CodeAborted, "version", fmt.Sprintf("conditions[%d]", i))
-			}
-		default:
-			return nil, refusal.New(connect.CodeInvalidArgument, "batch", fmt.Sprintf("conditions[%d]", i))
-		}
+	s.live()
+	res, err := s.items.Transact(ctx, connect.NewRequest(m))
+	if err == nil {
+		restored(res.Msg.GetItems()...)
 	}
-	for _, d := range m.GetDeletes() {
-		delete(s.items, string(d.GetKey()))
-	}
-	res := &storev1.TransactResponse{}
-	for _, p := range m.GetPuts() {
-		var v uint64 = 1
-		if old, ok := s.items[string(p.GetKey())]; ok && s.live(old) {
-			v = old.GetVersion() + 1
-		}
-		it := &storev1.DriverItem{Key: p.GetKey(), Version: v, Value: p.GetValue(), ExpiresAt: p.GetExpiresAt(), Indexes: p.GetIndexes()}
-		s.items[string(p.GetKey())] = proto.Clone(it).(*storev1.DriverItem)
-		res.Items = append(res.Items, it)
-	}
-	return connect.NewResponse(res), nil
+	return res, err
 }
