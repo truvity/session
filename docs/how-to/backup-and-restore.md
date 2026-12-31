@@ -41,7 +41,7 @@ Keep this order, even if session seems to recover by itself. Otherwise the next 
 1. Stop every `serve`, authorizer and `mint` schedule. Wait for a running `mint`.
 2. Empty the store, again if `serve` or `mint` already ran on the new one.
 3. Run `session mint` once.
-4. Start `serve`, then the schedule. Do this on the same UTC day as step 3: a later `mint` retires that day's pairs, and a first `serve` after it refuses. Then go back to step 2.
+4. Start `serve`, then the schedule. Do this on the same UTC day as step 3: a later `mint` retires that day's pairs, and a first `serve` after it refuses. If it does refuse, go back to step 2.
 
 Kubernetes, release `session` (under GitOps, set `replicaCount: 0` instead of scaling). Stop:
 
@@ -67,8 +67,8 @@ k patch cronjob session-mint -p '{"spec":{"suspend":false}}'
 | Shape | How to stop, empty and start |
 | --- | --- |
 | DynamoDB | Delete the table and make it again: binary keys `pk` and `sk`, expiry on `ttl`. A `session-infra` table has [deletion protection](../install.md#what-stays-after-an-uninstall) |
-| PostgreSQL | On the primary: `DROP SCHEMA atoom_store CASCADE` (your `--postgres-schema`); it drops the grants too. A role that may create them gets the tables from `mint`. Otherwise [make them with `store-postgres schema`](../one-machine.md#postgresql-the-connection-string-and-the-tables), then `GRANT USAGE ON SCHEMA atoom_store TO session; GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA atoom_store TO session;` |
-| One machine | Make a lost [role and database](../one-machine.md#install) again. Then `systemctl stop session-mint.timer session-mint.service session.service && runuser -u postgres -- psql -d session -qc 'DROP SCHEMA atoom_store CASCADE' && systemctl start session-mint.service && systemctl start session.service session-mint.timer` |
+| PostgreSQL | On the primary: `DROP SCHEMA IF EXISTS atoom_store CASCADE`; it drops the grants too. Put your `--postgres-schema` for `atoom_store`, and the role of `serve` for `session`. A role that may create them gets the tables from `mint`. Otherwise [make them with `store-postgres schema`](../one-machine.md#postgresql-the-connection-string-and-the-tables), then `GRANT USAGE ON SCHEMA atoom_store TO session; GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA atoom_store TO session;` |
+| One machine | Make a lost [role and database](../one-machine.md#install) again. Then `systemctl stop session-mint.timer session-mint.service session.service && runuser -u postgres -- psql -d session -qc 'DROP SCHEMA IF EXISTS atoom_store CASCADE' && systemctl start session-mint.service && systemctl start session.service session-mint.timer` |
 | AWS Lambda | Reserved concurrency 0 on both functions; empty the DynamoDB table as above; run `mint` where you run it; give the concurrency back. Not tested |
 | Trials | In a cluster, delete the `postgres` pod. On your computer, start again: no `mint` |
 
@@ -78,7 +78,7 @@ k patch cronjob session-mint -p '{"spec":{"suspend":false}}'
 
 ## After a lost root key
 
-**The root is not lost** if it is disabled or denied, OpenBao or the key service is sealed or unreachable, it waits for deletion (`aws kms cancel-key-deletion`, `aws kms enable-key`), or its backup can restore it. Repair that and touch nothing else. Only if the key cannot come back:
+**The root is not lost** (nor a wrapping key) if it is disabled or denied, OpenBao or the key service is sealed or unreachable, it waits for deletion (`aws kms cancel-key-deletion`, `aws kms enable-key`), or its backup can restore it. Repair that and touch nothing else. Only if the key cannot come back:
 
 1. Stop every `serve`, authorizer and `mint`.
 2. Make a new root with the [rights and encryption context](../key-rotation.md#what-the-deployment-provides) of the old one, under the same alias, or name it with `--root-key`.
