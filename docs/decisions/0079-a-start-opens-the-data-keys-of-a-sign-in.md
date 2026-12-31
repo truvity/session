@@ -16,7 +16,7 @@ The signing pairs were not the reason: a start of `serve` opens the pair of the 
 | Who | `session serve`, for each site that people sign in at. The sign-in function on Lambda is `serve` too. The authorizer takes no sign-in and does not change |
 | What | The five data keys above, each used once on a value that is thrown away, the five side by side. The key of the exchanged tokens is not opened: a sign-in does not exchange |
 | When | After the check that each ring has an active generation, so only a server that is going to serve makes a key, and before it listens |
-| A failure | One warning for the site, `a data key of a sign-in is not opened at the start`, and the start goes on. It names each key that failed. No wait and no new attempt: the request that needs the key opens it, as before. An open that the limit left goes on in the `seal` block for up to 20 seconds, and its key is kept |
+| A failure | One warning for the site, `a data key of a sign-in is not opened at the start`, and the start goes on. It names each key that failed. No wait and no new attempt: the request that needs the key opens it, as before. The opening of an existing key that the limit left goes on in the `seal` block for up to 20 seconds, and its key is kept. The making of a new key ends with the limit |
 | How long | At most 5 seconds for all sites together, side by side |
 | A flag | None |
 
@@ -28,6 +28,8 @@ The signing pairs were not the reason: a start of `serve` opens the pair of the 
 - A data key that does not exist yet is made at the start and not at the first sign-in.
 - The server listens later by the time of these calls, at most 5 seconds. The startup probe of the chart still holds the wait of 0070 and this.
 - What a sign-in still needs from the key store: the pair of a new day (the first signature after 00:00 UTC), the pseudonym key of a new month, a data key after `session data-keys rotate`, and every signature of a site on an anchor key.
+
+- A key store that hangs, and does not refuse, can hold up sign-ins for a short time after the server listens: a request that needs a key joins the opening that still runs, so it waits for an answer that does not come. In a test with a store that hung during the start and was back when the server listened, sign-ins answered 503 for 15 more seconds, and then worked. A request that sends the hanging call itself had the same effect before this change. What is new is that a start can do it.
 
 ## Roads not taken
 
