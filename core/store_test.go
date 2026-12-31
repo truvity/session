@@ -444,6 +444,53 @@ func TestASignInTransactionTakenTwiceAtOnce(t *testing.T) {
 	}
 }
 
+// The idle refresh of a check that read the session before a sign-out, and writes after it, does not make the session again.
+func TestAnIdleRefreshAfterASignOutDoesNotBringTheSessionBack(t *testing.T) {
+	e := newEnv(t, "storetest", func(o *core.Options) { o.Rules.StoreTimeout = time.Minute })
+	ctx := context.Background()
+	id := e.signIn(t, "alice", "sid-1")
+	key := string(sessionKeyOf(t, e, id))
+	e.clock.Add(2 * core.DefaultTouchEvery)
+	signedOut := false
+	signOut := func() {
+		signedOut = true
+		if err := e.core.Delete(ctx, id); err != nil {
+			t.Error(err)
+		}
+	}
+	e.mem.BeforeTransact.Store(&signOut)
+	if d := e.core.Check(ctx, nav("/app", "Cookie", e.cookie(id))); d.Outcome != core.Allow {
+		t.Fatalf("the check, which read the session before the sign-out: %+v", d)
+	}
+	if !signedOut {
+		t.Fatal("the check made no write")
+	}
+	if _, err := e.core.Load(ctx, id); !errors.Is(err, core.ErrNotFound) || e.mem.Item(key) != nil {
+		t.Fatalf("the session is back: %v", err)
+	}
+}
+
+// A logout that read the tombstone before a later logout raised it, and writes after it, leaves the later one in place.
+func TestALogoutThatWritesLateDoesNotMoveTheTombstoneBack(t *testing.T) {
+	e := newEnv(t, "storetest", func(o *core.Options) { o.Rules.StoreTimeout = time.Minute })
+	ctx := context.Background()
+	base := e.clock.Now().Add(-time.Hour)
+	logout := func(issued time.Time) {
+		if _, err := e.core.LogoutUntil(ctx, iss, "", "dave", issued); err != nil {
+			t.Error(err)
+		}
+	}
+	logout(base) // so that the two that follow find a tombstone, and write at its version
+	later := base.Add(2 * time.Minute)
+	raise := func() { logout(later) }
+	e.mem.BeforeTransact.Store(&raise)
+	logout(base.Add(time.Minute))
+	_, err := e.core.Create(ctx, &core.Record{Subject: "dave", Issuer: iss}, later.Add(core.LogoutSkew))
+	if !errors.Is(err, core.ErrLoggedOut) {
+		t.Fatalf("a sign-in that began at the later cut: %v", err)
+	}
+}
+
 func TestAnExpiredSignInTransactionIsRefused(t *testing.T) {
 	e := newEnv(t, "storetest")
 	ctx := context.Background()
