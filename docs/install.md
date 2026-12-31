@@ -438,7 +438,7 @@ A set of sidecars that runs is in the [trial](how-to/trial.md).
 
 ### Manifests of your own, and several sites
 
-Without the chart, keep this order: store and keys, `session mint` once, `session serve` on the same UTC day ([why](key-rotation.md#moving-to-proven-wraps-and-entries)), then `mint` hourly. The [ports and probes](proxies.md#the-service-and-its-ports) are on the proxy page.
+Without the chart, keep this order: store and keys, `session mint` once, `session serve` on the same UTC day ([why](key-rotation.md#moving-to-proven-wraps-and-entries)), then `mint` hourly. The [ports and probes](proxies.md#the-service-and-its-ports) are on the proxy page. To change from such manifests to the chart while people stay signed in: [Move an installation to the chart](how-to/move-to-the-chart.md).
 
 Several sites: [Sites](sites.md). One site without signing pairs stops the start of the whole installation. There is no rotation of signing keys to run by hand ([keys](key-rotation.md)). New data keys are made by hand only [when release notes or an alert ask for it](key-rotation.md#rotating-the-data-keys). To remove session: [Uninstall](how-to/uninstall.md).
 

@@ -1,0 +1,177 @@
+# Move an installation from your own manifests to the chart
+
+At the end, the pods of the chart `session` serve your sites, your own manifests are gone, and the people who were signed in still are. The chart is installed beside what runs, under another release name. Both use the same store and the same keys. Traffic moves in one step, and you can move it back.
+
+**Not tried.** Nobody has run this procedure against a real installation. It rests on reading the code and on the chart's render tests. Try it on a test installation first.
+
+## When it applies
+
+- You run `session serve` and `session mint` in Kubernetes from manifests or a template of your own.
+- Your store is one that the chart takes: DynamoDB, PostgreSQL, or a store driver over a socket.
+- Two sets of pods can use your keys at once. With `keys.wrapping: software`, both mount the same claim.
+
+The chart cannot take your objects over: a Deployment's selector cannot be changed, and Helm refuses an object that it did not make. So the names differ. The examples use the namespace `session`, your objects named `session`, and the release `session-chart`.
+
+## Before you start
+
+1. **Run the chart's version first.** Bring your own manifests to the image of the chart you will install, and let that settle. The chart passes flags of its own version.
+2. **Write down what runs:** the arguments of your `serve` and `mint` containers, your Service with its `selector` and `targetPort`, and the selectors of your NetworkPolicies, PodDisruptionBudget and monitors.
+3. **Sign in** in a browser, and keep that browser open. This is the session that must survive.
+
+## Keep these equal
+
+The new pods read what the old ones wrote only when these are the same. Take each from the arguments that you wrote down.
+
+| Chart value | Flag | When it differs |
+| --- | --- | --- |
+| `store.dynamodb.table`, and `AWS_REGION` in `extraEnv`; or the database of `store.postgres.existingSecret` and `store.postgres.schema` | `--dynamodb-table`, `--postgres-dsn-file`, `--postgres-schema` | The new pods see another store. An empty one has no signing pair, so `serve` does not start. After a `mint` on it, it starts, knows no session and publishes other keys |
+| `store.socket.sidecar.args` | the store driver's own | As above |
+| `keys.dataKeys` | `--data-keys` | The chart's default is `wrapped`. When your data keys lie under the root, say `under-root`, and set `keys.wrapping: ""`. A wrong mode stops the start of `serve`, with `the store does not agree with the flags of this process` |
+| `keys.wrapping`, and a `wrapping` entry of `keys.extra` | `--key wrapping=...` | With another wrapping key the data keys of the store do not open. Requests that need one answer 503 |
+| `keys.rootInstallation` | `--root-installation` | It is in the encryption context of every call on the root. Pairs do not open, and a key policy that pins it refuses the calls. Under the root, `serve` and `mint` also refuse the store's marker |
+| `keys.root.driver`, `keys.root.key` | `--root-key` | The new pods do not open the pairs. A minter on a wrong root can do damage: see [below](#a-minter-on-a-wrong-root) |
+| `keys.kmsAliasPrefix`, `keys.kmsEndpoint` | `--kms-alias-prefix`, `--kms-endpoint` | Keys named by alias are not found, or are other keys, with the effects above |
+| `installation` | `--installation` | The aliases of both keys carry it, and with wrapped data keys so does every data key. They do not open |
+| `sites` | `--site` | The site's name starts its items in the store and names its cookie. Another name means no pairs, and nobody is signed in |
+| `keys.anchorClientAssertion` | `--anchor-client-assertion` | The client assertion is signed with another key than your issuer knows, so sign-ins fail, or the start fails on a key that is missing |
+| `keys.overlapKeys` | `--overlap-key` | `/_session/jwks` lacks a retired public key that an issuer or an app may still need |
+| `keys.revokedKids` | `--revoked-kid` | A key that you refuse by this flag is accepted by the new pods |
+| `keys.wraps`, `keys.entries` | `--wraps`, `--entries` | The chart passes `proven` for both, which are the program's own defaults. Set them only when your manifests do |
+| `audit.scope` | `--audit-scope` | The records go under another scope in your audit log. session decides nothing by it |
+| `audit.nats.*`, `audit.sqs.queueUrl`, `audit.socket.*` | `--audit-*` | When the queue or stream does not take a record, sign-ins answer 503. Another stream that takes it receives records that your writer may not read |
+| `config.documents`, `config.existingConfigMap` or `config.appConfig` | the site files and the policy | The site file says the host, the issuers, the client, the lifetimes and the routes. A session of an issuer whose address changed is not accepted. Another policy decides otherwise |
+| `extraEnv`, `extraArgs`, `actorToken` | what you set | Whatever you set there, such as a CA, `PGSSLMODE` or a delegated exchange |
+
+## Write the values
+
+Add these to the settings of your installation:
+
+```yaml
+nameOverride: session-chart      # see "Keep the old selectors off the new pods"
+serviceAccount:
+  create: false
+  name: session                  # your server's ServiceAccount
+mint:
+  firstRun: false                # the pairs are there; no Job at install
+  serviceAccount:
+    create: false
+    name: session-mint           # your minter's ServiceAccount
+```
+
+Keep your ServiceAccounts, so that the cloud identity bound to their names stays. Some settings of your own have a value in the chart ([the chart values](../reference/chart-values.md)):
+
+| You have | Value |
+| --- | --- |
+| A projected ServiceAccount token as the NATS token | `audit.nats.serviceAccountToken` (only the server mounts it) |
+| Different egress for the server and the minter | `networkPolicy.egress.serverRules`, `.mintRules` |
+| DNS only to some addresses | `networkPolicy.egress.dnsCIDRs` |
+| Other figures of the minter's CronJob | `mint.backoffLimit`, `.timeZone`, `.startingDeadlineSeconds` |
+| `maxUnavailable` in the budget | `podDisruptionBudget.maxUnavailable` |
+| A label on every object | `commonLabels` |
+
+Render the chart, and compare the `args` of its Deployment and CronJob with what you wrote down, one by one:
+
+```sh
+helm template session-chart oci://ghcr.io/truvity/charts/session --version X.Y.Z --namespace session --values values.yaml
+```
+
+## Keep the old selectors off the new pods
+
+The chart's pods carry `app.kubernetes.io/name: session`, the chart's name. When a selector of your own is only that label, it matches the new pods too:
+
+- **Your Service** finds the new server pods as soon as they are ready, on every `targetPort` that is a number the chart uses (8080, 9001, 9002, 9003, 9090) or a port name of the chart (`http`, `check-grpc`, `check-http`, `check-nginx`, `admin`). So traffic reaches them before you have checked them.
+- With a `targetPort` that is a number, it also finds **each `mint` pod while it runs**. Nothing listens there, so some requests fail. With a port name it does not: `mint` pods declare no port.
+- **Your PodDisruptionBudget** and the chart's then both cover the new pods, and Kubernetes refuses to evict a pod that two budgets cover.
+- **Your NetworkPolicies** apply to the new pods too, beside the chart's.
+
+`nameOverride: session-chart` gives the chart's pods another name, and none of this happens. Traffic then moves only when you move it. Keep the `nameOverride` for good: a selector cannot be changed later.
+
+With it, look for objects **outside** your manifests that name session's pods by their labels, such as an ingress NetworkPolicy of the database, of NATS or of the issuer. Let them accept `app.kubernetes.io/name: session-chart` too, before you install.
+
+If your selectors already name a label that the chart's pods do not have, they match nothing new, and you can leave `nameOverride` out.
+
+## Install beside what runs
+
+```sh
+helm install session-chart oci://ghcr.io/truvity/charts/session --version X.Y.Z --namespace session --values values.yaml
+kubectl -n session rollout status deployment/session-chart --timeout=10m
+```
+
+The chart's NetworkPolicies, `session-chart-server` and `session-chart-mint`, select only the chart's pods. Yours keep protecting the old pods. **Do not remove a policy of yours while a pod that it covers runs.** The chart's policy lets in `networkPolicy.proxyFrom` and `networkPolicy.metricsFrom` and nobody else.
+
+Check the new pods before they get traffic:
+
+1. The log says `served=true` for each site, and has no warning `a data key of a sign-in is not opened at the start`.
+
+    ```sh
+    kubectl -n session logs -l app.kubernetes.io/instance=session-chart,app.kubernetes.io/component=server
+    ```
+
+2. `session ring show` lists the same kids in a new pod as in an old one. `helm get notes session-chart -n session` prints the command.
+3. The chart's minter runs:
+
+    ```sh
+    kubectl -n session create job --from=cronjob/session-chart-mint mint-check
+    kubectl -n session logs job/mint-check
+    ```
+
+## The minters
+
+Both CronJobs may run at the same time. A ring is written only when it has not changed since it was read, and the minter that comes second finds the pair there and writes nothing. This is not tried on real DynamoDB.
+
+**Suspend your own CronJob only after the chart's minter has succeeded once:**
+
+```sh
+kubectl -n session patch cronjob session-mint -p '{"spec":{"suspend":true}}'
+```
+
+A run that says `nothing to mint` shows that the minter reaches the store. It does **not** show that it may make a pair under the root. Keep your CronJob, suspended, until the chart's minter has a `minted` line, at most a day later.
+
+### A minter on a wrong root
+
+A minter does not open a pair. So a minter with a wrong root key, when it comes first for a day, fills that day with a pair that no server can open, the old ones too. **Compare the values before you install.** The repair is to revoke that kid with `session ring revoke`, and then to run `session mint` with the right values ([revoking a key](../key-rotation.md)).
+
+## Move the traffic
+
+Do it when the checks above passed. Choose one way.
+
+**Change the selector of your Service** (the gateway is not touched). Replace the whole selector in one change, and in the same change set each `targetPort` to the chart's port name or number:
+
+```sh
+kubectl -n session patch service session --type=json -p='[{"op":"replace","path":"/spec/selector","value":{"app.kubernetes.io/name":"session-chart","app.kubernetes.io/instance":"session-chart","app.kubernetes.io/component":"server"}}]'
+```
+
+Your Service then stays as the front, as an object of yours.
+
+**Or change the gateway's backend in place** to the Service `session-chart`: the route of `/_session/` and the check of your policy, and a `ReferenceGrant` that names the Service. **Never delete or recreate the policy of a live route.** Replacing it leaves the route [unchecked for a while](../proxies.md#changing-the-policy-of-a-live-route-leaves-it-unchecked-for-a-while). Whether a change of its backend alone does the same is not tested: if the app must not be open, take the closed order of that section.
+
+When your Service's selector is only the name label and you left `nameOverride` out, the new pods already take part of the traffic as soon as they are ready.
+
+A GitOps tool puts a change by hand back. Make these changes in the source of your manifests.
+
+## Check that it worked
+
+1. In the browser that signed in before, reload the site. You are still signed in, and `https://docs.example.com/_session/whoami` answers with who you are.
+2. Sign out and in again. Your audit writer has the record.
+3. The old pods get no more checks: their `session_checks_total` on `/metrics` stops growing. A proxy that holds a long connection to the Service's address can stay on an old pod until the pod stops.
+
+## Remove the old objects
+
+Keep the ServiceAccounts, the Secrets, the store and the keys, and your Service when it is the front. A GitOps tool that prunes would delete what you only stop rendering: mark these to be kept first.
+
+1. Scale your Deployment to zero. Sign in once more.
+2. Delete your Deployment and your PodDisruptionBudget.
+3. When the last old pod is gone, delete your NetworkPolicies.
+4. When the chart's minter has made a pair, delete your CronJob.
+5. Delete your old ConfigMap of the site files, unless the chart uses it (`config.existingConfigMap`).
+
+## Go back
+
+Before you remove anything:
+
+1. Give your CronJob `suspend: false`, and see one run succeed.
+2. Scale your Deployment up again if you scaled it down, and wait until it is ready.
+3. Set your Service's selector and `targetPort`, or the gateway's backend, back.
+4. `helm uninstall session-chart -n session`. It does not remove your ServiceAccounts, the store or the keys.
+
+Sessions made through the chart's pods stay, because the store is the same. After you have removed your objects, going back means applying your manifests again, and then the same steps.

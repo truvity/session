@@ -9,6 +9,7 @@ nav:
   - Choose an installation: choose-installation.md
   - Install:
       - Kubernetes: install.md
+      - From your own manifests: how-to/move-to-the-chart.md
       - Connect your proxy: proxies.md
       - One machine: one-machine.md
       - AWS Lambda: lambda.md
