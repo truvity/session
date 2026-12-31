@@ -36,7 +36,27 @@ An issuer that only vouches for tokens, such as a fleet's own, is `login: false`
 - Send `authorization` to the check.
 - Do not add CORS to anything you do not mean a browser page to call.
 
-## The issuer (sluis)
+## The issuer
+
+The issuer must offer this:
+
+- A discovery document with its key set, at an `https` issuer URL.
+- Access tokens that are signed JWTs, with an asymmetric algorithm. Their `typ` is `at+jwt`, or what the site file's `bearer.typ` names.
+- In each token: `iss`, `sub`, `exp`, `iat`, and an `aud` that holds the route's audience, byte for byte. No `nonce` and no `at_hash`: that is an ID token, and it is refused.
+- A lifetime (`exp - iat`) of at most the route's `max_ttl`, which is 15 minutes at most.
+- `groups` when your policy asks for a group, and `client_id` or `azp` when the route lists `clients`.
+- For an MCP client: metadata it can read, the authorization code grant with PKCE, and `resource=` (RFC 8707). A client that nobody registered also needs Client ID Metadata Documents.
+- For a robot: a way to get such a token without a person.
+
+What is tested:
+
+- **Keycloak 26.8:** a robot's token from the client credentials grant, on bearer routes through Envoy and nginx.
+- **A test double, not a real issuer:** the walk of an MCP client with a Client ID Metadata Document, and a robot's token exchange, through Envoy and nginx.
+- **sluis:** no test runs this flow with sluis. The test with sluis version 1 covers parts of a person's sign-in only.
+
+### Settings for sluis
+
+These are not tested with this flow.
 
 - **A resource row for the URL**, byte for byte, trailing slash included, with a short `ttl_cap`:
 
