@@ -542,6 +542,8 @@ func serveContext(parent context.Context, args []string) error {
 		return err
 	}
 	defer stopTelemetry()
+	// After the telemetry, so that its line is sent too, and before anything is built that takes memory.
+	setMemoryLimit()
 	if f.memoryStore {
 		stopStore, err := startMemoryStore(ctx, &f)
 		if err != nil {

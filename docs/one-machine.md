@@ -235,7 +235,7 @@ Give `session mint`, `session ring`, `session data-keys rotate` and `session sit
 
 ## Hardening
 
-The units run without capabilities, with a read-only system, a system call filter and no swap (`MemorySwapMax=0`), and lock their memory (`LimitMEMLOCK=infinity`), which `serve`, `mint` and `data-keys rotate` require. Do not add `ProcSubset=pid`: the process reads `/proc` to see that no swap can take its memory.
+The units run without capabilities, with a read-only system, a system call filter and no swap (`MemorySwapMax=0`), and lock their memory (`LimitMEMLOCK=infinity`), which `serve`, `mint` and `data-keys rotate` require. Do not add `ProcSubset=pid`: the process reads `/proc` to see that no swap can take its memory. If you give the unit of `serve` a memory limit (`MemoryMax=`), `serve` sets Go's memory limit to 75 % of it at its start; a `GOMEMLIMIT` of your own wins. High CPU and slow answers with memory near that limit mean that it is too small: raise `MemoryMax=`.
 
 ## The root at a self-hosted key service
 

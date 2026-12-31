@@ -91,7 +91,7 @@ Roll back with `helm -n NAMESPACE rollback RELEASE REVISION`; `helm -n NAMESPACE
 ## 5. Afterwards
 
 - The alert ends when the share of refused requests is under the limit.
-- Watch the memory and CPU of the server pods after a higher cap (`resources` in the values).
+- Watch the memory and CPU of the server pods after a higher cap (`resources` in the values). The server sets Go's memory limit to 75 % of `limits.memory`, unless you give it a `GOMEMLIMIT`. High CPU and slow answers with memory near that limit mean that it is too small: raise `limits.memory`.
 - If a client flooded the site, keep the limit at the proxy.
 
 Sources: [the rule](../../../charts/session/templates/prometheusrule.yaml), [metrics](../../telemetry.md#metrics).
