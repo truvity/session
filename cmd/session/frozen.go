@@ -28,13 +28,23 @@ var pairsLimit = 5 * time.Second
 // is best effort: a key store that is away, a refusal or a call that does not answer in pairsLimit is a warning for that site, the
 // start goes on, and the request that needs the pair opens it.
 func (a *app) openPairsAtStart(ctx context.Context) {
-	ctx, cancel := context.WithTimeout(ctx, pairsLimit)
+	a.openAtStart(ctx, pairsLimit, func(ctx context.Context, s *siteApp) error { return s.openPairs(ctx, a.anchors[s.name]) },
+		func(ctx context.Context, site string, err error) {
+			slog.WarnContext(ctx, "the signing pair is not opened at the start; a request that needs it tries again",
+				"site", site, "error", err.Error())
+		})
+}
+
+// openAtStart runs open for every site, side by side, all within limit. A site whose open fails or does not return in time is told to
+// failed, once, and the start goes on.
+func (a *app) openAtStart(ctx context.Context, limit time.Duration, open func(context.Context, *siteApp) error,
+	failed func(context.Context, string, error)) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	results := make([]chan error, len(a.sites))
 	for i, s := range a.sites {
 		results[i] = make(chan error, 1)
-		anchor := a.anchors[s.name]
-		go func() { results[i] <- s.openPairs(ctx, anchor) }()
+		go func() { results[i] <- open(ctx, s) }()
 	}
 	for i, s := range a.sites {
 		var err error
@@ -49,8 +59,7 @@ func (a *app) openPairsAtStart(ctx context.Context) {
 			}
 		}
 		if err != nil {
-			slog.WarnContext(context.WithoutCancel(ctx), "the signing pair is not opened at the start; a request that needs it tries again",
-				"site", s.name, "error", err.Error())
+			failed(context.WithoutCancel(ctx), s.name, err)
 		}
 	}
 }
