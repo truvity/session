@@ -28,6 +28,9 @@ The new pods read what the old ones wrote only when these are the same. Take eac
 | `store.socket.sidecar.args` | the store driver's own | As above |
 | `keys.dataKeys` | `--data-keys` | The chart's default is `wrapped`. When your data keys lie under the root, say `under-root`, and set `keys.wrapping: ""`. A wrong mode stops the start of `serve`, with `the store does not agree with the flags of this process` |
 | `keys.wrapping`, and a `wrapping` entry of `keys.extra` | `--key wrapping=...` | With another wrapping key the data keys of the store do not open. Requests that need one answer 503 |
+| the other entries of `keys.extra`, such as `client-assertion-a` of a site | `--key` | The key of that slot is taken from elsewhere. The client assertion is then signed with another key than your issuer knows, or the start fails |
+| `checks.grpc`, `checks.http`, `checks.nginx` | `--check-grpc`, `--check-http`, `--check-nginx` | The chart turns on **only the gRPC check**. A proxy that uses the HTTP or the nginx check loses every check at the switch |
+| `store.dynamodb.endpoint` | `--dynamodb-endpoint` | The new pods ask another DynamoDB, with the effects of another table |
 | `keys.rootInstallation` | `--root-installation` | It is in the encryption context of every call on the root. Pairs do not open, and a key policy that pins it refuses the calls. Under the root, `serve` and `mint` also refuse the store's marker |
 | `keys.root.driver`, `keys.root.key` | `--root-key` | The new pods do not open the pairs. A minter on a wrong root can do damage: see [below](#a-minter-on-a-wrong-root) |
 | `keys.kmsAliasPrefix`, `keys.kmsEndpoint` | `--kms-alias-prefix`, `--kms-endpoint` | Keys named by alias are not found, or are other keys, with the effects above |
@@ -47,7 +50,7 @@ The new pods read what the old ones wrote only when these are the same. Take eac
 Add these to the settings of your installation:
 
 ```yaml
-nameOverride: session-chart      # see "Keep the old selectors off the new pods"
+nameOverride: session-chart      # always: see "Keep the old selectors off the new pods"
 serviceAccount:
   create: false
   name: session                  # your server's ServiceAccount
@@ -77,18 +80,9 @@ helm template session-chart oci://ghcr.io/truvity/charts/session --version X.Y.Z
 
 ## Keep the old selectors off the new pods
 
-The chart's pods carry `app.kubernetes.io/name: session`, the chart's name. When a selector of your own is only that label, it matches the new pods too:
+**Always set `nameOverride`.** Without it the chart's pods carry `app.kubernetes.io/name: session`, and a selector of your own that is only that label takes them too: your Service sends them traffic before you have checked them, and with a numeric `targetPort` it also sends requests to each running `mint` pod, where nothing listens; your PodDisruptionBudget and the chart's both cover them, so evictions are refused; your NetworkPolicies apply to them. With `nameOverride: session-chart` none of this happens, and traffic moves only when you move it. Keep it for good: a selector cannot be changed later.
 
-- **Your Service** finds the new server pods as soon as they are ready, on every `targetPort` that is a number the chart uses (8080, 9001, 9002, 9003, 9090) or a port name of the chart (`http`, `check-grpc`, `check-http`, `check-nginx`, `admin`). So traffic reaches them before you have checked them.
-- With a `targetPort` that is a number, it also finds **each `mint` pod while it runs**. Nothing listens there, so some requests fail. With a port name it does not: `mint` pods declare no port.
-- **Your PodDisruptionBudget** and the chart's then both cover the new pods, and Kubernetes refuses to evict a pod that two budgets cover.
-- **Your NetworkPolicies** apply to the new pods too, beside the chart's.
-
-`nameOverride: session-chart` gives the chart's pods another name, and none of this happens. Traffic then moves only when you move it. Keep the `nameOverride` for good: a selector cannot be changed later.
-
-With it, look for objects **outside** your manifests that name session's pods by their labels, such as an ingress NetworkPolicy of the database, of NATS or of the issuer. Let them accept `app.kubernetes.io/name: session-chart` too, before you install.
-
-If your selectors already name a label that the chart's pods do not have, they match nothing new, and you can leave `nameOverride` out.
+Look for objects **outside** your manifests that name session's pods by their labels, such as an ingress NetworkPolicy of the database, of NATS or of the issuer. Let them accept `app.kubernetes.io/name: session-chart` too, before you install.
 
 ## Install beside what runs
 
@@ -101,10 +95,10 @@ The chart's NetworkPolicies, `session-chart-server` and `session-chart-mint`, se
 
 Check the new pods before they get traffic:
 
-1. The log says `served=true` for each site, and has no warning `a data key of a sign-in is not opened at the start`.
+1. The log, which is JSON, has `"served":true` for each site, and no warning `a data key of a sign-in is not opened at the start`.
 
     ```sh
-    kubectl -n session logs -l app.kubernetes.io/instance=session-chart,app.kubernetes.io/component=server
+    kubectl -n session logs -l app.kubernetes.io/instance=session-chart,app.kubernetes.io/component=server --tail=-1 | grep -E '"served":|not opened at the start'
     ```
 
 2. `session ring show` lists the same kids in a new pod as in an old one. `helm get notes session-chart -n session` prints the command.
@@ -112,6 +106,7 @@ Check the new pods before they get traffic:
 
     ```sh
     kubectl -n session create job --from=cronjob/session-chart-mint mint-check
+    kubectl -n session wait --for=condition=complete --timeout=10m job/mint-check
     kubectl -n session logs job/mint-check
     ```
 
@@ -125,7 +120,7 @@ Both CronJobs may run at the same time. A ring is written only when it has not c
 kubectl -n session patch cronjob session-mint -p '{"spec":{"suspend":true}}'
 ```
 
-A run that says `nothing to mint` shows that the minter reaches the store. It does **not** show that it may make a pair under the root. Keep your CronJob, suspended, until the chart's minter has a `minted` line, at most a day later.
+A run that says `nothing to mint` shows that the minter reaches the store. It does **not** show that it may make a pair under the root. Keep your CronJob, suspended, until the chart's minter has made one, at most a day later. The Job that made it is gone after about three hours (the CronJob keeps three successful Jobs), so the next day compare the kids that `session ring show` lists with those of today: a new kid is the chart's minter's. Or look for its `minted` line in the logs that you collect.
 
 ### A minter on a wrong root
 
@@ -135,17 +130,21 @@ A minter does not open a pair. So a minter with a wrong root key, when it comes 
 
 Do it when the checks above passed. Choose one way.
 
-**Change the selector of your Service** (the gateway is not touched). Replace the whole selector in one change, and in the same change set each `targetPort` to the chart's port name or number:
+**Change the selector of your Service** (the gateway is not touched). The selector and each `targetPort` change in **one** command, so that no moment has the one without the other. The chart's port names are `http` (8080), `check-grpc` (9001), `check-http` (9002), `check-nginx` (9003) and `admin` (9090).
 
 ```sh
-kubectl -n session patch service session --type=json -p='[{"op":"replace","path":"/spec/selector","value":{"app.kubernetes.io/name":"session-chart","app.kubernetes.io/instance":"session-chart","app.kubernetes.io/component":"server"}}]'
+kubectl -n session patch service session --type=json -p='[
+  {"op":"test","path":"/spec/ports/0/port","value":8080},
+  {"op":"test","path":"/spec/ports/1/port","value":9001},
+  {"op":"replace","path":"/spec/selector","value":{"app.kubernetes.io/name":"session-chart","app.kubernetes.io/instance":"session-chart","app.kubernetes.io/component":"server"}},
+  {"op":"add","path":"/spec/ports/0/targetPort","value":"http"},
+  {"op":"add","path":"/spec/ports/1/targetPort","value":"check-grpc"}
+]'
 ```
 
-Your Service then stays as the front, as an object of yours.
+The example is for a Service whose first port is 8080 and whose second is 9001. Look at yours, and write one line for each of its ports. A `test` that does not hold fails the whole command, and nothing changes. Your Service then stays as the front, as an object of yours.
 
-**Or change the gateway's backend in place** to the Service `session-chart`: the route of `/_session/` and the check of your policy, and a `ReferenceGrant` that names the Service. **Never delete or recreate the policy of a live route.** Replacing it leaves the route [unchecked for a while](../proxies.md#changing-the-policy-of-a-live-route-leaves-it-unchecked-for-a-while). Whether a change of its backend alone does the same is not tested: if the app must not be open, take the closed order of that section.
-
-When your Service's selector is only the name label and you left `nameOverride` out, the new pods already take part of the traffic as soon as they are ready.
+**Or change the gateway's backend in place** to the Service `session-chart`. When a `ReferenceGrant` names the Service, change it first, so that it allows the new one. Then change the route of `/_session/` and the check of your policy. **Never delete or recreate the policy of a live route.** Replacing it leaves the route [unchecked for a while](../proxies.md#changing-the-policy-of-a-live-route-leaves-it-unchecked-for-a-while). Whether a change of its backend alone does the same is not tested: if the app must not be open, take the closed order of that section.
 
 A GitOps tool puts a change by hand back. Make these changes in the source of your manifests.
 
@@ -162,7 +161,7 @@ Keep the ServiceAccounts, the Secrets, the store and the keys, and your Service 
 1. Scale your Deployment to zero. Sign in once more.
 2. Delete your Deployment and your PodDisruptionBudget.
 3. When the last old pod is gone, delete your NetworkPolicies.
-4. When the chart's minter has made a pair, delete your CronJob.
+4. When the chart's minter has made a pair ([how to see it](#the-minters)), delete your CronJob.
 5. Delete your old ConfigMap of the site files, unless the chart uses it (`config.existingConfigMap`).
 
 ## Go back
