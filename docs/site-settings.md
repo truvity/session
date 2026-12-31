@@ -52,8 +52,8 @@ routes:
 
 | Key | What it holds |
 | --- | --- |
-| `site` | The site's name |
-| `host` | The host the site answers on |
+| `site` | The site's name: 1 to 32 lower-case letters, digits and `-`, with no `-` at the start or end |
+| `host` | The host the site answers on, with the port when it is not 443 |
 | `issuers` | One issuer or more ([below](#issuers)) |
 | `signin` | Settings of the sign-in page and of the sign-out ([below](#the-sign-in-and-the-session)) |
 | `session` | The lifetimes of a session ([below](#the-sign-in-and-the-session)) |
@@ -68,8 +68,8 @@ A site has one issuer or more ([0034](decisions/0034-several-issuers-per-site.md
 
 | Key of an issuer | What it holds |
 | --- | --- |
-| `id` | 1 to 32 lower-case letters, digits and `-`, unique in the site. It is the value of `?issuer=<id>` |
-| `label` | The sign-in page shows "Sign in with &lt;label&gt;" |
+| `id` | 1 to 32 lower-case letters, digits and `-`, with no `-` at the start or end, unique in the site. It is the value of `?issuer=<id>` |
+| `label` | Required for an issuer that people sign in at, at most 64 characters. The sign-in page shows "Sign in with &lt;label&gt;" |
 | `issuer` | The issuer identifier: an `https` URL, unique. Its discovery document is read at start. It must offer PAR, unless the client's `par` is `unavailable` |
 | `client.id`, `client.auth` | The site's client at this issuer. `auth` is `private_key_jwt`. The key is the key port's purpose `client-assertion`, one key for every issuer, held by a start-up key driver |
 | `client.par` | `required` (the default), or `unavailable` for an issuer with no PAR endpoint, such as sluis v1. With `unavailable` the authorization request goes on the browser's URL. It is refused at start when the issuer's discovery offers PAR ([0033](decisions/0033-sluis-v1-as-an-issuer.md)) |
@@ -121,6 +121,13 @@ The one key slot of a site is the anchor key, `client-assertion-a`, of a site na
 
 Routes are matched in order. The first match wins. A path that matches no route is a 404 `no_route`. A route matches by `prefix` or `exact` path, and may have a `name`, which a policy uses.
 
+The limits:
+
+- A site has at least one route.
+- Each route has exactly one of `prefix` and `exact`. It starts with `/`, and is never under `/_session/`.
+- Route names are unique. A route with no `name` is named by its path.
+- `session.idle` is at most `session.max`.
+
 The check matches on the normalised path, and the host proxy must route on the same normalised path ([threat model](design.md#13-threat-model-summary)).
 
 ### Route modes
@@ -157,7 +164,7 @@ What session checks in a token, and what it answers: [bearer callers](design.md#
 | `bearer.max_ttl` | The cap on `exp - iat`: at most `15m`, which is the default |
 | `bearer.clients` | Optional: at most 64 exact client ids, the only clients whose tokens the route takes |
 | `bearer.issuers` | Optional: only these of the site's issuers |
-| `bearer.scopes` | Optional: advertised as `scopes_supported` and as the challenge's `scope`, and never checked |
+| `bearer.scopes` | Optional: at most 16, advertised as `scopes_supported` and as the challenge's `scope`, and never checked |
 | `bearer.delegation` | `true` lets a route of mode `exchange` take a bearer |
 
 | Key of an issuer | What it holds |
@@ -207,6 +214,8 @@ It is accepted on routes of mode `session`, `exchange` and `identity-header`. It
 ## Email header
 
 `email_header` ([0057](decisions/0057-an-unsigned-email-header.md)) names a plain request header, such as `x-auth-request-email`, that carries the signed-in person's email to an app that cannot verify the identity header. It is off by default.
+
+The name is in lower case, starts with `x-` and has at most 64 characters. A header of the proxy or of session is refused.
 
 **The header is not signed, so the app must be reachable only through the proxy.**
 

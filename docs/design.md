@@ -15,7 +15,7 @@ Two subjects have pages of their own: [the settings of a site](site-settings.md)
 - **The proxy asks** `session` before each request: may this pass, and with which headers?
 - **Built on atoom.** What atoom can own, atoom owns, and what it lacks is asked of atoom (section 16). atoom knows no product ([0006](decisions/0006-built-on-atoom.md)).
 
-It replaces the OIDC filter of Envoy Gateway, which keeps tokens in browser cookies, as a level-1 drop-in: the same configuration, and the same behaviour that a person sees, with the tokens never in cookies ([0043](decisions/0043-level-1-drop-in-for-envoy-gateways-oidc-filter.md), [migrating](migrating-from-envoy-gateway-oidc.md)). Level 2, which would carry the filter's token cookies, `cookieDomain`, the forwarded sign-in token and client secrets over, is refused.
+It replaces the OIDC filter of Envoy Gateway, which keeps tokens in browser cookies, as a level-1 drop-in: the same configuration, and the same behaviour that a person sees, with the tokens never in cookies ([0043](decisions/0043-level-1-drop-in-for-envoy-gateways-oidc-filter.md), [migrating](migrating-from-envoy-gateway-oidc.md)). Level 2, which would carry the filter's token cookies, `cookieDomain`, the forwarded sign-in token and client secrets over, is refused. It has not been run with Envoy Gateway.
 
 It does not replace any part of the sluis issuer core: `session` is a client of the issuer, not a second issuer, and it holds no API caller's session.
 
@@ -26,7 +26,7 @@ It does not replace any part of the sluis issuer core: `session` is a client of 
 | Server-side browser session for a website, and the access token of a caller that has no browser on a route that asks for it ([0040](decisions/0040-bearer-callers-beside-browsers.md)) | Being an identity provider, or holding an API caller's session |
 | One check core for every proxy, one login component for every site of an installation | Authenticating a caller by anything but an issuer's access token, and the per-API door of sluis for callers it serves ([0040](decisions/0040-bearer-callers-beside-browsers.md)) |
 | Per-API tokens, never one token valid everywhere | A policy language of its own. Cedar decides who may reach a route ([0007](decisions/0007-policy.md)); what a person may do inside an API is that API's decision |
-| Works behind Envoy Gateway, nginx and AWS API Gateway (bearer routes on Envoy and nginx only), on every shape in the table of section 3 | Reading request bodies |
+| Works behind Envoy, nginx and AWS API Gateway (bearer routes on Envoy and nginx only), on every shape in the table of section 3 | Reading request bodies |
 | Small, auditable, written in Go, built on atoom | Managing issuer clients or Keycloak realms |
 | Security-audit events for sign-ins, logouts, bearer refusals and denials | Usage or billing records, ever ([0008](decisions/0008-audit.md)) |
 | A level-1 drop-in for Envoy Gateway's OIDC filter: the same configuration and behaviour, by a generator ([0043](decisions/0043-level-1-drop-in-for-envoy-gateways-oidc-filter.md)) | Carrying the filter's token cookies, `cookieDomain`, the forwarded sign-in token or client secrets (level 2) |
@@ -112,7 +112,7 @@ Hosts (how to set up each proxy: [Connect your proxy](proxies.md)):
 
 | Host | How it asks | Notes |
 | --- | --- | --- |
-| Envoy Gateway | `SecurityPolicy` with external authorisation. gRPC mode is preferred, HTTP mode is documented | Header removal (`headers_to_remove` in gRPC, `x-envoy-auth-headers-to-remove` in HTTP), `allowed_headers` with `x-requested-with`, path normalisation, per-route disable ([0015](decisions/0015-envoy-http-mode-csrf-header-and-step-2-choices.md)) |
+| Envoy Gateway | Not run with it. `SecurityPolicy` with external authorisation. gRPC mode is preferred, HTTP mode is documented | Header removal (`headers_to_remove` in gRPC, `x-envoy-auth-headers-to-remove` in HTTP), `allowed_headers` with `x-requested-with`, path normalisation, per-route disable ([0015](decisions/0015-envoy-http-mode-csrf-header-and-step-2-choices.md)) |
 | nginx | `auth_request` with `auth_request_set` | Self-hosted installs. Every refusal is a 401 with markers that the example turns into the check's own answer; `$uri$is_args$args` set in the protected location; raw paths that differ from `$uri` refused; one `Set-Cookie`; 503 on failure ([0018](decisions/0018-nginx-adapter.md)) |
 | AWS API Gateway | Lambda authorizer, for both the REST API and the HTTP API (payload 2.0). The docs default to the HTTP API | Cannot redirect, cannot set or remove headers, cannot send `Set-Cookie`. The authorizer cache is set to 0. Stripping is the integration's parameter mapping. The HTTP API cannot map `Authorization`, so the per-API token uses `X-Session-Token` |
 
@@ -362,7 +362,7 @@ Sessions can live in any atoom store driver that passes the kit. A driver declar
 Rules:
 
 - The check reads the session item for each request, and nothing else: one strongly consistent read, which is 1 read unit on DynamoDB for an item under 4 KB. Reading tombstones on each request was tested and rejected: it costs 3 read units instead of 1. A route of mode `exchange` reads the cached token as well.
-- Exactly one store is chosen. The memory store keeps nothing and is for a developer's local run: `session serve` refuses it on each mark of a real installation, and every other command refuses it ([0064](decisions/0064-postgresql-and-a-memory-store-in-the-process.md) lists the marks). The lab root (`--root-key lab`) is accepted only with this store ([0065](decisions/0065-the-lab-root-on-a-developers-local-run.md)).
+- Exactly one store is chosen. The memory store keeps nothing and is for a developer's local run: `session serve` refuses it on each mark of a real installation, and every other command refuses it ([the trial page](how-to/trial.md#before-you-start) lists the marks, [0064](decisions/0064-postgresql-and-a-memory-store-in-the-process.md) says why). The lab root (`--root-key lab`) is accepted only with this store ([0065](decisions/0065-the-lab-root-on-a-developers-local-run.md)).
 - The connection string of PostgreSQL comes from a file or the environment, never a flag value, and no log line or error holds a part of it. One schema for each installation (`--postgres-schema`).
 - The Helm chart takes the store and key driver settings and a cloud identity. It does not run a store.
 
@@ -428,7 +428,7 @@ The policy is a plain document of the `source` port, and nothing is signed ([005
 
 atoom knows no deployment: the connection, the stream and the queue are the host's. `--audit-scope` is a label, the scope of the log (`local` when unset); nothing in session decides by its value, and no key driver is told it ([0027](decisions/0027-atoom-0.7.0-and-the-audit-scope-flag.md)).
 
-**The connection of `--audit-nats` ends regularly**, and session connects again by itself. A reconnect within a second loses no record. In a longer outage a sign-in is refused with 503, and a record counted as lost may still arrive: [how the connection behaves](how-to/alerts/sessionauditdropped.md#how-the-connection-to-nats-behaves).
+**The connection of `--audit-nats` ends regularly**, and session connects again by itself. A reconnect within a second loses no record. In a longer outage a best-effort record is counted as lost after 1 second, and a sign-in is refused with 503 after 10 seconds; both records may still arrive: [how the connection behaves](how-to/alerts/sessionauditdropped.md#how-the-connection-to-nats-behaves).
 
 **The catalogue.** The writer of an environment takes a record only when it has the catalogue of session's project; without it, it quarantines every record of the project ([0036](decisions/0036-atoom-0.9.0-and-the-audit-catalogue.md)). `session catalogue [--release V]` makes its payload from the action table in code. The catalogue for `0.0.0` is committed as `deploy/audit/audit-catalogue.json`, covers every build before the first tag, and CI fails while it is not what the table makes. Publishing it is the deployment's work, before the release's image emits, and nothing signs it ([0051](decisions/0051-no-configuration-is-signed.md)): [the steps](install.md#kubernetes-with-the-chart).
 

@@ -44,7 +44,9 @@ The issuer must offer this:
 - Access tokens that are signed JWTs, with an asymmetric algorithm. Their `typ` is `at+jwt`, or what the site file's `bearer.typ` names.
 - In each token: `iss`, `sub`, `exp`, `iat`, and an `aud` that holds the route's audience, byte for byte. No `nonce` and no `at_hash`: that is an ID token, and it is refused.
 - A lifetime (`exp - iat`) of at most the route's `max_ttl`, which is 15 minutes at most.
-- `groups` when your policy asks for a group, and `client_id` or `azp` when the route lists `clients`.
+- `groups` when your policy asks for a group, and `client_id` or `azp` when the route lists `clients`. A token with both, on such a route, must name the same client in both.
+- A token of at most 8 KiB.
+- `iat`, and `nbf` when present, not in the future (30 seconds of clock skew are allowed).
 - For an MCP client: metadata it can read, the authorization code grant with PKCE, and `resource=` (RFC 8707). A client that nobody registered also needs Client ID Metadata Documents.
 - For a robot: a way to get such a token without a person.
 
