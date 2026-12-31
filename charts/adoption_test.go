@@ -71,6 +71,18 @@ func TestTheProjectedNATSToken(t *testing.T) {
 			t.Errorf("the server's pods have no %q", w)
 		}
 	}
+	// The file is readable: the server runs as uid 65532 and the volume is root's.
+	volumes, _ := podSpec(objects(t, out, "Deployment")[0])["volumes"].([]any)
+	var mode any
+	for _, v := range volumes {
+		if m, _ := v.(map[string]any); m["name"] == "nats-token" {
+			projected, _ := m["projected"].(map[string]any)
+			mode = projected["defaultMode"]
+		}
+	}
+	if mode != 0o444 {
+		t.Errorf("the mode of the token is %v, want 0444", mode)
+	}
 	for _, kind := range []string{"CronJob", "Job"} {
 		if mint := marshal(t, objects(t, out, kind)); strings.Contains(mint, "nats") {
 			t.Errorf("the %s has something of NATS:\n%s", kind, mint)

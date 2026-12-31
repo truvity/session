@@ -54,12 +54,16 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- if not .spec.args }}{{ fail (printf "%s is required: the driver's arguments, e.g. [serve, --socket, PATH, ...]" .at) }}{{ end }}
 {{- end }}
 
+{{/* "true" when the NATS token is a projected one, else empty. `helm upgrade --reuse-values` from an older chart gives no
+     audit.nats.serviceAccountToken at all, and likewise none of the other values that came later: every use of one reads so. */}}
+{{- define "session.natsToken" -}}{{ if (.Values.audit.nats.serviceAccountToken | default dict).enabled }}true{{ end }}{{- end }}
+
 {{- define "session.validate" -}}
 {{- $v := .Values }}
 {{- range $k, $_ := $v.commonLabels }}
 {{- if has $k (list "app.kubernetes.io/name" "app.kubernetes.io/instance" "app.kubernetes.io/component" "app.kubernetes.io/version" "app.kubernetes.io/managed-by" "helm.sh/chart") }}{{ fail (printf "commonLabels has %s: the chart sets this label itself" $k) }}{{ end }}
 {{- end }}
-{{- if and (eq $v.audit.transport "nats") $v.audit.nats.serviceAccountToken.enabled }}
+{{- if and (eq $v.audit.transport "nats") (include "session.natsToken" .) }}
 {{- if not $v.audit.nats.serviceAccountToken.audience }}{{ fail "audit.nats.serviceAccountToken.audience is required" }}{{ end }}
 {{- if or $v.audit.nats.tokenSecret.name $v.audit.nats.credsSecret.name }}{{ fail "one credential for NATS: audit.nats.serviceAccountToken does not go with tokenSecret or credsSecret" }}{{ end }}
 {{- end }}
@@ -250,7 +254,7 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- with $a.nats.credsSecret.name }}
 - --audit-nats-creds=/etc/session-nats/creds/file
 {{- end }}
-{{- if or $a.nats.tokenSecret.name $a.nats.serviceAccountToken.enabled }}
+{{- if or $a.nats.tokenSecret.name (include "session.natsToken" .) }}
 - --audit-nats-token-file=/etc/session-nats/token/file
 {{- end }}
 {{- with $a.nats.caSecret.name }}
@@ -439,7 +443,7 @@ containers:
       - {name: nats-{{ $n }}, mountPath: /etc/session-nats/{{ $n }}, readOnly: true}
       {{- end }}
       {{- end }}
-      {{- if $v.audit.nats.serviceAccountToken.enabled }}
+      {{- if include "session.natsToken" $root }}
       - {name: nats-token, mountPath: /etc/session-nats/token, readOnly: true}
       {{- end }}
       {{- end }}
@@ -491,15 +495,15 @@ volumes:
       items: [{key: {{ $s.key }}, path: file}]
   {{- end }}
   {{- end }}
+  {{- if include "session.natsToken" $root }}
   {{- with $v.audit.nats.serviceAccountToken }}
-  {{- if .enabled }}
   - name: nats-token
     projected:
       defaultMode: 0444
       sources:
         - serviceAccountToken:
             audience: {{ .audience | quote }}
-            expirationSeconds: {{ int .expirationSeconds }}
+            expirationSeconds: {{ .expirationSeconds | default 3600 | int }}
             path: file
   {{- end }}
   {{- end }}

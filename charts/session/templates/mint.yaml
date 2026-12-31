@@ -8,6 +8,9 @@ template:
     restartPolicy: Never
     {{- include "session.podSpec" (dict "root" .root "mint" true) | nindent 4 }}
 {{- end }}
+{{- /* 0 is a value of its own, so an absent one is told apart from it. */}}
+{{- $backoff := .Values.mint.backoffLimit }}
+{{- if kindIs "invalid" $backoff }}{{ $backoff = 3 }}{{ end }}
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -21,7 +24,7 @@ spec:
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
-  startingDeadlineSeconds: {{ int .Values.mint.startingDeadlineSeconds }}
+  startingDeadlineSeconds: {{ .Values.mint.startingDeadlineSeconds | default 1800 | int }}
   jobTemplate:
     metadata:
       labels:
@@ -31,7 +34,7 @@ spec:
         {{- toYaml . | nindent 8 }}
         {{- end }}
     # A few attempts: a driver sidecar may not listen yet when the first one asks. After them, the next hour is the retry.
-    spec: {{- include "session.mintJobSpec" (dict "root" . "backoff" (int .Values.mint.backoffLimit)) | nindent 6 }}
+    spec: {{- include "session.mintJobSpec" (dict "root" . "backoff" (int $backoff)) | nindent 6 }}
 {{- if .Values.mint.firstRun }}
 {{- $spec := include "session.mintJobSpec" (dict "root" . "backoff" 6) }}
 ---
