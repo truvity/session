@@ -168,10 +168,11 @@ When one of these fails, [go back](#go-back).
 
 Keep the ServiceAccounts, the Secrets, the store and the keys, and your Service when it is the front. A GitOps tool that prunes would delete what you only stop rendering: mark these to be kept first.
 
-1. Delete your Deployment, which has no pods any more, and your PodDisruptionBudget.
-2. Delete your NetworkPolicies.
-3. When the chart's minter has made a pair ([how to see it](#the-minters)), delete your CronJob.
-4. Delete your old ConfigMap of the site files, unless the chart uses it (`config.existingConfigMap`).
+1. Let your monitoring watch the new pods, before anything is removed. A monitor of yours that selects the old pods finds nothing any more, and then an alert or a dashboard is empty without a word. Turn on the chart's own ([Monitoring](../monitoring.md)) or change the selector of yours, and look for `session_checks_total` of the new pods. The scraper must be in `networkPolicy.metricsFrom`. An alert of yours that names the old `job` follows.
+2. Delete your Deployment, which has no pods any more, and your PodDisruptionBudget.
+3. Delete your NetworkPolicies.
+4. When the chart's minter has made a pair ([how to see it](#the-minters)), delete your CronJob.
+5. Delete your old ConfigMap of the site files, unless the chart uses it (`config.existingConfigMap`).
 
 ## Go back
 
