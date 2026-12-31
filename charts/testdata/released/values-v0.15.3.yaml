@@ -1,0 +1,223 @@
+# Required, with no default: store.type, keys.rootInstallation, keys.wrapping, keys.root.driver, audit.transport, a source
+# of configuration (config.*) and networkPolicy.proxyFrom. charts/testdata/*.yaml are the render tests' inputs: their driver
+# images are placeholders. docs/install.md has an example that runs.
+
+# The image, always by digest. A published chart carries the digest of its release; a chart taken from git carries none, and
+# you set one. For a build of master: tag master-<12 of the commit> and the digest of that image.
+images:
+  session:
+    registry: ghcr.io                # the image is registry/repository@digest
+    repository: truvity/session      # the name of the image in the registry
+    tag: ""        # only the label app.kubernetes.io/version; empty is the chart's appVersion
+    digest: ""     # sha256:...; required
+imagePullPolicy: IfNotPresent   # of the session container, in the server's and the minter's pods
+imagePullSecrets: []            # of all pods, e.g. [{name: regcred}]
+nameOverride: ""       # in place of the chart's name in object names and labels; at most 40 characters are used
+fullnameOverride: ""   # the name of the objects, at most 40 characters are used; empty is the release name, followed by the chart's name if it does not hold it
+
+replicaCount: 2        # the pods of `serve`
+
+# One installation, one site (both empty), or several sites as its tenants.
+installation: ""   # --installation; required with two or more sites
+sites: []          # --site, each with a document site-NAME
+
+# Where the site file and the policy documents come from: exactly one of the three.
+config:
+  # name: content. Each becomes the file NAME.jws (plain text, nothing is signed). One site: "site"; several: "site-NAME".
+  documents: {}
+  # A ConfigMap you manage, with the keys NAME.jws. After a change, restart the Deployment yourself.
+  existingConfigMap: ""
+  # --source-appconfig: APP/ENV/PROFILE, or APP/ENV with sites.
+  appConfig: ""
+
+store:
+  type: ""         # dynamodb | postgres | socket
+  dynamodb:
+    table: ""      # --dynamodb-table; required with store.type: dynamodb
+    endpoint: ""   # only for an endpoint that is not AWS's
+  postgres:
+    existingSecret: ""   # a Secret with the libpq connection string (keyword/value or URL)
+    key: dsn             # the key of that Secret that holds the string
+    schema: ""           # empty is atoom_store; one schema for each installation
+  socket:
+    path: /run/session/store/store.sock   # the file name may change; the directory is shared with the sidecar
+    # The store driver, a whole container spec (image, args, env, resources, volumeMounts). The chart adds the name, the
+    # restart policy, the socket volume and the restricted security context; what you set in securityContext is laid over
+    # that one, field by field. It runs in the server and in the mint pods.
+    # Used only with store.type: socket. args are required; the image defaults to atoom's rqlite store driver. Another driver:
+    # set image, by digest, of the atoom version of session (go.mod). The pod runs as uid 65532; a driver that runs as
+    # another user needs --allow-uid 65532 or --socket-gid in its args.
+    sidecar:
+      image: ghcr.io/opwerm/atoom-store-rqlite:0.43.0@sha256:f899b81b366779b8725a2fc819e9f7438b6c40c6fae8885fa95f1daf8a93b13e
+
+keys:
+  rootInstallation: ""   # --root-installation, verbatim, as the root key's policy pins it
+  # Where the data keys lie (--data-keys; docs/key-rotation.md, "Where the data keys lie"). wrapped: under a second key, the
+  # wrapping key. under-root: under the root, one key fewer to make, pay for and grant. under-root is for an empty
+  # installation, or one whose sessions may be lost: a switch empties the store. The server's rights on the root differ. To
+  # switch a running one, follow the order of docs/key-rotation.md, "Switching an installation": an upgrade sets the replicas back.
+  dataKeys: wrapped      # wrapped | under-root
+  wrapping: ""           # awskms | socket | software; must be empty with dataKeys: under-root
+  root:
+    driver: ""           # awskms | socket
+    key: ""              # awskms only: a key id, ARN or alias; empty is alias/<prefix>/<installation>/root
+  kmsAliasPrefix: ""     # --kms-alias-prefix; empty is session
+  kmsEndpoint: ""        # --kms-endpoint; only for an endpoint that is not AWS's
+  extra: []              # further --key values, [SITE/]SLOT=DRIVER[:KEY]
+  anchorClientAssertion: []   # --anchor-client-assertion
+  overlapKeys: []             # --overlap-key
+  # The defaults are for a new installation. One that holds data of an earlier release moves in three stages, both pods
+  # together: docs/key-rotation.md, "Moving to proven wraps and entries".
+  wraps: proven               # --wraps: proven | first-form
+  entries: proven             # --entries: proven | unproven
+  revokedKids: []             # --revoked-kid: kids that are always refused
+  software:
+    # wrapping: software keeps the key in files. All replicas must see the SAME files: with more than one replica, or on a
+    # rolling update across nodes, a ReadWriteMany claim. Prepare it before the install: writable by uid 65532 and not
+    # setgid (the driver wants its directory with mode 0700 exactly), so fsGroup cannot be set with it.
+    existingClaim: ""
+  socket:
+    path: /run/session/key/key.sock   # the file name may change; the directory is shared with the sidecar
+    # Key drivers as sidecars, whole container specs as above. The two differ: the server's declares the root with
+    # decrypt, the minter's with encrypt only (`session purposes --root-for serve|mint`; with dataKeys: under-root add
+    # `--data-keys under-root`, and the server's then declares the data root too).
+    # Used only when a key is on a socket. image (by digest, of the atoom version of session) and args are required: there is
+    # no default, because which driver holds the root is your decision. atoom's software (file) key driver holding a root is
+    # atoom's lab mode, for development only. A driver that keeps keys in files needs state that all replicas share, which you
+    # give in extraVolumes and mint.extraVolumes. The server's driver and the minter's each need a state directory of their
+    # own, and a driver refuses one that is setgid (see fsGroup). The root is made by hand before the first install:
+    # docs/install.md.
+    serveSidecar: {}
+    mintSidecar: {}      # as serveSidecar, in the minter's pods
+
+audit:
+  transport: ""          # nats | sqs | socket | stdout (stdout reaches no audit writer: development only)
+  scope: ""              # --audit-scope; empty is local
+  nats:
+    url: ""              # --audit-nats; no credentials in it
+    stream: ""           # --audit-nats-stream
+    subject: ""          # --audit-nats-subject
+    credsSecret: {}      # {name: ..., key: ...}: a NATS credentials file (--audit-nats-creds); not together with tokenSecret
+    tokenSecret: {}      # {name: ..., key: ...}: the token for NATS (--audit-nats-token-file)
+    caSecret: {}         # {name: ..., key: ...}: the CA of the NATS server, PEM (--audit-nats-tls-ca)
+  sqs:
+    queueUrl: ""         # --audit-sqs, the URL of the FIFO queue
+  socket:
+    path: /run/session/audit/emit.sock   # --audit-socket; the directory is shared with the sidecar
+    sidecar: {}          # the transport driver, a whole container spec
+
+checks:                  # which check listeners are on
+  grpc: true             # 9001, Envoy ext_authz over gRPC
+  http: false            # 9002, Envoy ext_authz over HTTP
+  nginx: false           # 9003, nginx auth_request
+
+storeTimeout: ""         # --store-timeout, e.g. 1500ms; empty is the program's default
+exchangeTimeout: ""      # --exchange-timeout; empty is the program's default
+siteMaxInflight: 0       # --site-max-inflight; 0 is no cap
+
+# Unset on purpose. With an fsGroup, Kubernetes makes mounted volumes setgid, and atoom 0.43.0's file key driver refuses a
+# setgid state directory. Set it only when no key files are on a volume.
+fsGroup: null
+
+# A projected ServiceAccount token for delegated exchanges (--actor-token-file).
+actorToken:
+  enabled: false            # mount the token and pass it to `serve`
+  audience: ""              # the audience of the token: the issuer. Required when enabled
+  expirationSeconds: 3600   # the lifetime of the token that Kubernetes is asked for
+
+extraArgs: []            # appended to `serve` only
+extraEnv: []             # both pods, e.g. AWS_REGION
+extraVolumes: []         # both pods
+extraVolumeMounts: []    # both pods
+
+serviceAccount:          # the server's identity: Decrypt under the root, never make pairs
+  create: true           # false: the ServiceAccount exists, and name is required
+  name: ""               # empty is the name of the objects
+  annotations: {}        # for a cloud identity, e.g. eks.amazonaws.com/role-arn
+  automountToken: false  # automountServiceAccountToken of the server's pods
+
+mint:
+  schedule: "17 * * * *"   # the schedule of the CronJob that runs `session mint`
+  firstRun: true         # a Job at install, and again when the pods' spec or the documents change
+  serviceAccount:        # the minter's identity: may only make pairs under the root
+    create: true           # false: the ServiceAccount exists, and name is required
+    name: ""               # empty is the name of the objects with -mint
+    annotations: {}        # for a cloud identity, as serviceAccount.annotations
+    automountToken: false  # automountServiceAccountToken of the minter's pods
+  resources:             # with telemetry the server and the minter take about 10 to 15 MiB more
+    requests: {cpu: 20m, memory: 64Mi}
+    limits: {memory: 256Mi}
+  activeDeadlineSeconds: 600   # a minting Job is stopped after this time
+  extraEnv: []           # the mint pods only, after the top-level extraEnv
+  extraVolumes: []       # the mint pods only
+  extraVolumeMounts: []  # the mint container only
+
+service:
+  type: ClusterIP   # the type of the server's Service
+  annotations: {}   # of that Service
+
+# OpenTelemetry of the server and the minter (docs/telemetry.md). Nothing is sent without an endpoint; /metrics needs none.
+telemetry:
+  endpoint: ""           # the collector over HTTP (OTLP, http/protobuf), e.g. https://collector.example.com:4318
+  allowPlainHttp: false  # http:// to a collector in the cluster; what is sent can then be read on the network
+  logs: true             # a filtered copy; the whole log stays on stderr
+  metrics: true          # send the metrics to the collector
+  traces: false          # send traces
+  sampleRatio: 1         # the part of the traces that is sent, 0 to 1
+  headersSecret: {}      # {name: ..., key: ...}: the text NAME=VALUE[,NAME=VALUE], e.g. of an API key
+  caSecret: {}           # {name: ..., key: ...}: the CA of the collector, PEM; or caConfigMap
+  caConfigMap: {}        # {name: ..., key: ...}: the same CA from a ConfigMap
+  resourceAttributes: {} # further ones, e.g. deployment.environment.name: test
+  egress:                # with networkPolicy.egress.enabled: the collector
+    to: []               # NetworkPolicy peers
+    port: null           # the port of its pods, when it is not the endpoint's
+
+networkPolicy:
+  enabled: true          # make a NetworkPolicy for the server and one for the minter
+  # Who may reach the sign-in paths and the checks: the proxy. NetworkPolicy peers. Required while enabled.
+  proxyFrom: []
+  # Who may scrape /metrics (port 9090): your Prometheus. Required while enabled with monitoring.podMonitor.enabled. E.g.
+  # [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}}]
+  metricsFrom: []
+  egress:
+    enabled: false       # DNS plus `rules`; you list the store, the key service, the issuers and audit
+    rules: []            # NetworkPolicy egress rules
+
+# Objects of the Prometheus Operator (monitoring.coreos.com/v1), whose definitions the cluster must have. docs/monitoring.md
+# lists the alerts and links the page that says what to do for each.
+monitoring:
+  podMonitor:
+    enabled: false       # with the NetworkPolicy on, name the scraper in networkPolicy.metricsFrom
+    labels: {}           # e.g. the label by which your Prometheus selects PodMonitors
+    interval: 30s        # 1m or less with the rules on; empty is your Prometheus's own, which then must be that too
+  rules:                 # a PrometheusRule with the alerts
+    enabled: false       # make it; it needs the PodMonitor, or job below
+    labels: {}           # e.g. the label by which your Prometheus selects rules
+    job: ""              # the label `job` of the series; empty is what the PodMonitor above gives, NAMESPACE/NAME
+    mint:                # the alert on `mint` reads kube-state-metrics, not session's own metrics
+      enabled: true      # false without kube-state-metrics: the alert then always fires. Watch `mint` in another way
+      maxAgeHours: 6     # since the last successful run; more than mint.schedule's interval, at most 22.
+                         # SessionSigningPairsEnding, on or off with the rules, fires under 22 - maxAgeHours hours of pairs, at least 1.
+                         # So maxAgeHours must be longer than the time between two runs of mint, also with enabled false
+    unavailablePercent: 1   # SessionCheckUnavailable and SessionSiteBusy: the share of a site's requests answered 503
+    # SessionItemsSkipped: how many skipped ring entries of a site are expected. 0 for a new installation; after the move, the
+    # number of kids that `session ring show` listed as dropped (docs/key-rotation.md).
+    skippedRingEntries: 0
+
+podDisruptionBudget:
+  enabled: true     # for the server's pods; made only with replicaCount above 1
+  minAvailable: 1   # its minAvailable
+
+resources:          # of the session container in the server's pods. The server sets Go's memory limit to 75 % of
+                    # limits.memory at its start; a GOMEMLIMIT in extraEnv wins
+  requests: {cpu: 50m, memory: 128Mi}
+  limits: {memory: 512Mi}
+podAnnotations: {}   # further annotations of the server's and the minter's pods
+podLabels: {}        # further labels of those pods
+nodeSelector: {}     # of the server's and the minter's pods
+tolerations: []      # of the server's and the minter's pods
+affinity: {}         # of the server's and the minter's pods
+topologySpreadConstraints: []   # of the server's pods; empty: spread over nodes where possible
+priorityClassName: ""           # of the server's and the minter's pods
+preStopSleepSeconds: 5          # the server's pods wait this long before they stop; 0 turns it off
+terminationGracePeriodSeconds: 30   # of the server's pods
