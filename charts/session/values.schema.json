@@ -258,6 +258,22 @@
             },
             "caSecret": {
               "type": "object"
+            },
+            "serviceAccountToken": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "audience": {
+                  "type": "string"
+                },
+                "expirationSeconds": {
+                  "type": "integer",
+                  "minimum": 600
+                }
+              }
             }
           }
         },
@@ -364,6 +380,17 @@
         },
         "firstRun": {
           "type": "boolean"
+        },
+        "backoffLimit": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "timeZone": {
+          "type": "string"
+        },
+        "startingDeadlineSeconds": {
+          "type": "integer",
+          "minimum": 10
         },
         "serviceAccount": {
           "type": "object",
@@ -498,6 +525,19 @@
             },
             "rules": {
               "type": "array"
+            },
+            "serverRules": {
+              "type": "array"
+            },
+            "mintRules": {
+              "type": "array"
+            },
+            "dnsCIDRs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[0-9a-fA-F.:]+/[0-9]{1,3}$"
+              }
             }
           }
         }
@@ -579,9 +619,43 @@
         "minAvailable": {
           "type": [
             "integer",
-            "string"
+            "string",
+            "null"
+          ]
+        },
+        "maxUnavailable": {
+          "type": [
+            "integer",
+            "string",
+            "null"
           ]
         }
+      },
+      "not": {
+        "required": [
+          "minAvailable",
+          "maxUnavailable"
+        ],
+        "properties": {
+          "minAvailable": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "maxUnavailable": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          }
+        }
+      }
+    },
+    "commonLabels": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
       }
     },
     "resources": {

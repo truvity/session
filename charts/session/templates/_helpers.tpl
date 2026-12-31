@@ -13,6 +13,19 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 app.kubernetes.io/version: {{ .Values.images.session.tag | default .Chart.AppVersion | quote }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
+{{- with .Values.commonLabels }}
+{{ toYaml . }}
+{{- end }}
+{{- end }}
+{{/* The labels of an object that takes labels of its own (the PodMonitor, the rules): those of the chart, then commonLabels and
+     the object's own, which win over commonLabels. */}}
+{{- define "session.labelsAnd" -}}
+{{- $v := deepCopy .root.Values }}
+{{- $_ := set $v "commonLabels" (dict) }}
+{{- include "session.labels" (dict "Values" $v "Chart" .root.Chart "Release" .root.Release) }}
+{{- with merge (deepCopy (.own | default dict)) (.root.Values.commonLabels | default dict) }}
+{{ toYaml . }}
+{{- end }}
 {{- end }}
 {{- define "session.image" -}}
 {{- $i := .Values.images.session }}
@@ -43,6 +56,13 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 
 {{- define "session.validate" -}}
 {{- $v := .Values }}
+{{- range $k, $_ := $v.commonLabels }}
+{{- if has $k (list "app.kubernetes.io/name" "app.kubernetes.io/instance" "app.kubernetes.io/component" "app.kubernetes.io/version" "app.kubernetes.io/managed-by" "helm.sh/chart") }}{{ fail (printf "commonLabels has %s: the chart sets this label itself" $k) }}{{ end }}
+{{- end }}
+{{- if and (eq $v.audit.transport "nats") $v.audit.nats.serviceAccountToken.enabled }}
+{{- if not $v.audit.nats.serviceAccountToken.audience }}{{ fail "audit.nats.serviceAccountToken.audience is required" }}{{ end }}
+{{- if or $v.audit.nats.tokenSecret.name $v.audit.nats.credsSecret.name }}{{ fail "one credential for NATS: audit.nats.serviceAccountToken does not go with tokenSecret or credsSecret" }}{{ end }}
+{{- end }}
 {{- if eq (include "session.saName" .) (include "session.mintSaName" .) }}{{ fail "serviceAccount.name and mint.serviceAccount.name are the same: the server and the minter need identities of their own" }}{{ end }}
 {{- if not (has $v.store.type (list "dynamodb" "postgres" "socket")) }}{{ fail "store.type is required: dynamodb, postgres or socket" }}{{ end }}
 {{- if and (eq $v.store.type "dynamodb") (not $v.store.dynamodb.table) }}{{ fail "store.dynamodb.table is required" }}{{ end }}
@@ -230,7 +250,7 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- with $a.nats.credsSecret.name }}
 - --audit-nats-creds=/etc/session-nats/creds/file
 {{- end }}
-{{- with $a.nats.tokenSecret.name }}
+{{- if or $a.nats.tokenSecret.name $a.nats.serviceAccountToken.enabled }}
 - --audit-nats-token-file=/etc/session-nats/token/file
 {{- end }}
 {{- with $a.nats.caSecret.name }}
@@ -419,6 +439,9 @@ containers:
       - {name: nats-{{ $n }}, mountPath: /etc/session-nats/{{ $n }}, readOnly: true}
       {{- end }}
       {{- end }}
+      {{- if $v.audit.nats.serviceAccountToken.enabled }}
+      - {name: nats-token, mountPath: /etc/session-nats/token, readOnly: true}
+      {{- end }}
       {{- end }}
       {{- if $v.actorToken.enabled }}
       - {name: actor-token, mountPath: /var/run/session-actor, readOnly: true}
@@ -468,6 +491,18 @@ volumes:
       items: [{key: {{ $s.key }}, path: file}]
   {{- end }}
   {{- end }}
+  {{- with $v.audit.nats.serviceAccountToken }}
+  {{- if .enabled }}
+  - name: nats-token
+    projected:
+      defaultMode: 0444
+      sources:
+        - serviceAccountToken:
+            audience: {{ .audience | quote }}
+            expirationSeconds: {{ int .expirationSeconds }}
+            path: file
+  {{- end }}
+  {{- end }}
   {{- end }}
   {{- if $v.actorToken.enabled }}
   - name: actor-token
@@ -513,7 +548,7 @@ tolerations: {{- toYaml . | nindent 2 }}
 labels:
   {{- include "session.selector" .root | nindent 2 }}
   app.kubernetes.io/component: {{ .component }}
-  {{- with .root.Values.podLabels }}
+  {{- with merge (deepCopy (.root.Values.podLabels | default dict)) (.root.Values.commonLabels | default dict) }}
   {{- toYaml . | nindent 2 }}
   {{- end }}
 annotations:

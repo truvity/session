@@ -14,6 +14,10 @@ imagePullPolicy: IfNotPresent   # of the session container, in the server's and 
 imagePullSecrets: []            # of all pods, e.g. [{name: regcred}]
 nameOverride: ""       # in place of the chart's name in object names and labels; at most 40 characters are used
 fullnameOverride: ""   # the name of the objects, at most 40 characters are used; empty is the release name, followed by the chart's name if it does not hold it
+# Further labels of every object of the chart and of its pods, e.g. {app.kubernetes.io/part-of: web}. No selector uses them. The
+# labels that the chart sets itself (app.kubernetes.io/name, instance, component, version and managed-by, and helm.sh/chart) are
+# refused. A label of podLabels, or of the PodMonitor or the rules, wins over one of these.
+commonLabels: {}
 
 replicaCount: 2        # the pods of `serve`
 
@@ -100,6 +104,13 @@ audit:
     credsSecret: {}      # {name: ..., key: ...}: a NATS credentials file (--audit-nats-creds); not together with tokenSecret
     tokenSecret: {}      # {name: ..., key: ...}: the token for NATS (--audit-nats-token-file)
     caSecret: {}         # {name: ..., key: ...}: the CA of the NATS server, PEM (--audit-nats-tls-ca)
+    # A token of the server's ServiceAccount, projected by Kubernetes, as the token for NATS, in place of tokenSecret and
+    # credsSecret (--audit-nats-token-file; the program reads the file at every connect). Your NATS server must accept it. Only
+    # the server's pods mount it, not the minter's.
+    serviceAccountToken:
+      enabled: false            # mount the token and pass its file to `serve`
+      audience: ""              # the audience that your NATS server expects. Required when enabled
+      expirationSeconds: 3600   # the lifetime of the token that Kubernetes is asked for; at least 600
   sqs:
     queueUrl: ""         # --audit-sqs, the URL of the FIFO queue
   socket:
@@ -139,6 +150,9 @@ serviceAccount:          # the server's identity: Decrypt under the root, never 
 mint:
   schedule: "17 * * * *"   # the schedule of the CronJob that runs `session mint`
   firstRun: true         # a Job at install, and again when the pods' spec or the documents change
+  backoffLimit: 3        # further attempts of a Job of the CronJob; 0 is one attempt for each scheduled time. The first Job has 6
+  timeZone: ""           # the time zone of schedule, e.g. Etc/UTC; empty is the one of the cluster's controller manager
+  startingDeadlineSeconds: 1800   # a run that could not start this long after its time is skipped; at least 10
   serviceAccount:        # the minter's identity: may only make pairs under the root
     create: true           # false: the ServiceAccount exists, and name is required
     name: ""               # empty is the name of the objects with -mint
@@ -181,7 +195,12 @@ networkPolicy:
   metricsFrom: []
   egress:
     enabled: false       # DNS plus `rules`; you list the store, the key service, the issuers and audit
-    rules: []            # NetworkPolicy egress rules
+    rules: []            # NetworkPolicy egress rules, of the server's policy and of the minter's
+    serverRules: []      # further egress rules of the server only, e.g. to the issuer and to NATS
+    mintRules: []        # further egress rules of the minter only
+    # The addresses that DNS may be asked at, e.g. ["10.0.0.10/32"]; empty is port 53 anywhere. Some network plugins see the
+    # address of the DNS pods and not of their Service: list what yours sees.
+    dnsCIDRs: []
 
 # Objects of the Prometheus Operator (monitoring.coreos.com/v1), whose definitions the cluster must have. docs/monitoring.md
 # lists the alerts and links the page that says what to do for each.
@@ -206,7 +225,8 @@ monitoring:
 
 podDisruptionBudget:
   enabled: true     # for the server's pods; made only with replicaCount above 1
-  minAvailable: 1   # its minAvailable
+  minAvailable: null     # its minAvailable, a number or a percentage; with maxUnavailable empty too, it is 1
+  maxUnavailable: null   # its maxUnavailable, in place of minAvailable; set only one of the two
 
 resources:          # of the session container in the server's pods. The server sets Go's memory limit to 75 % of
                     # limits.memory at its start; a GOMEMLIMIT in extraEnv wins

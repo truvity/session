@@ -3,6 +3,15 @@
 What changed in session, newest first. What is built and what is not is in the
 [design](docs/design.md#16-status-and-next-steps).
 
+## Unreleased
+
+- The chart `session` has new values, all optional. Unset, it renders what it rendered before. Not breaking: no flag or right changes.
+  - `audit.nats.serviceAccountToken` (`enabled`, `audience`, `expirationSeconds`): a projected ServiceAccount token as the NATS token, mounted in the server's pods only. It does not go with `tokenSecret` or `credsSecret`.
+  - `networkPolicy.egress.serverRules` and `mintRules`: egress rules of one of the two, beside `rules`. `networkPolicy.egress.dnsCIDRs`: DNS egress to these addresses only.
+  - `mint.backoffLimit` (3), `mint.timeZone` (none) and `mint.startingDeadlineSeconds` (1800).
+  - `podDisruptionBudget.maxUnavailable`, in place of `minAvailable`; the chart refuses both. The default of `minAvailable` is now empty, which is 1.
+  - `commonLabels`: further labels of every object and pod, in no selector.
+
 ## v0.15.3
 
 - **Fix:** a busy `serve` on a machine with many processors was stopped by the kernel at the memory limit of its container (512 MiB in the chart), because Go had no memory limit of its own. Now, when `GOMEMLIMIT` is not set, `serve` sets Go's memory limit to 75 % of the memory limit of its cgroup (version 2, else version 1; the smallest of the cgroup and its parents) and says at its start, in the line `memory limit of Go`, what holds. A `GOMEMLIMIT` of your own wins, also `off`. Without a limit of a cgroup nothing changes. Not breaking: no flag, right or value changes.

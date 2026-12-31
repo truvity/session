@@ -44,6 +44,12 @@ spec:
     - ports:
         - {protocol: UDP, port: 53}
         - {protocol: TCP, port: 53}
+      {{- with $np.egress.dnsCIDRs }}
+      to:
+        {{- range . }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      {{- end }}
     {{- $t := $.Values.telemetry }}
     {{- if and $t.endpoint $t.egress.to }}
     {{- $port := regexFind ":[0-9]+$" (urlParse $t.endpoint).host | trimPrefix ":" | default (ternary "443" "80" (hasPrefix "https://" $t.endpoint)) }}
@@ -51,7 +57,8 @@ spec:
       ports:
         - {protocol: TCP, port: {{ $t.egress.port | default $port | int }}}
     {{- end }}
-    {{- with $np.egress.rules }}
+    {{- $own := ternary $np.egress.serverRules $np.egress.mintRules (eq $component "server") }}
+    {{- with concat ($np.egress.rules | default list) ($own | default list) }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
   {{- end }}
