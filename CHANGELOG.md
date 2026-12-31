@@ -5,6 +5,7 @@ What changed in session, newest first. What is built and what is not is in the
 
 ## Unreleased
 
+- **Fix:** a busy `serve` on a machine with many processors was stopped by the kernel at the memory limit of its container (512 MiB in the chart), because Go had no memory limit of its own. Now, when `GOMEMLIMIT` is not set, `serve` sets Go's memory limit to 75 % of the memory limit of its cgroup (version 2, else version 1; the smallest of the cgroup and its parents) and says at its start, in the line `memory limit of Go`, what holds. A `GOMEMLIMIT` of your own wins, also `off`. Without a limit of a cgroup nothing changes. Not breaking: no flag, right or value changes.
 - A new test, `just test-openbao-root` (session on PostgreSQL with its one root in OpenBao's Transit engine), and its documentation ([the root in OpenBao](docs/choose-installation.md#the-root-in-openbao), not production ready). Not breaking: no program, flag or chart change.
 
 ## v0.15.2

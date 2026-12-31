@@ -72,7 +72,7 @@ Both pods.
 
 <a id="session.resources"></a>[**`resources`**](#session.resources) · map · default `{requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}`
 
-Of the session container in the server's pods.
+Of the session container in the server's pods. The server sets Go's memory limit to 75 % of limits.memory at its start; a GOMEMLIMIT in extraEnv wins.
 
 <a id="session.podAnnotations"></a>[**`podAnnotations`**](#session.podAnnotations) · map · default `{}`
 

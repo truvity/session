@@ -208,7 +208,8 @@ podDisruptionBudget:
   enabled: true     # for the server's pods; made only with replicaCount above 1
   minAvailable: 1   # its minAvailable
 
-resources:          # of the session container in the server's pods
+resources:          # of the session container in the server's pods. The server sets Go's memory limit to 75 % of
+                    # limits.memory at its start; a GOMEMLIMIT in extraEnv wins
   requests: {cpu: 50m, memory: 128Mi}
   limits: {memory: 512Mi}
 podAnnotations: {}   # further annotations of the server's and the minter's pods
