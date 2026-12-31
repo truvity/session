@@ -26,6 +26,7 @@ import (
 
 	"github.com/truvity/session/internal/atoomx"
 	"github.com/truvity/session/internal/sealer"
+	"github.com/truvity/session/internal/signin"
 	"github.com/truvity/session/internal/storetest"
 )
 
@@ -105,9 +106,9 @@ func keyServiceInRealTime(t *testing.T) {
 	start("two pods that start together over the limit wait", false, 2, 24, 5*time.Second, true)
 	start("a start over a limit that names no time waits", false, 1, 12, 12*time.Second, false)
 	start("under the root, a start over the limit of calls waits", true, 1, 8, 3*time.Second, true)
-	at("a mint over a limit that names a time finishes", func(t *testing.T) { mintOverTheLimit(t, 4, 12, 5*time.Second, 0, true) })
+	at("a mint over a limit that names a time finishes", func(t *testing.T) { mintOverTheLimit(t, 4, mintRate(), 5*time.Second, 0, true) })
 	at("a mint over a limit that names no time is repaired by the next run", func(t *testing.T) {
-		mintOverTheLimit(t, 4, 12, 25*time.Second, 0, false)
+		mintOverTheLimit(t, 4, mintRate(), 25*time.Second, 0, false)
 	})
 }
 
@@ -931,6 +932,15 @@ func keyServiceRefusedDoesNotCount(t *testing.T) {
 			t.Errorf("after the window: %v", err)
 		}
 	}
+}
+
+// mintRate is a limit of calls that the first mint of four sites meets at any time of the day: it makes 16 pairs, and 8 in the first
+// hour of a day (UTC), when the next day's are not due yet (signin.MintAhead). What one run leaves fits in the next one.
+func mintRate() int {
+	if time.Since(time.Now().UTC().Truncate(signin.Interval)) < signin.Interval-signin.MintAhead {
+		return 6
+	}
+	return 12
 }
 
 // mintOverTheLimit is one run of `session mint` for the sites against a service that allows rate calls in per, of which used are
