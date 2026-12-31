@@ -45,6 +45,8 @@ type Store struct {
 	WritesDown atomic.Bool
 	// HoldWrites, when set, holds every Transact until the channel is closed, or until the caller's deadline.
 	HoldWrites atomic.Pointer[chan struct{}]
+	// BeforeGet, when set, is called by the next Get, once, before it reads.
+	BeforeGet atomic.Pointer[func()]
 
 	fail *failure // FailTransactOnce's pending failure, under mu
 }
@@ -224,6 +226,9 @@ func (s *Store) Get(ctx context.Context, req *connect.Request[storev1.ItemGetReq
 	s.Gets.Add(1)
 	if req.Msg.GetLinearizable() {
 		s.LinearGets.Add(1)
+	}
+	if hook := s.BeforeGet.Swap(nil); hook != nil {
+		(*hook)()
 	}
 	if err := s.gate(ctx); err != nil {
 		return nil, err

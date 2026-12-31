@@ -406,6 +406,44 @@ func TestASignInTransactionIsUsedOnce(t *testing.T) {
 	}
 }
 
+// Two callbacks with one state at the same moment: both have read the transaction before either deletes it, and one gets it.
+func TestASignInTransactionTakenTwiceAtOnce(t *testing.T) {
+	e := newEnv(t, "storetest", func(o *core.Options) { o.Rules.StoreTimeout = time.Minute })
+	ctx := context.Background()
+	state := core.NewID()
+	if err := e.core.PutSignIn(ctx, state, &core.SignIn{Started: e.clock.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	e.mem.HoldWrites.Store(&release)
+	before := e.mem.Transacts.Load()
+	results := make(chan error, 2)
+	for range 2 {
+		go func() {
+			_, err := e.core.TakeSignIn(ctx, state)
+			results <- err
+		}()
+	}
+	for end := time.Now().Add(20 * time.Second); e.mem.Transacts.Load() < before+2; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("waited for the two deletes")
+		}
+	}
+	close(release)
+	won := 0
+	for range 2 {
+		switch err := <-results; {
+		case err == nil:
+			won++
+		case !errors.Is(err, core.ErrNotFound):
+			t.Fatal(err)
+		}
+	}
+	if won != 1 {
+		t.Fatalf("%d callbacks got the transaction", won)
+	}
+}
+
 func TestAnExpiredSignInTransactionIsRefused(t *testing.T) {
 	e := newEnv(t, "storetest")
 	ctx := context.Background()
