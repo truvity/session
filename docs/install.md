@@ -73,7 +73,7 @@ Result: a version number and two names, written down.
 
 #### Check where a release comes from
 
-Releases after 0.17.0 carry a build provenance attestation for each image (`session`, `session-echo`, `session-signin`) and each chart (`charts/session`, `charts/session-infra`). Check them with the [GitHub CLI](https://cli.github.com/), signed in (`gh auth login`). The images and charts are public, so no `docker login` is needed. An image:
+Releases after 0.17.1 carry a build provenance attestation for each image (`session`, `session-echo`, `session-signin`) and each chart (`charts/session`, `charts/session-infra`). Check them with the [GitHub CLI](https://cli.github.com/), signed in (`gh auth login`). The images and charts are public, so no `docker login` is needed. An image:
 
 ```sh
 gh attestation verify oci://ghcr.io/truvity/session:X.Y.Z --repo truvity/session --signer-workflow truvity/ci-workflows/.github/workflows/sign-images.yaml --source-ref refs/tags/vX.Y.Z
