@@ -98,7 +98,7 @@ func natsAuditor(t *testing.T, f *fakeNATS, token string, o audit.Options) (a *a
 	}
 	renew(token)
 	away = &atomic.Bool{}
-	tr, stop, err := audit.NATS(audit.NATSOptions{URL: f.url(), Stream: "audit", Subject: "audit.session", TokenFile: file, Away: away})
+	tr, stop, err := audit.NATS(audit.NATSOptions{URL: f.url(), Stream: "audit", Subject: "audit.session", TokenFile: file, Away: away, Scope: "development"})
 	if err != nil {
 		t.Fatal(err)
 	}

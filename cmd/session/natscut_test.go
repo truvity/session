@@ -103,7 +103,7 @@ func TestARecordWhoseAnswerIsLostLandsOnceOnNATS(t *testing.T) {
 		t.Fatal(err)
 	}
 	var cut cutter
-	tr, stop, err := audit.NATS(audit.NATSOptions{URL: cut.listen(t, strings.TrimPrefix(url, "nats://")), Stream: stream, Subject: subject, TokenFile: tokenFile})
+	tr, stop, err := audit.NATS(audit.NATSOptions{URL: cut.listen(t, strings.TrimPrefix(url, "nats://")), Stream: stream, Subject: subject, TokenFile: tokenFile, Scope: "local"})
 	if err != nil {
 		t.Fatal(err)
 	}

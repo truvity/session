@@ -3,6 +3,13 @@
 What changed in session, newest first. What is built and what is not is in the
 [design](docs/design.md#16-status-and-next-steps).
 
+## Unreleased
+
+- **Fix:** with `--audit-nats` and `--audit-sqs`, session named the emitter of its messages `session`, while each record names its actor `session@<scope>`. The [truvity/audit](https://github.com/truvity/audit) writer refuses a record where the two differ. The emitter is now `session@<scope>`, the scope of `--audit-scope` (`local` when unset) ([decision 0081](docs/decisions/0081-the-emitter-name-is-the-records-actor.md), proposed). Not breaking: no flag, right or value changes.
+  - Records sent by an earlier release, also those still in the queue and those of old pods during a rolling update, carry the old name: look for them in your writer's quarantine.
+  - With `--audit-socket`, the driver beside session names the emitter: it must be `session@<scope>`.
+  - The writer's project for session's records is `session`: [what the audit writer must be told](docs/install.md#what-the-audit-writer-must-be-told).
+
 ## v0.16.0
 
 - **Fix:** of two sign-out requests for one session at the same moment, the second could be answered as one without a live session: without `id_token_hint`, so that an issuer may ask the person to confirm, and on a site of several issuers that remembers no choice without the issuer's sign-out at all. It now gets the same answer as the first. session's own session always ended, and nobody gained access. Requests join on one replica only, and the [design](docs/design.md#8-logout) now says what two replicas do. Not breaking: no flag, right or value changes.

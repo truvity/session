@@ -532,7 +532,7 @@ func (a *app) openTransport() error {
 	}
 	f := a.f.audit
 	f.nats.Away = &a.auditAway
-	tr, stop, err := auditTransport(f, a.cfg, out)
+	tr, stop, err := auditTransport(f, auditScope(a.f.auditScope), a.cfg, out)
 	if err != nil {
 		return err
 	}

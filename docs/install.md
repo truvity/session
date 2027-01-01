@@ -154,6 +154,17 @@ Without the ACK controllers, make the table (binary keys `pk` and `sk`, time to 
 helm template session-infra oci://ghcr.io/truvity/charts/session-infra --version X.Y.Z --namespace session --values infra.yaml
 ```
 
+### What the audit writer must be told
+
+These are the rules of the [truvity/audit](https://github.com/truvity/audit) writer. The examples use the scope `production`, which is `--audit-scope production` (the chart's `audit.scope`). Unset, the scope is `local`.
+
+| In the writer | For session |
+| --- | --- |
+| The project, and so the log | `session`, a project of its own. The writer takes a record only when `metadata.product.name` is the name of its project, so session's records are refused in the log of another product, and listing `session` in that log's `products` does not change this. Give session a queue or stream of its own |
+| The scope (`--scope`, and the `AuditLog`) | The same as session's `--audit-scope`: `production` |
+| The emitter of session's messages | `session@production`, the `actor.user.uid` of every record. With `--audit-nats` and `--audit-sqs` session sends this name itself. With `--audit-socket` the driver beside session names the emitter: start atoom's `transport-spool` with `--emitter session@production` |
+| `--workload-emitters` | Nothing for session. It writes no record whose actor is a verified workload caller, and no gate's refusal: the actor is always `session@production` |
+
 ### Kubernetes with the chart
 
 First give your audit writer session's catalogue. Without it, the writer quarantines every record of session.
