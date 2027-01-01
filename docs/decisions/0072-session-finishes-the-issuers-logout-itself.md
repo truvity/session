@@ -43,3 +43,7 @@ Both were seen: the second in the conformance suite on a machine whose disk stoo
 | A longer `StoreTimeout` | It holds for every check, and the proxy must wait longer than that |
 | Keep the token in the store and let a job finish it | It needs the store that is away, and a job for what lasts two minutes |
 | Answer 200 before the work is done | The issuer would hold a logout as done that may fail |
+
+## Amendment of 2027-01-01: the time of a stop
+
+Added after the first version of this record, and nothing above it is changed. All ports now close together within the 10 seconds, and the logouts have what is left of those 10 seconds and 3 seconds more, at least about 4 seconds with the second that giving up takes.
