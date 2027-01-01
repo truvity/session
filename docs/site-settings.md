@@ -115,20 +115,34 @@ The one key slot of a site is the anchor key, `client-assertion-a`, of a site na
 
 ### Test an issuer before a refresh counts
 
-A refreshed ID token without `groups` takes the person's groups away. So before you switch on `session.refresh_every_route`, or a route of mode `exchange`, for a site whose policy or identity header uses groups, test the issuer. Once for each issuer, with a client set up as the site's own is:
+A refreshed ID token without `groups` takes the person's groups away. So before you switch on `session.refresh_every_route`, or a route of mode `exchange`, for a site whose policy or identity header uses groups, test the issuer. Once for each issuer, with a client set up as the site's own is, on a test site that nobody else uses (other people raise the counters below too):
 
 1. Take a test person who is in at least one group, and a test site with `session.refresh_every_route: true`. An access token lifetime of a few minutes keeps the wait short; keep it shorter than `session.idle`, or the session ends first.
 2. Sign in as that person, open `/_session/whoami` and note `groups`.
 3. To test a removal too, the person needs at least two groups: take them out of one at the issuer now.
 4. Wait until the access token is due: its lifetime less 30 seconds after the sign-in. When the issuer names no lifetime, session takes 5 minutes.
-5. Load one page of the site, on a route that reads the session (`/_session/whoami` never refreshes). `session_refreshes_total` with `outcome="ok"` rises by one for the site ([metrics](telemetry.md), summed over the replicas). If you are sent to sign in instead, the session ended and nothing is tested: check that the issuer gives a refresh token.
-6. Open `/_session/whoami` again and read `groups`.
+5. Note `session_refreshes_total` and `session_signins_total`, both with `outcome="ok"`, for the site ([metrics](telemetry.md), summed over the replicas). Then load one page on a route that reads the session (`/_session/whoami` never refreshes), and read both again.
+6. Go on only if the refreshes rose **and** the sign-ins did not. Then open `/_session/whoami` again and read `groups`.
+
+Otherwise nothing is tested, whatever whoami shows:
+
+| What you see | What it means |
+| --- | --- |
+| `session_refreshes_total` with `outcome="refused"` or `"error"` rose, and the page answered 503 | The issuer refused the refresh, or did not answer it usably. The old groups stay |
+| No count of the refreshes rose | No refresh was made: the token was not due yet, or the refresh did not reach the issuer |
+| `session_refreshes_total` with `outcome="ended"` rose | The issuer no longer takes the refresh token, and the session ended |
+| `session_signins_total` with `outcome="ok"` rose | The session ended and the browser signed in again, perhaps without asking you. The groups are those of the new sign-in |
+| A failed `session.refresh` in the audit records with the reason `no_refresh_token` | The issuer gave no refresh token, and the session ended. No refresh is counted |
+| The same with the reason `id_token_subject` | The new ID token named another person or issuer, and the session ended. The refresh is still counted as `ok` |
+
+After a test that counts:
 
 | `groups` now | What it means |
 | --- | --- |
 | None | The issuer must put `groups` into the ID token at a refresh as at a sign-in |
 | As noted in step 2 | A refresh does not take groups away. After step 3 it also means that a removal does not count: the issuer sent no new ID token, or one with the old groups |
 | Without the group of step 3, the others there | A refresh keeps the groups, and a removal counts |
+| Any other set | The ID token of a refresh carries other groups than that of the sign-in: make the issuer put the same ones into both, and test again |
 
 Look at the audit records too. A failed `session.refresh` with the reason `id_token` means that session did not take the new ID token. It kept the old groups, unless only `auth_time` differed, so unchanged groups prove nothing: find the cause ([what is checked](policy.md#what-a-decision-reads)) and test again.
 
