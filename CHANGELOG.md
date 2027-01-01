@@ -3,7 +3,7 @@
 What changed in session, newest first. What is built and what is not is in the
 [design](docs/design.md#16-status-and-next-steps).
 
-## Unreleased
+## v0.16.2
 
 - **Security fix, please update.** The ports of `session serve` have fixed time and size limits ([the ports](docs/proxies.md#the-service-and-its-ports)). An operator may notice: headers above about 64 KiB are refused, and a gRPC check message above 256 KiB is refused, which matters only if the proxy sends request bodies to the check.
 - At a stop, all ports stop taking requests at once and the open ones get 10 seconds together, after which a gRPC check that is still running is waited for, so that a refreshed token is saved; logouts that are still worked on get what is left of the 10 seconds and then at least about 4 seconds. Not breaking: no flag, right or value changes.
