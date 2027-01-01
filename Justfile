@@ -442,7 +442,7 @@ test-dynamodb:
     #!/usr/bin/env bash
     set -euo pipefail
     name="session-test-ddb-$$"
-    port=$((20000 + RANDOM % 20000))
+    port=$((20000 + RANDOM % 12000))
     docker run -d --rm --name "$name" -p "127.0.0.1:$port:8000" {{ dynamodb_image }} -jar DynamoDBLocal.jar -inMemory -sharedDb >/dev/null
     trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
     for _ in $(seq 1 60); do
@@ -459,7 +459,7 @@ test-postgres:
     #!/usr/bin/env bash
     set -euo pipefail
     name="session-test-pg-$$"
-    port=$((20000 + RANDOM % 20000))
+    port=$((20000 + RANDOM % 12000))
     docker run -d --rm --name "$name" -p "127.0.0.1:$port:5432" -e POSTGRES_HOST_AUTH_METHOD=trust {{ postgres_image }} >/dev/null
     trap 'docker rm -f -v "$name" >/dev/null 2>&1 || true' EXIT
     up=""
@@ -480,7 +480,7 @@ test-nats:
     #!/usr/bin/env bash
     set -euo pipefail
     name="session-test-nats-$$"
-    port=$((20000 + RANDOM % 20000))
+    port=$((20000 + RANDOM % 12000))
     token=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')
     docker run -d --rm --name "$name" -p "127.0.0.1:$port:4222" {{ nats_image }} -js --auth "$token" >/dev/null
     trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
@@ -500,7 +500,7 @@ test-keycloak:
     #!/usr/bin/env bash
     set -euo pipefail
     name="session-test-kc-$$"
-    port=$((20000 + RANDOM % 20000))
+    port=$((20000 + RANDOM % 12000))
     mport=$((port + 1))
     password=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')
     docker run -d --rm --name "$name" --network host \
@@ -556,7 +556,7 @@ test-conformance:
     docker pull -q {{ nginx_image }} >/dev/null
     docker pull -q {{ browser_image }} >/dev/null
     name="session-test-kc-$$"
-    port=$((20000 + RANDOM % 20000))
+    port=$((20000 + RANDOM % 12000))
     mport=$((port + 1))
     password=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')
     docker run -d --rm --name "$name" --network host \
@@ -583,7 +583,7 @@ test-oidf:
     docker pull -q {{ oidf_image }} >/dev/null
     docker pull -q {{ oidf_mongo_image }} >/dev/null
     name="session-test-oidf-$$"
-    base=$((20000 + RANDOM % 20000))
+    base=$((20000 + RANDOM % 12000))
     db=$base front=$((base + 1)) server=$((base + 2))
     trap 'docker rm -f "$name-db" "$name" >/dev/null 2>&1 || true' EXIT
     docker run -d --rm --name "$name-db" --network host {{ oidf_mongo_image }} --bind_ip 127.0.0.1 --port "$db" >/dev/null
@@ -693,7 +693,7 @@ test-socket-drivers:
     keydriver mint mint.sock purposes-mint.json
     # PostgreSQL keeps its data in its container, which is stopped and started by the test, so it is not --rm. Bridge networks and the
     # loopback (for the store linked into the binary) reach it, so it asks no password.
-    pgport=$((20000 + RANDOM % 20000))
+    pgport=$((20000 + RANDOM % 12000))
     docker run -d --label "session-test=$net" --name "$net-pg" -p "127.0.0.1:$pgport:5432" -e POSTGRES_HOST_AUTH_METHOD=trust \
       {{ postgres_image }} >/dev/null
     # On the default network, where its published port answers on every host, and on the test's network as pg, for the store driver.
