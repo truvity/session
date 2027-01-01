@@ -585,6 +585,9 @@ func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 	if len(is.Resources) > 0 {
 		redeem["resource"] = is.Resources // RFC 8707 section 2.2: the token request names the resource too
 	}
+	// The lifetime of the access token is counted from before the request, as at a refresh, so that the stored end is never
+	// later than the real one (decision 0083).
+	asked := time.Now()
 	status, err := h.postForm(ctx, is, is.tokenURL, redeem, &tok)
 	if err != nil || status != http.StatusOK || tok.IDToken == "" || tok.AccessToken == "" {
 		left := leftAt(ctx, "token", status, err)
@@ -622,7 +625,7 @@ func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 		IDToken: tok.IDToken, AccessToken: tok.AccessToken, RefreshToken: tok.RefreshToken,
 	}
 	if tok.ExpiresIn > 0 {
-		rec.AccessExpiry = time.Now().Unix() + tok.ExpiresIn
+		rec.AccessExpiry = asked.Unix() + tok.ExpiresIn
 	}
 	id, err := h.core.Create(ctx, rec, tx.Started)
 	if errors.Is(err, core.ErrLoggedOut) {

@@ -55,12 +55,16 @@ The configuration that the tests run is [examples/envoy/envoy.yaml](../examples/
 - The same for `/.well-known/oauth-protected-resource` and every path under it, when a route takes a bearer token ([agents](agents.md)).
 - `failure_mode_allow: false` and `status_on_error: ServiceUnavailable`.
 - `allowed_headers`: `cookie`, `authorization`, `accept`, `sec-fetch-mode`, `sec-fetch-site`, `origin`, `x-requested-with`.
-- A check timeout longer than session's store timeout plus its exchange timeout (1.5 s + 2 s by default; the example has 4 s). A store that reads in time and writes slowly can add one store timeout, at most once a minute for each session.
+- A check timeout longer than session's store timeout plus its exchange timeout (1.5 s + 2 s by default; the example has 4 s). On an exchange route of a site with `refresh_every_route` it is twice the exchange timeout (4 s by default). A store that reads in time and writes slowly can add one store timeout, at most once a minute for each session.
+- A slow store adds more while a sign-in token is being refreshed ([0083](decisions/0083-a-temporary-failure-of-a-refresh.md)). Give the timeout more room where the store can be slow. With the default timeouts:
+  - A check that waits for another check's refresh, on a route without an exchange: up to 6 s. The rare cases, a lock taken too late and released, or an ended pause found late, bring the limits to 8 s.
+  - On an exchange route the exchange comes on top, with its own exchange timeout and store calls. Measured: 6.2 s with 0.7 s for each store call, 9.6 s with 1.4 s.
+  - The check that refreshes takes longer still. It also writes the lock, then the new tokens, or after a temporary failure the mark of the pause.
 - An access log that does not print `cookie` or `authorization`.
 
 ## Envoy Gateway
 
-[examples/envoy-gateway/site.yaml](../examples/envoy-gateway/site.yaml) states the same rules in Envoy Gateway's API. **It has not been run**, so check it against your Envoy Gateway version. It sets **no check timeout**. It must be longer than the time session itself may take, which is 3.5 s by default ([Envoy](#envoy), above): see how your version sets the timeout of `extAuth`, and set it. It has:
+[examples/envoy-gateway/site.yaml](../examples/envoy-gateway/site.yaml) states the same rules in Envoy Gateway's API. **It has not been run**, so check it against your Envoy Gateway version. It sets **no check timeout**. It must be longer than the time session itself may take, with a store that answers quickly the exchange timeout twice (4 s by default) on an exchange route of a site with `refresh_every_route`, 3.5 s otherwise, and more with a slow one ([Envoy](#envoy), above): see how your version sets the timeout of `extAuth`, and set it. It has:
 
 - an `HTTPRoute` for `/_session/` with no `SecurityPolicy`;
 - the app's `HTTPRoute`, with a `SecurityPolicy` that has `extAuth` (`failOpen: false`, `headersToExtAuth`);

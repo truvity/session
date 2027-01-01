@@ -97,6 +97,7 @@ Forward the port first, as above. `session_login_required_total` has a `cause`: 
 | --- | --- |
 | `session_idle_refresh_failed_total` rises | Writes fail, and active people reach the idle limit: [SessionStoreWriteFailed](how-to/alerts/sessionstorewritefailed.md), or [SessionDataKeyMissing](how-to/alerts/sessiondatakeymissing.md) when it fires too |
 | `session_refreshes_total` with `outcome="ended"` rises | The issuer ended the sessions, as it should |
+| `session_refreshes_total` with `outcome="error"` rises, and few or no checks are 503 | The issuer fails refreshes for a while, and requests pass on the old access token until it ends ([0083](decisions/0083-a-temporary-failure-of-a-refresh.md)) |
 | `no_session` rises for everybody, with no failed write | The store was emptied or replaced, or the key format changed. See [signing keys](key-rotation.md) |
 | Only `no_cookie` | The browser or the proxy drops the cookie |
 

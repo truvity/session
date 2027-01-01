@@ -87,7 +87,7 @@ With that line, the root key refused the server: check the key policy, the role 
 
 #### exchange
 
-session could not exchange the sign-in token for an API token. Possible causes are that the issuer does not answer, that session cannot sign its client assertion (then as `identity`), or that the store fails. Check that the issuer answers (from your machine):
+session could not exchange the sign-in token for an API token. Possible causes are that the issuer does not answer, or answers 429 or a 5xx, which the discovery document does not show, that the sign-in token has ended and could not be refreshed (an ended token is not exchanged), that session cannot sign its client assertion (then as `identity`), or that the store fails. Check that the issuer answers (from your machine):
 
 ```sh
 curl -sS -o /dev/null -w '%{http_code}\n' ISSUER/.well-known/openid-configuration
@@ -97,7 +97,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' ISSUER/.well-known/openid-configuratio
 
 #### refresh
 
-Only on a site with `session.refresh_every_route`. The issuer does not answer or refuses the client at the refresh, or session cannot sign the client assertion (then as `identity`), or the store does not take the refresh lock. Check the issuer as above, then the store.
+Only on a site with `session.refresh_every_route`. The issuer does not answer or fails for a while (429 or a 5xx) and the old access token has ended, or it refuses the client at the refresh, or session cannot sign the client assertion (then as `identity`), or the store does not take the refresh lock. Check the issuer as above, then the store.
 
 #### bearer
 

@@ -24,10 +24,21 @@ var (
 	errSessionEnded = errors.New("session: the sign-in token could not be refreshed")
 	// errExchangeRefused: the issuer refused the exchange for this audience. The session stays.
 	errExchangeRefused = errors.New("session: the issuer refused the exchange")
+	// errStillRefreshing: the wait for another check's refresh reached its own limit. It is answered as a temporary failure
+	// is (decision 0083).
+	errStillRefreshing = errors.New("session: waiting for the refresh of another check: its limit ended")
 )
 
 // pollEvery is how often a check that waits for another check's exchange looks at the cache again.
 const pollEvery = 50 * time.Millisecond
+
+// A store call that fails this close to the limit of a wait ended because the wait did: a driver may end a call a moment before
+// the caller's own timer does.
+const waitSlack = 10 * time.Millisecond
+
+// A check that has waited begins no write of the refresh lock when less than this is left of its wait. The write is not cut at
+// the limit, because a write that is cut off may still arrive and leave a lock that nobody holds (decision 0083).
+const lockMargin = 500 * time.Millisecond
 
 // The kinds of the items under a session's key: a cached token and an exchange lock, one of each for each audience.
 const (
@@ -82,11 +93,16 @@ func (c *Core) cached(ctx context.Context, key []byte) (string, bool, error) {
 // lock takes a lock of a session (an exchange's or the refresh's): a put on the condition that the key is absent, which ends on
 // its own after ttl, so a check that dies holding it does not block the next one for long.
 func (c *Core) lock(ctx context.Context, key []byte, ttl time.Duration) (bool, uint64, error) {
+	return c.lockIf(ctx, key, ttl, &storev1.Condition{Key: key, Expect: &storev1.Condition_Absent{Absent: true}})
+}
+
+// lockIf is lock on a condition of the caller's.
+func (c *Core) lockIf(ctx context.Context, key []byte, ttl time.Duration, cond *storev1.Condition) (bool, uint64, error) {
 	// The write is not cut short by the caller: a lock that was taken and never learnt of would be held until it ends.
 	bctx, cancel := c.bound(context.WithoutCancel(ctx))
 	defer cancel()
 	res, err := c.items.Transact(bctx, connect.NewRequest(&storev1.TransactRequest{
-		Conditions: []*storev1.Condition{{Key: key, Expect: &storev1.Condition_Absent{Absent: true}}},
+		Conditions: []*storev1.Condition{cond},
 		Puts:       []*storev1.Put{{Key: key, Value: []byte{1}, ExpiresAt: timestamppb.New(c.now().Add(ttl))}},
 	}))
 	if aborted(err) {
@@ -166,6 +182,10 @@ func (c *Core) exchange(ctx context.Context, s *Session, audience string, entry 
 	if err != nil {
 		return "", err
 	}
+	// A sign-in token whose end is known and has passed is not exchanged, whatever the refresh above gave (decision 0083).
+	if s.AccessExpiry != 0 && !c.now().Before(time.Unix(s.AccessExpiry, 0)) {
+		return "", errors.New("session: the sign-in token has ended, so it is not exchanged")
+	}
 	xctx, end := c.span(ctx, SpanExchange)
 	t, err := iss.Exchange(xctx, s.AccessToken, audience)
 	c.countExchange(ctx, err, t.AccessToken != "", end)
@@ -229,28 +249,55 @@ func (c *Core) refreshDue(s *Session) bool {
 // check that holds the lock reads the session again before it refreshes, and the others wait for what it writes: s is then the
 // session as the store holds it. A session whose access token another check has replaced is taken as it is, also when the new
 // token is already due, so that waiting checks do not refresh one after another. A session that ended in the meantime is
-// errSessionEnded.
+// errSessionEnded. A refresh that failed for a while, or that another check has not finished when the wait for it ends
+// (decision 0083), is no error while the sign-in access token has not ended.
 func (c *Core) freshen(ctx context.Context, s *Session) error {
 	// Once for a check: a token that lives no longer than the skew is due as soon as it is stored, and an exchange that
 	// follows the check's own refresh would otherwise refresh again.
 	if s.freshened || !c.refreshDue(s) {
 		return nil
 	}
-	if err := c.refreshOnce(ctx, s); err != nil {
+	err := c.refreshOnce(ctx, s)
+	var temp *TemporaryError
+	if errors.As(err, &temp) || errors.Is(err, errStillRefreshing) {
+		err = c.onOldToken(ctx, s, err)
+	}
+	if err != nil {
 		return err
 	}
 	s.freshened = true
 	return nil
 }
 
-// refreshOnce is freshen for a sign-in token that is due.
+// refreshOnce is freshen for a sign-in token that is due. A check that does not get the lock waits for the other check's refresh
+// at most the exchange timeout. That limit bounds every read of the wait, and a read that it ends is the end of the wait, not a
+// failure of the store; a store that fails before the limit is one. A write of the lock is bounded by its own timeout only: none
+// begins late in the wait, and a lock that a check learns of after the limit is released (decision 0083). After the wait
+// freshen reads the session once more.
 func (c *Core) refreshOnce(ctx context.Context, s *Session) error {
-	ctx, cancel := context.WithTimeout(ctx, c.rules.ExchangeTimeout)
+	limit := time.Now().Add(c.rules.ExchangeTimeout)
+	wait, cancel := context.WithDeadline(ctx, limit)
 	defer cancel()
+	over := func() bool { return wait.Err() != nil || !time.Now().Add(waitSlack).Before(limit) }
+	// waitEnded says whose limit ended the wait: a caller that is gone, or out of time, is answered as before.
+	waitEnded := func() error {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("session: waiting for the refresh of another check: %w", err)
+		}
+		return errStillRefreshing
+	}
+	// cut is the error of a step of the wait: what the end of the wait caused is the end of the wait.
+	cut := func(err error) error {
+		var temp *TemporaryError
+		if err == nil || errors.Is(err, errSessionEnded) || errors.As(err, &temp) || !over() {
+			return err
+		}
+		return waitEnded()
+	}
 	lockKey := []byte(string(s.key) + "/" + childRefresh)
 	seen, seenExpiry := s.AccessToken, s.AccessExpiry
 	done := false
-	reload := func() error {
+	reload := func(ctx context.Context) error {
 		fresh, err := c.loadKey(ctx, s.key)
 		if errors.Is(err, ErrNotFound) {
 			return errSessionEnded
@@ -265,25 +312,57 @@ func (c *Core) refreshOnce(ctx context.Context, s *Session) error {
 	// The holder needs the lock for the issuer's call and for the writes after it, each of which has a time of its own, and
 	// for the write of the lock, the read under it, the proof that the session can be sealed and an audit event.
 	ttl := c.rules.ExchangeTimeout + c.saveTimeout() + 3*c.rules.StoreTimeout + time.Second
-	for {
-		held, version, err := c.lock(ctx, lockKey, ttl)
+	for first := true; ; first = false {
+		var held bool
+		var version uint64
+		var err error
+		if first || time.Until(limit) >= lockMargin {
+			held, version, err = c.lock(ctx, lockKey, ttl)
+		}
+		// Only the lock that the first write of a check takes was not waited for.
+		waited := !first || !held
+		if err == nil && !held && !over() {
+			held, version, err = c.behindLock(ctx, lockKey, ttl, limit, first)
+		}
 		if err != nil {
-			return err
+			return cut(err)
+		}
+		if held && waited && over() {
+			c.unlock(lockKey, version)
+			return waitEnded()
 		}
 		if held {
-			defer c.unlock(lockKey, version)
-			if err := reload(); err != nil || done {
+			marked := false
+			defer func() {
+				if !marked {
+					c.unlock(lockKey, version)
+				}
+			}()
+			// This check refreshes: it no longer waits, and the limit of the wait does not bound what follows.
+			if err := reload(ctx); err != nil || done {
 				return err
 			}
-			return c.refresh(ctx, s)
+			err := c.refresh(ctx, s)
+			var temp *TemporaryError
+			if errors.As(err, &temp) {
+				marked = c.markFailed(lockKey, version, temp)
+			}
+			return err
+		}
+		if over() {
+			return waitEnded()
 		}
 		select {
-		case <-ctx.Done():
-			return fmt.Errorf("session: waiting for the refresh of another check: %w", ctx.Err())
+		case <-wait.Done():
+			return waitEnded()
 		case <-time.After(pollEvery):
 		}
-		if err := reload(); err != nil || done {
-			return err
+		if err := reload(wait); err != nil || done {
+			return cut(err)
+		}
+		// Before the lock is tried again: a wait that is over takes no lock.
+		if over() {
+			return waitEnded()
 		}
 	}
 }
@@ -298,7 +377,8 @@ const unnamedLifetime = 5 * time.Minute
 // refresh asks the session's issuer for new tokens and stores them; the caller holds the refresh lock. A refresh the
 // issuer refuses with invalid_grant (the refresh token is no longer good), or a session without a refresh token, ends the
 // session (errSessionEnded). Any other refusal (such as invalid_client, a fault of the installation, not of the person) and
-// an issuer that does not answer are outages: the session stays and the check answers 503 (decision 0016). A new ID token
+// an issuer that does not answer are outages: the session stays and the check answers 503 (decision 0016), unless the failure
+// is a *TemporaryError and the old access token has not ended (decision 0083). A new ID token
 // that names another person ends the session too; one that fails another check is dropped and the old one kept (decision
 // 0055).
 func (c *Core) refresh(ctx context.Context, s *Session) error {
@@ -328,6 +408,9 @@ func (c *Core) refresh(ctx context.Context, s *Session) error {
 	call, cancelCall := context.WithTimeout(detached, c.rules.ExchangeTimeout)
 	defer cancelCall()
 	call, endSpan := c.span(call, SpanRefresh)
+	// The lifetime of the new access token is counted from before the call, so that the stored end is never later than the
+	// real one.
+	called := c.now()
 	r, err := iss.Refresh(call, s.RefreshToken)
 	c.countRefresh(err, r.AccessToken != "", endSpan)
 	var refused *RefusedError
@@ -362,9 +445,9 @@ func (c *Core) refresh(ctx context.Context, s *Session) error {
 		rec.AccessExpiry = 0
 		switch {
 		case r.ExpiresIn > 0:
-			rec.AccessExpiry = c.now().Add(r.ExpiresIn).Unix()
+			rec.AccessExpiry = called.Add(r.ExpiresIn).Unix()
 		case c.rules.RefreshEveryRoute:
-			rec.AccessExpiry = c.now().Add(unnamedLifetime).Unix()
+			rec.AccessExpiry = called.Add(unnamedLifetime).Unix()
 		}
 		if r.RefreshToken != "" {
 			rec.RefreshToken = r.RefreshToken
