@@ -3,7 +3,7 @@
 What changed in session, newest first. What is built and what is not is in the
 [design](docs/design.md#16-status-and-next-steps).
 
-## Unreleased
+## v0.16.1
 
 - **Fix:** with `--audit-nats` and `--audit-sqs`, session named the emitter of its messages `session`, while each record names its actor `session@<scope>`. The [truvity/audit](https://github.com/truvity/audit) writer refuses a record where the two differ. The emitter is now `session@<scope>`, the scope of `--audit-scope` (`local` when unset) ([decision 0081](docs/decisions/0081-the-emitter-name-is-the-records-actor.md), proposed). Not breaking: no flag, right or value changes.
   - Records sent by an earlier release with those two flags, also those still in the queue and those of old pods during a rolling update, carry the old name: look for them in your writer's quarantine.
