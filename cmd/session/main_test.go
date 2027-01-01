@@ -49,7 +49,7 @@ func TestTheAuditTransportIsAnExplicitSwitch(t *testing.T) {
 	}
 	// Each one builds its client; the credentials file is not read here, so the case without one builds.
 	for _, f := range []auditFlags{{stdout: true}, {socket: socketPath}, {sqs: queueURL}, {nats: natsSet}} {
-		tr, stop, err := auditTransport(f, cfg, &bytes.Buffer{})
+		tr, stop, err := auditTransport(f, "local", cfg, &bytes.Buffer{})
 		if err != nil || tr == nil || stop == nil {
 			t.Fatalf("%+v: %v", f, err)
 		}
@@ -88,7 +88,7 @@ func TestTheAuditTransportRefusesZeroOrSeveral(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), want) {
 				t.Fatalf("%s with %s: %v", all[i].name, all[j].name, err)
 			}
-			if _, _, err := auditTransport(f, cfg, &bytes.Buffer{}); err == nil {
+			if _, _, err := auditTransport(f, "local", cfg, &bytes.Buffer{}); err == nil {
 				t.Fatalf("%s with %s: built", all[i].name, all[j].name)
 			}
 		}
@@ -127,7 +127,7 @@ func TestTheNATSSwitchNeedsItsSettingsAndOnlyThen(t *testing.T) {
 
 // atoom's transport/sqs refuses a queue that is not FIFO: a standard queue does not keep the order (decision 0032).
 func TestTheSQSSwitchNeedsAFIFOQueue(t *testing.T) {
-	if _, _, err := auditTransport(auditFlags{sqs: "https://sqs.example.com/audit"}, cfg, &bytes.Buffer{}); err == nil ||
+	if _, _, err := auditTransport(auditFlags{sqs: "https://sqs.example.com/audit"}, "local", cfg, &bytes.Buffer{}); err == nil ||
 		!strings.Contains(err.Error(), "FIFO") {
 		t.Fatalf("a standard queue: %v", err)
 	}

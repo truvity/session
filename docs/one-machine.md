@@ -106,7 +106,7 @@ session does not store its security-audit records. `serve` sends each one to a t
 | In `serve.env` | What you have to run |
 | --- | --- |
 | `--audit-nats URL --audit-nats-stream AUDIT --audit-nats-subject audit.session` (the file as it comes) | A NATS server with JetStream, a stream that captures the subject (session creates none), and the writer as its consumer. On the loopback, require a token (`--audit-nats-token-file`), or every local user can publish records |
-| `--audit-socket DIR/emit.sock` | atoom's `transport-spool` driver in front of the writer |
+| `--audit-socket DIR/emit.sock` | atoom's `transport-spool` driver in front of the writer, started with `--emitter session@SCOPE` ([what the writer must be told](install.md#what-the-audit-writer-must-be-told)) |
 | `--audit-sqs QUEUE_URL` | An SQS FIFO queue that `serve`'s identity may send to, and the writer as its consumer |
 | `--audit-stdout` | Nothing. The records are lines in the journal, no writer gets them: for development and tests |
 

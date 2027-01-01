@@ -18,9 +18,15 @@ import (
 	"github.com/truvity/session/internal/atoomx"
 )
 
-// Emitter is the name session gives itself to an in-process transport driver (the header Atoom-Emitter of NATS, the message
-// attribute atoom-emitter of SQS): the product, as the audit writer knows it.
-const Emitter = Product
+// EmitterName is the name session gives itself to an in-process transport driver (the header Atoom-Emitter of NATS, the message
+// attribute atoom-emitter of SQS): <component>@<scope>, which is what every record of that scope says in actor.user.uid. The
+// audit writer refuses a record whose actor is not the emitter that the transport names (decision 0081). The component and the
+// scope are the ones the Auditor gives emitter.Config, so pass Options.Scope here. Over --audit-socket the transport driver beside
+// session names the emitter, and the operator gives it this name.
+func EmitterName(scope string) string { return Component + "@" + scope }
+
+// errNoScope says a driver was asked for without the scope that its emitter name needs.
+var errNoScope = errors.New("audit: the scope of the log is required")
 
 // NATSConsumer is the durable consumer name the NATS driver's options require. session only emits, and an emit never reads it
 // (atoom's transport/nats: Emit publishes to the subject); the consumer is the writer's, made by the deployment.
@@ -33,6 +39,8 @@ type NATSOptions struct {
 	URL string
 	// Stream is the JetStream stream of the log; Subject is the subject an emit publishes to, which the stream captures.
 	Stream, Subject string
+	// Scope is the scope of the log, the Options.Scope of the Auditor: it is the second half of the emitter name (EmitterName).
+	Scope string
 	// Creds is a NATS credentials file (a user JWT and its seed); TokenFile a file that holds a token, read at every connect.
 	// At most one of the two.
 	Creds, TokenFile string
@@ -51,6 +59,8 @@ func NATS(o NATSOptions) (transportv1alpha1connect.TransportServiceClient, func(
 	switch {
 	case o.URL == "" || o.Stream == "" || o.Subject == "":
 		return nil, nil, errors.New("audit: the NATS URL, stream and subject are required")
+	case o.Scope == "":
+		return nil, nil, errNoScope
 	case o.Creds != "" && o.TokenFile != "":
 		return nil, nil, errors.New("audit: a NATS credentials file and a token file are exclusive")
 	}
@@ -84,7 +94,8 @@ func NATS(o NATSOptions) (transportv1alpha1connect.TransportServiceClient, func(
 		end()
 		return nil, nil, err
 	}
-	svc, err := natstransport.New(natstransport.Options{JetStream: js, Stream: o.Stream, Subject: o.Subject, Consumer: NATSConsumer, Emitter: Emitter})
+	svc, err := natstransport.New(natstransport.Options{JetStream: js, Stream: o.Stream, Subject: o.Subject, Consumer: NATSConsumer,
+		Emitter: EmitterName(o.Scope)})
 	if err != nil {
 		end()
 		return nil, nil, err
@@ -96,8 +107,12 @@ func NATS(o NATSOptions) (transportv1alpha1connect.TransportServiceClient, func(
 
 // SQS mounts atoom's Go transport/sqs driver in this process over the given client and FIFO queue (a Lambda function, which has no
 // spool sidecar, decision 0030). The queue is the deployment's; the driver makes nothing and refuses a queue that is not FIFO.
-func SQS(api sqstransport.API, queueURL string) (transportv1alpha1connect.TransportServiceClient, func(), error) {
-	svc, err := sqstransport.New(sqstransport.Options{SQS: api, QueueURL: queueURL, Emitter: Emitter})
+// scope is the Options.Scope of the Auditor, as in NATSOptions.
+func SQS(api sqstransport.API, queueURL, scope string) (transportv1alpha1connect.TransportServiceClient, func(), error) {
+	if scope == "" {
+		return nil, nil, errNoScope
+	}
+	svc, err := sqstransport.New(sqstransport.Options{SQS: api, QueueURL: queueURL, Emitter: EmitterName(scope)})
 	if err != nil {
 		return nil, nil, err
 	}

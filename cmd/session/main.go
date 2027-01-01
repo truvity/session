@@ -758,8 +758,9 @@ func (a auditFlags) choice() (string, error) {
 // a transport driver (--audit-socket); atoom's Go transport/nats (--audit-nats) or transport/sqs (--audit-sqs, the switch of a
 // Lambda function, which has no spool sidecar), mounted in this process; or, with --audit-stdout for local development, the driver
 // Lines in this process, which writes each record as one JSON line to w. Exactly one of them. The connection and credentials of
-// NATS, and the SQS client's region and credentials (from cfg), are the host's: atoom's drivers know no deployment.
-func auditTransport(a auditFlags, cfg aws.Config, w io.Writer) (transportv1alpha1connect.TransportServiceClient, func(), error) {
+// NATS, and the SQS client's region and credentials (from cfg), are the host's: atoom's drivers know no deployment. scope is the
+// scope of the log that the sites' Auditors write (auditScope): the drivers in this process name the emitter from it (decision 0081).
+func auditTransport(a auditFlags, scope string, cfg aws.Config, w io.Writer) (transportv1alpha1connect.TransportServiceClient, func(), error) {
 	kind, err := a.choice()
 	if err != nil {
 		return nil, nil, err
@@ -768,9 +769,11 @@ func auditTransport(a auditFlags, cfg aws.Config, w io.Writer) (transportv1alpha
 	case "socket":
 		return audit.Socket(a.socket), func() {}, nil
 	case "nats":
-		return audit.NATS(a.nats)
+		o := a.nats
+		o.Scope = scope
+		return audit.NATS(o)
 	case "sqs":
-		return audit.SQS(awssqs.NewFromConfig(cfg), a.sqs)
+		return audit.SQS(awssqs.NewFromConfig(cfg), a.sqs, scope)
 	default:
 		client, stop := audit.NewLines(w).Mount()
 		return client, stop, nil

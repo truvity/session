@@ -82,6 +82,7 @@ Each record stands alone: status and date, context, decision, consequences and r
 | [0078](0078-the-authorizer-reads-a-due-policy-before-it-decides.md) | The authorizer reads a policy document that is due before it decides, at most 1.5 s, and keeps the set in force when it cannot (proposed) |
 | [0079](0079-a-start-opens-the-data-keys-of-a-sign-in.md) | A start of `serve` opens the data keys that a sign-in uses, side by side, best effort and at most 5 s, so that a sign-in right after a restart needs no key store (proposed) |
 | [0080](0080-an-installation-moves-to-the-chart-side-by-side.md) | An installation with manifests of its own moves to the chart side by side, under other names; the chart makes selector labels and object names no more settable (proposed) |
+| [0081](0081-the-emitter-name-is-the-records-actor.md) | The emitter name a transport carries is `session@<scope>`, the actor of the record (proposed; supersedes one sentence of 0032) |
 
 ## How the records are kept
 

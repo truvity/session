@@ -58,12 +58,12 @@ func TestTheSignInRecordLandsOnceOnNATS(t *testing.T) {
 	if err := os.WriteFile(tokenFile, []byte(token+"\n"), 0o600); err != nil { //nolint:gosec // a file in the test's own directory
 		t.Fatal(err)
 	}
-	tr, stop, err := auditTransport(auditFlags{nats: audit.NATSOptions{URL: url, Stream: stream, Subject: subject, TokenFile: tokenFile}}, cfg, nil)
+	tr, stop, err := auditTransport(auditFlags{nats: audit.NATSOptions{URL: url, Stream: stream, Subject: subject, TokenFile: tokenFile}}, auditScope(""), cfg, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer stop()
-	a, err := audit.New(audit.Options{Transport: tr, Pseudonyms: sealertest.New(t).(*sealer.Sealer), Release: "0.0.0-dev", Scope: "local"})
+	a, err := audit.New(audit.Options{Transport: tr, Pseudonyms: sealertest.New(t).(*sealer.Sealer), Release: "0.0.0-dev", Scope: auditScope("")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,9 +76,6 @@ func TestTheSignInRecordLandsOnceOnNATS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := raw.Header.Get("Atoom-Emitter"); got != audit.Emitter {
-		t.Fatalf("emitter %q", got)
-	}
 	var m transportv1.Message
 	if err := proto.Unmarshal(raw.Data, &m); err != nil {
 		t.Fatal(err)
@@ -89,6 +86,12 @@ func TestTheSignInRecordLandsOnceOnNATS(t *testing.T) {
 	}
 	if md, _ := rec["metadata"].(map[string]any); md["event_code"] != "session.sign-in" || md["uid"] != m.GetId() {
 		t.Fatalf("the record: %s", m.GetPayload())
+	}
+	// The audit writer refuses a record whose actor is not the emitter that the transport names: compare the two as stored.
+	actor, _ := rec["actor"].(map[string]any)
+	user, _ := actor["user"].(map[string]any)
+	if got := raw.Header.Get("Atoom-Emitter"); got != "session@local" || got != user["uid"] {
+		t.Fatalf("emitter %q, actor.user.uid %v", got, user["uid"])
 	}
 
 	// A retry of the same message, as the emitter makes one after an answer it did not get, is one message in the stream.
