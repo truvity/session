@@ -366,10 +366,7 @@ func (c *Core) verifyBearer(ctx context.Context, route Route, raw string) (t *be
 	var cl Claims
 	_ = json.Unmarshal(m["name"], &cl.Name)
 	_ = json.Unmarshal(m["email"], &cl.Email)
-	// groups from the token's groups claim; one that is not a list of strings is no groups, never a guess.
-	if err := json.Unmarshal(m["groups"], &cl.Groups); err != nil {
-		cl.Groups = nil
-	}
+	cl.Groups = groupList(m["groups"])
 	t.claims = cl
 	d := sha256.Sum256([]byte(raw))
 	t.hash = hex.EncodeToString(d[:])

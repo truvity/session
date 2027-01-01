@@ -56,7 +56,7 @@ Each record stands alone: status and date, context, decision, consequences and r
 | [0052](0052-session-moves-to-wrapped-signing-rings-under-one-root-key-per-installation.md) | session moves to wrapped signing rings under one root key per installation: `session mint` and `session serve` as two workloads, the seal rules, hardening, and the retirement of the slots; supersedes 0050 and the slots of 0038; built in the unreleased changes (proposed); its hardening is amended by 0066 |
 | [0053](0053-a-back-channel-logout-is-safe-to-retry.md) | A back-channel logout is safe to retry: the sessions end first and the `jti` is claimed after; a logout by subject reaches only the sessions created up to its `iat` plus one minute; a tombstone never moves back (proposed) |
 | [0054](0054-a-sign-out-page.md) | A sign-out page, `GET /_session/signout`: one button that makes the logout of S6, for an app with no sign-out of its own (proposed) |
-| [0055](0055-the-id-token-of-a-refresh.md) | The ID token of a refresh is checked before it is stored; one that names another person ends the session (proposed) |
+| [0055](0055-the-id-token-of-a-refresh.md) | The ID token of a refresh is checked before it is stored; one that names another person ends the session; the groups of a stored one replace the session's (0082) (proposed) |
 | [0056](0056-the-openid-foundation-relying-party-tests.md) | session is tested with the OpenID Foundation's relying-party test plans, with one recorded difference (proposed) |
 | [0057](0057-an-unsigned-email-header.md) | A site may send the person's email in a plain, unsigned header: `email_header`, off by default (proposed) |
 | [0058](0058-agents-and-software-as-callers.md) | Agents as callers: metadata for a resource with a path, the calling client in the identity header and an optional list of clients; a bearer on an `exchange` route by delegated exchange (proposed) |
@@ -83,6 +83,7 @@ Each record stands alone: status and date, context, decision, consequences and r
 | [0079](0079-a-start-opens-the-data-keys-of-a-sign-in.md) | A start of `serve` opens the data keys that a sign-in uses, side by side, best effort and at most 5 s, so that a sign-in right after a restart needs no key store (proposed) |
 | [0080](0080-an-installation-moves-to-the-chart-side-by-side.md) | An installation with manifests of its own moves to the chart side by side, under other names; the chart makes selector labels and object names no more settable (proposed) |
 | [0081](0081-the-emitter-name-is-the-records-actor.md) | The emitter name a transport carries is `session@<scope>`, the actor of the record (proposed; supersedes one sentence of 0032) |
+| [0082](0082-the-groups-follow-the-id-token-of-a-refresh.md) | The groups of a session follow the ID token of a refresh; one without the claim means no groups (proposed; supersedes, for the groups, what 0007 and 0016 say of claims cached at sign-in) |
 
 ## How the records are kept
 

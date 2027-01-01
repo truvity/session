@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 )
@@ -100,7 +101,8 @@ func (c *Core) IdentityClaims(s *Session, route Route, now time.Time) map[string
 // identityFor returns the signed identity header of the session for the route.
 func (c *Core) identityFor(ctx context.Context, s *Session, route Route) (string, error) {
 	now := c.now()
-	key := string(s.key) + "\x00" + route.Audience
+	// The groups are part of the key: a refresh may change them (decision 0082), and no header signed before is reused then.
+	key := string(s.key) + "\x00" + route.Audience + "\x00" + fmt.Sprintf("%q", s.Claims.Groups)
 	if h, ok := c.identity.get(key, now); ok {
 		return h, nil
 	}

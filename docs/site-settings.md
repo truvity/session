@@ -110,7 +110,7 @@ The one key slot of a site is the anchor key, `client-assertion-a`, of a site na
 | `signin.post_logout_redirect` | Where the issuer sends the browser after its end-session: a path of the site, an `https` URL, or `none` for no `post_logout_redirect_uri`. Unset is the site's root ([0043](decisions/0043-level-1-drop-in-for-envoy-gateways-oidc-filter.md)) |
 | `session.idle` | The idle lifetime. The default is 30 minutes |
 | `session.max` | The maximum lifetime. The default is 8 hours |
-| `session.refresh_every_route` | Off by default. `true` refreshes the sign-in token when it ends on every route with a session, not only on an exchange route. So a person the issuer no longer accepts loses access then ([0061](decisions/0061-a-site-may-refresh-the-sign-in-on-every-route.md)) |
+| `session.refresh_every_route` | Off by default. `true` refreshes the sign-in token when it ends on every route with a session, not only on an exchange route. So a person the issuer no longer accepts loses access then ([0061](decisions/0061-a-site-may-refresh-the-sign-in-on-every-route.md)), and a change of the person's groups counts then, if the issuer answers a refresh with a new ID token ([0082](decisions/0082-the-groups-follow-the-id-token-of-a-refresh.md)) |
 | `session.persistent_cookie` | Off by default. Gives the session cookie an end date ([0062](decisions/0062-a-site-may-give-the-session-cookie-an-end-date.md)) |
 
 ## Policy

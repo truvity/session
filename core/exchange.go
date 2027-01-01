@@ -343,15 +343,17 @@ func (c *Core) refresh(ctx context.Context, s *Session) error {
 	if r.AccessToken == "" {
 		return errors.New("session: the issuer answered a refresh without a token")
 	}
-	// A new ID token replaces the session's only when it passes the checks of decision 0055.
+	// A new ID token replaces the session's only when it passes the checks of decision 0055; what is taken of one, the
+	// verdict says.
+	var taken idTokenVerdict
 	if r.IDToken != "" {
-		switch reason := c.checkRefreshedIDToken(s, r.IDToken, r.IDTokenVerified); reason {
-		case "":
-		case reasonIDTokenSubject:
-			return end(reason)
-		default:
+		taken = c.checkRefreshedIDToken(s, r.IDToken, r.IDTokenVerified)
+		if taken.reason == reasonIDTokenSubject {
+			return end(taken.reason)
+		}
+		if taken.reason != "" {
 			// The other tokens are taken all the same: with rotation, to drop the new refresh token would end the session.
-			c.Emit(detached, Event{Kind: EventRefreshFailed, Subject: s.Subject, Issuer: s.Issuer, Reason: reason})
+			c.Emit(detached, Event{Kind: EventRefreshFailed, Subject: s.Subject, Issuer: s.Issuer, Reason: taken.reason})
 			r.IDToken = ""
 		}
 	}
@@ -369,6 +371,10 @@ func (c *Core) refresh(ctx context.Context, s *Session) error {
 		}
 		if r.IDToken != "" {
 			rec.IDToken = r.IDToken
+		}
+		// In the same write as the tokens (decision 0082). The other claims stay those of the sign-in.
+		if taken.takesGroups {
+			rec.Claims.Groups = taken.groups
 		}
 	}
 	apply(&s.Record)

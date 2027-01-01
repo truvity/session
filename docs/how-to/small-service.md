@@ -132,7 +132,7 @@ Every request with a method other than `GET`, `HEAD` or `OPTIONS` needs `X-Reque
 - The second row holds only if the provider then refuses the refresh token (`invalid_grant`). [Microsoft Entra ID documents](https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens#token-revocation) that a single sign-out leaves the refresh token of a confidential client alive: do not count on this row there.
 - While the provider does not answer a refresh that is due, session answers 503, not allow.
 - A request that already runs, a stream or a WebSocket included, is not checked again.
-- **The groups are those of the sign-in.** A refresh does not change them. To apply a removal from a group at once, end the person's sessions at the provider, with a back-channel logout.
+- **A removal from a group counts at the next refresh**: with `refresh_every_route: true`, at most the access token's lifetime less 30 seconds later. It needs a provider that answers a refresh with a new ID token that holds the current `groups`. With no new ID token the groups of the sign-in stay. They stay too when session does not take the new ID token (another `aud` or `azp`, an `iat` more than 5 minutes off, keys that could not be fetched): the audit then shows a failed refresh with the reason `id_token`. A token that differs in `auth_time` alone has the same record, and its groups are taken. A new ID token without `groups` means no groups, so check that your provider puts the claim into it also at a refresh. With the setting off, a site like this one never refreshes, and the groups are those of the sign-in. To apply a removal at once, end the person's sessions at the provider, with a back-channel logout.
 
 ## Check that it worked
 
