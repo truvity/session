@@ -71,6 +71,22 @@ The root string must be the same everywhere, character for character. A signing 
 
 Result: a version number and two names, written down.
 
+#### Check where a release comes from
+
+Releases after 0.17.0 carry a build provenance attestation for each image (`session`, `session-echo`, `session-signin`) and each chart (`charts/session`, `charts/session-infra`). Check them with the [GitHub CLI](https://cli.github.com/), signed in (`gh auth login`). An image:
+
+```sh
+gh attestation verify oci://ghcr.io/truvity/session:X.Y.Z --repo truvity/session --signer-workflow truvity/ci-workflows/.github/workflows/sign-images.yaml --source-ref refs/tags/vX.Y.Z
+```
+
+A chart:
+
+```sh
+gh attestation verify oci://ghcr.io/truvity/charts/session:X.Y.Z --repo truvity/session --signer-workflow truvity/ci-workflows/.github/workflows/sign-images.yaml --source-ref refs/tags/vX.Y.Z
+```
+
+The signer is a shared workflow in [truvity/ci-workflows](https://github.com/truvity/ci-workflows), so the command names it. A success proves that the release workflow of `truvity/session` built it from the tag `vX.Y.Z`, not that the program has no faults ([0084](decisions/0084-a-release-attests-its-images-and-charts.md)).
+
 ### Write the site file
 
 Copy the text under `config.documents.site` from the [settings file](#kubernetes-with-the-chart) below into `site.yaml`. Set your host, your issuer and your client id. Set `site:` in the site file to your installation name: with one site, the chart `session` looks for the keys under that name (`alias/session/<site>/root` and `/wrapping`). All settings are in [Settings of a site](site-settings.md), with a full [example](../examples/site.yaml). Then check the file with the program in the image:
