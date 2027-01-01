@@ -3,6 +3,10 @@
 What changed in session, newest first. What is built and what is not is in the
 [design](docs/design.md#16-status-and-next-steps).
 
+## Unreleased
+
+- A release signs and attests its images and its charts by digest, and an installer can check where each comes from: [check where a release comes from](docs/install.md#check-where-a-release-comes-from) ([decision 0084](docs/decisions/0084-a-release-attests-its-images-and-charts.md), proposed). Not breaking: no flag, right or value changes.
+
 ## v0.17.1
 
 - A refresh that fails for a while (the token endpoint answers 429 or a 5xx, or does not answer) is no longer a 503 while the sign-in access token has not ended: the request passes with it, and no check of that session, on any replica, asks the issuer for a refresh again for what `Retry-After` says, between 1 and 10 seconds, or 2 seconds without it ([decision 0083](docs/decisions/0083-a-temporary-failure-of-a-refresh.md), proposed). A check that waits for another check's refresh until its own limit passes the same way, instead of a 503. The pause is about refreshes: the exchange calls of an exchange route still go to the issuer during it. On an exchange route without `refresh_every_route`, a refresh that takes the whole exchange timeout is still a 503. After the token has ended it is 503 as before. A token with no named lifetime, on a site with `refresh_every_route`, has the assumed end of 5 minutes and passes until then. A 429 is no longer a refusal in a refresh, an exchange or a delegated bearer exchange, so an exchange answered 429 with an OAuth error code is a 503, not a 403, and such a refresh counts as `error` in `session_refreshes_total`, not as `refused` or `ended`. A sign-in token whose end has passed is not exchanged, and the end of an access token, at the sign-in and at a refresh, is counted from before the request to the issuer. Not breaking: no flag, right, value or data changes.

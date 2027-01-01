@@ -3,7 +3,8 @@
 # The shared workflow builds and pushes ghcr.io/truvity/session, session-echo and session-signin as X.Y.Z (.goreleaser.yaml),
 # makes the GitHub release (the executables, the one-machine archives, the Lambda zips, SHA256SUMS), then packages
 # charts/session with the digest of the image it just pushed, and charts/session-infra, which holds no image, both with the version of
-# the tag, and pushes them to oci://ghcr.io/truvity/charts. Hosted runner, GHCR through the repository's own GITHUB_TOKEN.
+# the tag, and pushes them to oci://ghcr.io/truvity/charts. Then the images and the charts are signed and attested (decision 0084).
+# Hosted runner, GHCR through the repository's own GITHUB_TOKEN.
 name: Release
 
 on:
@@ -52,3 +53,75 @@ jobs:
       require-image-digests: true
       charts: '["session", "session-infra"]'
       chart-root: charts
+
+  # Everything published is signed and attested by digest (decision 0084), by one shared workflow, so that one signer holds for
+  # images and charts. The jobs below run after publishing, and a tag cannot be made again: re-run the failed job, never the tag
+  # (docs/decisions/0084). The images:
+  sign-images:
+    needs: release
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    uses: truvity/ci-workflows/.github/workflows/sign-images.yaml@81bc1cd3003294d9bdc0f141956a432b8b33d423 # v5.13.0
+    with:
+      images: ${{ needs.release.outputs.images }}
+
+  # The release job only warns when it finds no digest for an image, and signing takes the list as it is.
+  listed:
+    name: every image is in the list to sign
+    needs: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Check
+        env:
+          IMAGES: ${{ needs.release.outputs.images }}
+        run: |
+          set -euo pipefail
+          for image in session session-echo session-signin; do
+            jq -e --arg repo "ghcr.io/truvity/$image" 'any(.[]; .repo == $repo)' <<<"$IMAGES" >/dev/null ||
+              { echo "::error::ghcr.io/truvity/$image is not in the list of published images, so it is not signed (images=$IMAGES)"; exit 1; }
+          done
+
+  # The shared release workflow names the digests of the images only: those of the charts are read from the registry.
+  charts:
+    name: the digests of the charts
+    needs: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      packages: read
+    outputs:
+      charts: ${{ steps.digests.outputs.charts }}
+    steps:
+      - name: Read
+        id: digests
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          charts='[]'
+          for chart in session session-infra; do
+            repo="ghcr.io/truvity/charts/$chart"
+            digest=$(docker buildx imagetools inspect "$repo:${REF_NAME#v}" --format '{{.Manifest.Digest}}') ||
+              { echo "::error::$repo:${REF_NAME#v} cannot be read from the registry"; exit 1; }
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::$repo:${REF_NAME#v} has no digest: $digest"; exit 1; }
+            charts=$(jq -c --arg repo "$repo" --arg digest "$digest" '. + [{repo: $repo, digest: $digest}]' <<<"$charts")
+          done
+          echo "charts=$charts" >>"$GITHUB_OUTPUT"
+
+  sign-charts:
+    needs: charts
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    uses: truvity/ci-workflows/.github/workflows/sign-images.yaml@81bc1cd3003294d9bdc0f141956a432b8b33d423 # v5.13.0
+    with:
+      images: ${{ needs.charts.outputs.charts }}
