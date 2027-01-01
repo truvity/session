@@ -35,6 +35,8 @@ type fakeIssuer struct {
 	expiresIn time.Duration
 	refuse    string // an OAuth error code for every exchange
 	refuseRef string // an OAuth error code for every refresh
+	failRef   error  // the error of every refresh, such as a *core.TemporaryError
+	hang      bool   // a refresh gets no answer: it ends with its call's time, as a temporary failure
 	down      bool
 	n         atomic.Int64
 	idToken   string // the ID token of every refresh
@@ -74,8 +76,12 @@ func (f *fakeIssuer) Refresh(ctx context.Context, rt string) (core.Refreshed, er
 	if end, ok := ctx.Deadline(); ok {
 		f.refLeft = time.Until(end)
 	}
-	slow, arrived := f.slowRef, f.onRefresh
+	slow, arrived, hang := f.slowRef, f.onRefresh, f.hang
 	f.mu.Unlock()
+	if hang {
+		<-ctx.Done()
+		return core.Refreshed{}, &core.TemporaryError{Err: ctx.Err()}
+	}
 	if arrived != nil {
 		arrived()
 		// A call that ends with what arrived did gets no answer, as from a real issuer.
@@ -90,6 +96,9 @@ func (f *fakeIssuer) Refresh(ctx context.Context, rt string) (core.Refreshed, er
 	defer f.mu.Unlock()
 	if f.refuseRef != "" {
 		return core.Refreshed{}, &core.RefusedError{Code: f.refuseRef}
+	}
+	if f.failRef != nil {
+		return core.Refreshed{}, f.failRef
 	}
 	if f.down {
 		return core.Refreshed{}, errors.New("connection refused")

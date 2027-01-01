@@ -18,6 +18,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -104,46 +105,90 @@ type answer struct {
 	Error           string `json:"error"`
 }
 
-// post sends a form with the client's assertion. An OAuth error answer (a 4xx with an error code) is a *core.RefusedError;
-// anything else that is not a 200 with JSON is an outage.
-func (c *Client) post(ctx context.Context, form url.Values) (*answer, error) {
+// reply is how a request that was sent ended.
+type reply struct {
+	status     int    // 0 when no answer came
+	retryAfter string // the Retry-After header of the answer
+	cut        bool   // no answer, or one whose body did not arrive whole
+}
+
+// temporary says whether the failure is one that passes (decision 0083): 429, a 5xx, no answer or a timeout.
+func (r *reply) temporary() bool {
+	return r != nil && (r.cut || r.status == http.StatusTooManyRequests || r.status >= http.StatusInternalServerError)
+}
+
+// post sends a form with the client's assertion. An OAuth error answer (a 4xx with an error code) is a *core.RefusedError,
+// except a 429, which is never one (decision 0083); anything else that is not a 200 with JSON is an outage. The reply is nil
+// when nothing was sent.
+func (c *Client) post(ctx context.Context, form url.Values) (*answer, *reply, error) {
 	a, err := c.o.Asserter.ClientAssertion(ctx, c.o.ClientID, c.o.Issuer, time.Now())
 	if err != nil {
-		return nil, fmt.Errorf("exchange: the client assertion: %w", err)
+		return nil, nil, fmt.Errorf("exchange: the client assertion: %w", err)
+	}
+	// An assertion that was ready only as the time of the call ended: nothing is sent, and that is not the issuer's failure.
+	if err := ctx.Err(); err != nil {
+		return nil, nil, fmt.Errorf("exchange: no time is left for the call after the client assertion: %w", err)
 	}
 	form.Set("client_id", c.o.ClientID)
 	form.Set("client_assertion_type", "urn:ietf:params:oauth:client-assertion-type:jwt-bearer")
 	form.Set("client_assertion", a)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.o.TokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 	res, err := c.o.HTTP.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, &reply{cut: true}, err
 	}
 	defer func() { _ = res.Body.Close() }()
+	sent := &reply{status: res.StatusCode, retryAfter: res.Header.Get("Retry-After")}
 	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if err != nil {
-		return nil, err
+		sent.cut = true
+		return nil, sent, err
 	}
 	var out answer
 	jsonErr := json.Unmarshal(body, &out)
 	switch {
-	case res.StatusCode >= 400 && res.StatusCode < 500 && jsonErr == nil && validCode(out.Error):
-		return nil, &core.RefusedError{Code: out.Error}
+	case res.StatusCode >= 400 && res.StatusCode < 500 && res.StatusCode != http.StatusTooManyRequests && jsonErr == nil &&
+		validCode(out.Error):
+		return nil, sent, &core.RefusedError{Code: out.Error}
 	case res.StatusCode != http.StatusOK:
-		return nil, fmt.Errorf("exchange: the token endpoint answered status %d", res.StatusCode)
+		return nil, sent, fmt.Errorf("exchange: the token endpoint answered status %d", res.StatusCode)
 	case jsonErr != nil:
-		return nil, errors.New("exchange: the token endpoint answered something that is not JSON")
+		return nil, sent, errors.New("exchange: the token endpoint answered something that is not JSON")
 	case out.AccessToken == "":
-		return nil, errors.New("exchange: the token endpoint answered without an access token")
+		return nil, sent, errors.New("exchange: the token endpoint answered without an access token")
 	case !strings.EqualFold(out.TokenType, "Bearer"):
-		return nil, fmt.Errorf("exchange: a token of type %q, not Bearer", out.TokenType)
+		return nil, sent, fmt.Errorf("exchange: a token of type %q, not Bearer", out.TokenType)
 	}
-	return &out, nil
+	return &out, sent, nil
+}
+
+// maxRetryAfter stands for a Retry-After above it; the core holds the pause far below (decision 0083).
+const maxRetryAfter = 24 * time.Hour
+
+// retryAfter reads a Retry-After header (RFC 9110 section 10.2.3): seconds, or an HTTP date, counted from now and not below
+// zero. It says false for a header that is absent or neither.
+func retryAfter(v string, now time.Time) (time.Duration, bool) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0, false
+	}
+	if strings.Trim(v, "0123456789") == "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n > int64(maxRetryAfter/time.Second) {
+			return maxRetryAfter, true
+		}
+		return time.Duration(n) * time.Second, true
+	}
+	t, err := http.ParseTime(v)
+	if err != nil {
+		return 0, false
+	}
+	return min(max(t.Sub(now), 0), maxRetryAfter), true
 }
 
 // validCode accepts an OAuth error code: 1 to 64 characters of the RFC 6749 set without the quote and the backslash (the
@@ -172,7 +217,7 @@ func (c *Client) Exchange(ctx context.Context, subjectToken, audience string) (c
 }
 
 func (c *Client) exchange(ctx context.Context, form url.Values) (core.Token, error) {
-	out, err := c.post(ctx, form)
+	out, _, err := c.post(ctx, form)
 	if err != nil {
 		return core.Token{}, err
 	}
@@ -208,9 +253,15 @@ func (c *Client) Delegate(ctx context.Context, subjectToken, audience string) (c
 	})
 }
 
-// Refresh trades the refresh token for new sign-in tokens (RFC 6749 section 6).
+// Refresh trades the refresh token for new sign-in tokens (RFC 6749 section 6). A failure that passes (429, a 5xx, no
+// answer) is a *core.TemporaryError (decision 0083).
 func (c *Client) Refresh(ctx context.Context, refreshToken string) (core.Refreshed, error) {
-	out, err := c.post(ctx, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refreshToken}})
+	out, sent, err := c.post(ctx, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refreshToken}})
+	if err != nil && sent.temporary() {
+		temp := &core.TemporaryError{Err: err}
+		temp.RetryAfter, temp.HasRetryAfter = retryAfter(sent.retryAfter, time.Now())
+		return core.Refreshed{}, temp
+	}
 	if err != nil {
 		return core.Refreshed{}, err
 	}

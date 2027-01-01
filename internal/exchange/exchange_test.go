@@ -26,6 +26,7 @@ type endpoint struct {
 	form   url.Values
 	status int
 	body   string
+	header http.Header // added to the answer
 }
 
 func (e *endpoint) start(t *testing.T) *httptest.Server {
@@ -40,6 +41,9 @@ func (e *endpoint) start(t *testing.T) *httptest.Server {
 		_ = r.ParseForm()
 		e.form = r.PostForm
 		w.Header().Set("Content-Type", "application/json")
+		for k, v := range e.header {
+			w.Header()[k] = v
+		}
 		w.WriteHeader(e.status)
 		_, _ = w.Write([]byte(e.body))
 	}))

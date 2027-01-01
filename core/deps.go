@@ -26,7 +26,9 @@ const (
 
 // Issuer is the client of the issuer's token endpoint that the check needs for the route mode exchange (decision 0005): the
 // token exchange of RFC 8693, and the refresh of the sign-in token. internal/exchange is the implementation. An answer of the
-// issuer that refuses the request is a *RefusedError; any other error is an outage, and the check answers it with 503.
+// issuer that refuses the request is a *RefusedError; any other error is an outage, and the check answers it with 503. A
+// refresh that fails for a while only is a *TemporaryError, which lets a sign-in token that has not ended be used (decision
+// 0083).
 type Issuer interface {
 	// Exchange trades the session's access token for a token of the audience.
 	Exchange(ctx context.Context, subjectToken, audience string) (Token, error)
@@ -57,6 +59,28 @@ type RefusedError struct {
 }
 
 func (e *RefusedError) Error() string { return "the issuer refused: " + e.Code }
+
+// TemporaryError is a refresh that failed for a while only (decision 0083): the token endpoint answered 429 or a 5xx, or did
+// not answer. Only an Issuer's Refresh returns it. A failure before the request was sent, such as one of the client's
+// assertion, is not one.
+type TemporaryError struct {
+	// RetryAfter is what the Retry-After header of the answer asked for, counted from now; HasRetryAfter says whether the
+	// answer had a usable one.
+	RetryAfter    time.Duration
+	HasRetryAfter bool
+	// Err says what failed. It never holds a token or the body of an answer.
+	Err error
+}
+
+func (e *TemporaryError) Error() string {
+	if e.Err == nil {
+		return "the issuer failed for a while"
+	}
+	return "the issuer failed for a while: " + e.Err.Error()
+}
+
+// Unwrap gives the cause.
+func (e *TemporaryError) Unwrap() error { return e.Err }
 
 // Signer signs the claims of a signed identity header as a compact JWS, with a key of the key port (decision 0005). The key
 // is the service's own, published at /_session/jwks. internal/signin.Signer is the implementation.

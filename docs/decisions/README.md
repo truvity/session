@@ -84,6 +84,7 @@ Each record stands alone: status and date, context, decision, consequences and r
 | [0080](0080-an-installation-moves-to-the-chart-side-by-side.md) | An installation with manifests of its own moves to the chart side by side, under other names; the chart makes selector labels and object names no more settable (proposed) |
 | [0081](0081-the-emitter-name-is-the-records-actor.md) | The emitter name a transport carries is `session@<scope>`, the actor of the record (proposed; supersedes one sentence of 0032) |
 | [0082](0082-the-groups-follow-the-id-token-of-a-refresh.md) | The groups of a session follow the ID token of a refresh; one without the claim means no groups (proposed; supersedes, for the groups, what 0007 and 0016 say of claims cached at sign-in) |
+| [0083](0083-a-temporary-failure-of-a-refresh.md) | A refresh that fails for a while (429, 5xx, no answer) passes on the sign-in token that has not ended, and pauses the refresh of that session in all replicas (proposed; supersedes, for such a failure, the 503 of 0016 and 0061) |
 
 ## How the records are kept
 
