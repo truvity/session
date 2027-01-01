@@ -5,26 +5,26 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
-	atoom.id/blocks/seal v0.43.1
-	atoom.id/blocks/token v0.43.1
-	atoom.id/common v0.43.1
-	atoom.id/key v0.43.1
-	atoom.id/key/awskms v0.43.1
-	atoom.id/key/service v0.43.1
-	atoom.id/key/software v0.43.1
-	atoom.id/otel v0.43.1
-	atoom.id/policy v0.43.1
-	atoom.id/socket v0.43.1
-	atoom.id/source v0.43.1
-	atoom.id/source/appconfig v0.43.1
-	atoom.id/source/file v0.43.1
-	atoom.id/store v0.43.1
-	atoom.id/store/dynamodb v0.43.1
-	atoom.id/store/memory v0.43.1
-	atoom.id/store/postgres v0.43.1
-	atoom.id/transport v0.43.1
-	atoom.id/transport/nats v0.43.1
-	atoom.id/transport/sqs v0.43.1
+	atoom.id/blocks/seal v0.44.0
+	atoom.id/blocks/token v0.44.0
+	atoom.id/common v0.44.0
+	atoom.id/key v0.44.0
+	atoom.id/key/awskms v0.44.0
+	atoom.id/key/service v0.44.0
+	atoom.id/key/software v0.44.0
+	atoom.id/otel v0.44.0
+	atoom.id/policy v0.44.0
+	atoom.id/socket v0.44.0
+	atoom.id/source v0.44.0
+	atoom.id/source/appconfig v0.44.0
+	atoom.id/source/file v0.44.0
+	atoom.id/store v0.44.0
+	atoom.id/store/dynamodb v0.44.0
+	atoom.id/store/memory v0.44.0
+	atoom.id/store/postgres v0.44.0
+	atoom.id/transport v0.44.0
+	atoom.id/transport/nats v0.44.0
+	atoom.id/transport/sqs v0.44.0
 	connectrpc.com/connect v1.21.1
 	github.com/aws/aws-lambda-go v1.55.1
 	github.com/aws/aws-sdk-go-v2 v1.48.0
@@ -45,7 +45,7 @@ require (
 	github.com/jackc/pgx/v5 v5.12.0
 	github.com/nats-io/nats.go v1.55.0
 	github.com/prometheus/common v0.74.0
-	github.com/truvity/audit/emitter v0.30.0
+	github.com/truvity/audit/emitter v0.31.0
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/metric v1.48.0
 	go.opentelemetry.io/otel/trace v1.48.0
@@ -59,8 +59,8 @@ require (
 )
 
 require (
-	atoom.id/driver v0.43.1 // indirect
-	atoom.id/strictjson v0.43.1 // indirect
+	atoom.id/driver v0.44.0 // indirect
+	atoom.id/strictjson v0.44.0 // indirect
 	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.9 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.12 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.12 // indirect
