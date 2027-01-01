@@ -1,11 +1,11 @@
 # Put sign-in in front of a small internal service
 
-For an admin page, a dashboard or a small tool that has no product behind it. At the end, people sign in at your provider, the browser holds one session cookie and no token, your service reads the person's groups from a signed header, and a sign-out at the provider ends access within minutes.
+For an admin page, a dashboard or a small tool that has no product behind it. At the end, people sign in at your provider, the browser holds one session cookie and no access or refresh token, your service reads the person's groups from a signed header, and a sign-out at the provider ends access within minutes.
 
 | You need | How session gives it |
 | --- | --- |
 | One cookie | `__Host-<site>` holds a random session id. A sign-in also sets a short-lived cookie that it clears at the end |
-| No token in the browser | The tokens stay on the server. Your service gets none either |
+| No access or refresh token in the browser | They stay on the server, and your service gets none. The ID token passes through the browser at sign-out, as `id_token_hint` |
 | Access ends after a sign-out at the provider | [Two mechanisms](#how-fast-access-ends): set up both |
 | Roles from a groups claim | `groups` of the ID token is in the identity header of each request |
 
@@ -14,11 +14,15 @@ For an admin page, a dashboard or a small tool that has no product behind it. At
 - An installation of session with its store, root key and audit writer ([choose one](../choose-installation.md)). One installation serves [several sites](../sites.md).
 - A gateway that [asks session](../proxies.md) about each request to your service, and routes `/_session/` to session.
 - A provider that puts `groups`, a list of names, into the ID token.
+- The provider reaches the back-channel logout URI (without it, the first row of [the table](#how-fast-access-ends) does not apply) and `https://tools.example.com/_session/jwks` (or it holds an [anchor key](../key-rotation.md#the-flags)). Your service reaches the key set address too.
 
 ## Steps
 
-1. [Register a client](../install.md#register-the-client-at-the-issuer) at the provider, **with the back-channel logout URI**.
-2. At the provider, give that client's access tokens a short lifetime, such as 5 minutes. Do not add `offline_access` to the scopes: such a refresh token is meant to outlive a sign-out.
+1. [Register a client](../install.md#register-the-client-at-the-issuer) at the provider, **with the back-channel logout URI**. Use `tools.example.com` and `session-tools` where that page has `docs`. For a provider without PAR, set `par: unavailable` under `client`.
+2. At the provider, give that client's access tokens a short lifetime, such as 5 minutes. session needs a refresh token that stops working at the sign-out:
+    - Keycloak gives one without `offline_access`. Do not add it there: an offline token outlives a sign-out.
+    - Okta, Microsoft Entra ID and sluis version 1 give a refresh token only with `offline_access`: add it, and run [check 3](#check-that-it-worked).
+    - With no refresh token at all, leave `refresh_every_route` off, or the session ends with the first access token.
 3. Write the site file, and check it with `session check --site site.yaml`:
 
     ```yaml
@@ -48,6 +52,7 @@ For an admin page, a dashboard or a small tool that has no product behind it. At
     import (
         "context"
         "errors"
+        "fmt"
         "net/http"
         "sync"
         "time"
@@ -59,6 +64,7 @@ For an admin page, a dashboard or a small tool that has no product behind it. At
     const site = "https://tools.example.com" // from configuration, never from the request
 
     var (
+        client   = &http.Client{Timeout: 10 * time.Second} // bounds the fetch of the key set
         mu       sync.Mutex
         verifier *oidc.IDTokenVerifier
         made     time.Time
@@ -70,7 +76,8 @@ For an admin page, a dashboard or a small tool that has no product behind it. At
         mu.Lock()
         defer mu.Unlock()
         if time.Since(made) >= 5*time.Minute {
-            set := oidc.NewRemoteKeySet(context.Background(), site+"/_session/jwks")
+            ctx := oidc.ClientContext(context.Background(), client)
+            set := oidc.NewRemoteKeySet(ctx, site+"/_session/jwks")
             verifier = oidc.NewVerifier(site, set, &oidc.Config{ClientID: site, SupportedSigningAlgs: []string{"ES256"}})
             made = time.Now()
         }
@@ -100,9 +107,19 @@ For an admin page, a dashboard or a small tool that has no product behind it. At
         }
         return p, token.Claims(&p)
     }
+
+    // Admin is a handler. Decide by p.Groups, and know a person by p.IDP and p.Subject together.
+    func Admin(w http.ResponseWriter, r *http.Request) {
+        p, err := Who(r)
+        if err != nil {
+            http.Error(w, "unauthorized", http.StatusUnauthorized)
+            return
+        }
+        fmt.Fprintf(w, "%s of %s, in %v\n", p.Subject, p.IDP, p.Groups)
+    }
     ```
 
-A `POST`, `PUT` or `DELETE` from your pages needs `X-Requested-With: XMLHttpRequest`. For a plain HTML form, see [the CSRF rule of a route](../site-settings.md#the-csrf-rule-of-a-route). For a sign-out button, link to `/_session/signout`.
+Every request with a method other than `GET`, `HEAD` or `OPTIONS` needs `X-Requested-With: XMLHttpRequest`. For a plain HTML form, see [the CSRF rule of a route](../site-settings.md#the-csrf-rule-of-a-route). `/_session/signout` is a page with one button that signs out: link to it.
 
 ## How fast access ends
 
@@ -112,19 +129,17 @@ A `POST`, `PUT` or `DELETE` from your pages needs `X-Requested-With: XMLHttpRequ
 | It does not, and `refresh_every_route: true` | When the access token is due: at most its lifetime less 30 seconds. With 5 minutes, 4 minutes 30 seconds |
 | It does not, and the setting is off (the default) | When the session ends: after `idle` (30 minutes) without use, and for a session in use up to `max` (8 hours) |
 
-- The second row holds only if the provider then refuses the refresh token (`invalid_grant`). session needs a refresh token and `expires_in` from it ([record 0061](../decisions/0061-a-site-may-refresh-the-sign-in-on-every-route.md)).
+- The second row holds only if the provider then refuses the refresh token (`invalid_grant`). [Microsoft Entra ID documents](https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens#token-revocation) that a single sign-out leaves the refresh token of a confidential client alive: do not count on this row there.
 - While the provider does not answer a refresh that is due, session answers 503, not allow.
 - A request that already runs, a stream or a WebSocket included, is not checked again.
 - **The groups are those of the sign-in.** A refresh does not change them. To apply a removal from a group at once, end the person's sessions at the provider, with a back-channel logout.
 
 ## Check that it worked
 
-1. Open the site and sign in. The browser has the cookie `__Host-tools` and no token.
+1. Open the site and sign in. The browser has the cookie `__Host-tools`, and no access or refresh token.
 2. Sign out at the provider, not on the site. Reload: you must sign in again.
-3. To test the second row alone, take the back-channel logout URI off the client and repeat. Wait for the access token to end before you reload.
+3. To test the second row alone, take the back-channel logout URI off the client, sign in and sign out at the provider. Wait 5 minutes (the lifetime of step 2), reload, then put the back-channel URI back.
 
 ## What session does not do here
 
-- It has no user database and no passwords. Your provider knows the people.
-- It has no roles of its own. It passes on `groups`, and your service decides what a group may do. To close a whole route to other groups, use a [policy](../policy.md).
-- It does no billing, plans or quotas.
+It has no user database, passwords, billing, plans or quotas. It has no roles of its own: it passes on `groups`, and your service decides what a group may do. To close a whole route to other groups, use a [policy](../policy.md).
