@@ -89,6 +89,8 @@ The signer is a shared workflow in [truvity/ci-workflows](https://github.com/tru
 
 ### Write the site file
 
+Before you switch on `session.refresh_every_route` or a route of mode `exchange` for a site that uses groups, [test the issuer](site-settings.md#test-an-issuer-before-a-refresh-counts).
+
 Copy the text under `config.documents.site` from the [settings file](#kubernetes-with-the-chart) below into `site.yaml`. Set your host, your issuer and your client id. Set `site:` in the site file to your installation name: with one site, the chart `session` looks for the keys under that name (`alias/session/<site>/root` and `/wrapping`). All settings are in [Settings of a site](site-settings.md), with a full [example](../examples/site.yaml). Then check the file with the program in the image:
 
 ```sh
