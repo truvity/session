@@ -15,6 +15,10 @@ What changed in session, newest first. What is built and what is not is in the
   - A new scope is a new log name and a new emitter name: tell your writer ([what it must be told](docs/install.md#what-the-audit-writer-must-be-told)), and with `--audit-socket` change the driver's `--emitter` with it.
   - On AWS Lambda the flag is in `SESSION_FLAGS`: check it there too.
 - The audit emitter 0.32.0 (before: 0.31.0).
+- **atoom 0.45.0** (before: 0.44.0), and with it pgx 5.13.0. No flag, right or value of session changes, and nothing has to be done to the data. The driver images that the chart and the tests pin are of 0.45.0: move a driver that you run beside session with it. **Check before you update**, if one of these is yours:
+  - A password, token or PIN file of such a driver (for example the token or JWT file of `atoom-key-openbao`, or `--basic-auth-file` of the rqlite store): atoom now cuts one line end only, keeps spaces and tabs, and refuses a second line end. The files that session reads itself (`--postgres-dsn-file`, `--audit-nats-token-file`, `--actor-token-file`) are read as before.
+  - With `--audit-socket`, atoom's `transport-spool` no longer starts without `--emitter`: give it `session@<scope>` (`session@local` without `--audit-scope`).
+  - A PostgreSQL connection string, or `PGSSLCERT`, `PGSSLKEY` or `~/.postgresql`, that names a client certificate: the files must stay readable while session runs, because they are read again at each connection. Use `sslmode=verify-full`.
 
 ## v0.16.2
 
