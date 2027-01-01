@@ -3,7 +3,7 @@
 What changed in session, newest first. What is built and what is not is in the
 [design](docs/design.md#16-status-and-next-steps).
 
-## Unreleased
+## v0.17.0
 
 - **Breaking**: a refresh now takes the person's groups from the new ID token ([decision 0082](docs/decisions/0082-the-groups-follow-the-id-token-of-a-refresh.md), proposed). The policy, the identity header and whoami use them, so a removal from a group, or a new group, counts at a refresh and not only at the next sign-in. No flag, right or value changes, and there is no setting. **Check before you update**, for each issuer of a site that has exchange routes or `session.refresh_every_route`:
   - An issuer that answers a refresh with an ID token but leaves `groups` out of it: from the first refresh the person has no groups, and pages that need a group answer 403. Sessions from before the update too. Make the issuer put the claim into the ID token at a refresh as at a sign-in (the same for a claim that is not a list of strings).
@@ -14,11 +14,11 @@ What changed in session, newest first. What is built and what is not is in the
 - **Breaking** only for an installation with an `--audit-scope` (the chart's `audit.scope`) of another form than this: 1 to 64 letters, digits, `.`, `_` and `-`, starting with a letter or digit. Unset, the scope is `local`, as before. **Check the value before you update.** session now refuses another one when it reads the flags (`serve`, `authorizer`, `mint`, `ring`, `data-keys rotate`, `site erase`), and the chart refuses it at `helm upgrade`. Before, such an installation started, also one with a slash, a space or more than 64 characters. A [truvity/audit](https://github.com/truvity/audit) writer stores no record of such a scope, so an installation whose records arrive there has nothing to change.
   - A new scope is a new log name and a new emitter name: tell your writer ([what it must be told](docs/install.md#what-the-audit-writer-must-be-told)), and with `--audit-socket` change the driver's `--emitter` with it.
   - On AWS Lambda the flag is in `SESSION_FLAGS`: check it there too.
-- The audit emitter 0.34.0 (before: 0.31.0), on atoom 0.45.0 too. session's records are as before. session keeps no record to send later, so the emitter's new refusal of an old stored message (`too_old`) does not reach it.
-- **atoom 0.45.0** (before: 0.44.0), and with it pgx 5.13.0. No flag, right or value of session changes, and nothing has to be done to the data. The driver images that the chart and the tests pin are of 0.45.0: move a driver that you run beside session with it. **Check before you update**, if one of these is yours:
-  - A password, token or PIN file of such a driver (for example the token or JWT file of `atoom-key-openbao`, or `--basic-auth-file` of the rqlite store): atoom now cuts one line end only, keeps spaces and tabs, and refuses a second line end. The files that session reads itself (`--postgres-dsn-file`, `--audit-nats-token-file`, `--actor-token-file`) are read as before.
-  - With `--audit-socket`, atoom's `transport-spool` no longer starts without `--emitter`: give it `session@<scope>` (`session@local` without `--audit-scope`).
-  - A PostgreSQL connection string, or `PGSSLCERT`, `PGSSLKEY` or `~/.postgresql`, that names a client certificate: the files must stay readable while session runs, because they are read again at each connection. Use `sslmode=verify-full`.
+- The audit emitter 0.34.0 (before: 0.31.0). session's records are as before. session keeps no record to send later, so the emitter's new refusal of an old stored message (`too_old`) does not reach it.
+- **atoom 0.45.0** (before: 0.44.0), and with it pgx 5.13.0, which has a [security fix](https://github.com/jackc/pgx/security/advisories/GHSA-w9rp-vfrh-q8vv) of its own. No flag, right or value of session changes, and nothing has to be done to the data. The driver images that the chart and the tests pin are of 0.45.0: move a driver that you run beside session with it. **Check before you update**, if one of these is yours:
+  - **Breaking** only for an installation whose driver reads a password, token or PIN file that is empty, ends with a space, a tab or a blank line, or holds a second line (for example the token or JWT file of `atoom-key-openbao`, or `--basic-auth-file` of the rqlite store, whose image the chart moves by default): atoom now cuts one line end only, keeps spaces and tabs, and refuses an empty file and a second line. The files that session reads itself (`--postgres-dsn-file`, `--audit-nats-token-file`, `--actor-token-file`) are read as before.
+  - With `--audit-socket`, atoom's transport drivers (`transport-spool`, and those of NATS and SQS) no longer start without an emitter name: give them `session@<scope>` (`session@local` without `--audit-scope`).
+  - A client certificate for PostgreSQL, from the connection string, `PGSSLCERT` and `PGSSLKEY` or the directory `~/.postgresql`: its files must stay readable while session runs, because they are read again at each connection. Use `sslmode=verify-full`.
 
 ## v0.16.2
 
