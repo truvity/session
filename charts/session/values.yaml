@@ -96,7 +96,7 @@ keys:
 
 audit:
   transport: ""          # nats | sqs | socket | stdout (stdout reaches no audit writer: development only)
-  scope: ""              # --audit-scope; empty is local
+  scope: ""              # --audit-scope; empty is local; else 1-64 of letters, digits, . _ -, first a letter or digit
   nats:
     url: ""              # --audit-nats; no credentials in it
     stream: ""           # --audit-nats-stream

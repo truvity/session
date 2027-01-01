@@ -86,6 +86,10 @@ func runSiteErase(ctx context.Context, f serveFlags, name, confirm string, w, au
 	if !core.ValidSiteName(name) {
 		return errors.New("site erase: --erase-site NAME is required: 1 to 32 lower-case letters, digits and '-'")
 	}
+	// Before anything is deleted: a scope that the emitter refuses would fail the record of the erasure after it.
+	if err := f.auditScopeChoice(); err != nil {
+		return fmt.Errorf("site erase: %w", err)
+	}
 	if err := f.storeChoice(); err != nil {
 		return fmt.Errorf("site erase: %w", err)
 	}

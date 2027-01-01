@@ -286,7 +286,7 @@ Prints the version.
 
 <a id="flag-audit-nats-token-file"></a>[**`--audit-nats-token-file`**](#flag-audit-nats-token-file): A file holding the token to present to NATS, read at every connect (with `--audit-nats`).
 
-<a id="flag-audit-scope"></a>[**`--audit-scope`**](#flag-audit-scope): The scope of the security-audit log, a label of the installation (unset is local); nothing in session decides by its value.
+<a id="flag-audit-scope"></a>[**`--audit-scope`**](#flag-audit-scope): The scope of the security-audit log, a label of the installation (unset is local): 1 to 64 letters, digits, '.', '_' or '-', starting with a letter or digit; nothing in session decides by its value.
 
 <a id="flag-audit-socket"></a>[**`--audit-socket`**](#flag-audit-socket): The emit socket of atoom's transport port (a transport driver such as transport-spool: DIR/emit.sock), to the audit writer; exactly one of `--audit-socket`, `--audit-nats`, `--audit-sqs` and `--audit-stdout`.
 
