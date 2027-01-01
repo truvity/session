@@ -42,8 +42,9 @@ mint_template=$(policy_block 2)
 for i in "$OPENBAO_IMAGE" "$KEY_OPENBAO_IMAGE" "$POSTGRES_IMAGE"; do docker image inspect "$i" >/dev/null 2>&1 || docker pull -q "$i" >/dev/null; done
 CGO_ENABLED=0 go build -o "$work/session" ./cmd/session
 
-port=$((20000 + RANDOM % 10000))
-pgport=$((port + 10000))
+# Below 32768, where Linux's ports of outgoing connections begin: one of those may hold the port already.
+port=$((20000 + RANDOM % 12000))
+pgport=$((port + 2)) # port + 1 is the cluster port
 address="http://127.0.0.1:$port"
 cat >"$work/bao/config.hcl" <<EOF
 storage "raft" {
