@@ -212,6 +212,8 @@ type signingIssuer struct {
 	// more are fields that the answer to the code has besides, and grants answers the other grants; nil refuses them.
 	more   map[string]any
 	grants func(form url.Values) (status int, answer map[string]any)
+	// keys, when set before the key set is asked for, holds its answer until it is closed; asked is then told of each request.
+	keys, asked chan struct{}
 }
 
 // authorize is the person's sign-in at the issuer, for the pushed request: the code and the state it sends the browser back with.
@@ -304,6 +306,10 @@ func newSigningIssuer(t *testing.T, jwksAddr, host string) *signingIssuer {
 	i := &signingIssuer{jwksAddr: jwksAddr, host: host, key: key}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /jwks", func(w http.ResponseWriter, _ *http.Request) {
+		if i.keys != nil {
+			i.asked <- struct{}{}
+			<-i.keys
+		}
 		_ = json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, KeyID: "issuer-1", Algorithm: "ES256", Use: "sig"}}})
 	})
 	mux.HandleFunc("POST /token", func(w http.ResponseWriter, r *http.Request) {

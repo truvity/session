@@ -33,6 +33,8 @@ The chart makes the Service `session` in the namespace `session` (with a release
 | 9003 | `--check-nginx`, off | nginx `auth_request`, paths `/auth` and `/error-page` | `checks.nginx` |
 | 9090 | `--admin`, `127.0.0.1:9090` | `/healthz` and `/metrics` | Always, on every address |
 
+Every port has fixed limits. A request whose headers are above about 64 KiB (8 KiB on the admin port) gets 431, and the gRPC check takes a message of at most 256 KiB. session does not read a request body: send none to the check, or set the proxy's maximum for it below about 190 KiB, else the check fails and the proxy refuses the request. Keep the proxy's own limit for parallel streams on one connection to session (`max_concurrent_streams` in Envoy, 1024 by default) below 2048. An idle HTTP connection stays open for 75 minutes (2 minutes on the admin port): a proxy should close its idle upstream connections sooner, as Envoy and nginx do by default.
+
 Two rules:
 
 - Only the proxy should reach the check ports. The chart's NetworkPolicy lets in only `networkPolicy.proxyFrom`: name the namespace where the proxy pods run.
@@ -91,7 +93,7 @@ The configuration that the tests run is [examples/nginx/nginx.conf](../examples/
 - every header that session owns, set on every request, so that a browser's own copy never reaches the app;
 - `@session_answer`, which turns session's 401 with markers into the redirect or the refusal.
 
-A check that cannot be reached is a 503.
+A check that cannot be reached is a 503. A 431 of the check, for headers above its [limit](#the-service-and-its-ports), reaches the person as a 503 too.
 
 A controller that only lets you name an auth URL (such as an ingress annotation) is not enough on its own. Without `@session_answer` a navigation gets a bare 401 and no redirect to sign in.
 

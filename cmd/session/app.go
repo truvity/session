@@ -92,6 +92,8 @@ type app struct {
 	// dataKeysLooked are the sites whose marker the guard of --data-keys has read and found to fit, and dataKeysMarked those that
 	// have one (datakeys.go).
 	dataKeysLooked, dataKeysMarked map[string]bool
+	// limits are the limits of the ports, nil for defaultLimits; a test sets short times.
+	limits *serveLimits
 }
 
 // siteRead is a site file as openInstallation read it: the document, or the reason it could not be read.
@@ -894,31 +896,40 @@ func (a *app) run(ctx context.Context, f serveFlags) error {
 		_, _ = w.Write([]byte("ok\n"))
 	})
 	admin.HandleFunc("GET /metrics", a.metricsPage)
+	limits := a.limits
+	if limits == nil {
+		d := defaultLimits()
+		limits = &d
+	}
 	servers := []*http.Server{
-		{Addr: f.listen, Handler: mux, ReadHeaderTimeout: 10 * time.Second},
-		{Addr: f.admin, Handler: admin, ReadHeaderTimeout: 10 * time.Second},
+		newHTTPServer(f.listen, mux, limits.signIn),
+		newHTTPServer(f.admin, admin, limits.admin),
 	}
 	if f.checkHTTP != "" {
-		servers = append(servers, &http.Server{Addr: f.checkHTTP, Handler: &envoy.HTTP{Core: a.table, Prefix: "/check"}, ReadHeaderTimeout: 10 * time.Second})
+		servers = append(servers, newHTTPServer(f.checkHTTP, &envoy.HTTP{Core: a.table, Prefix: "/check"}, limits.checks))
 	}
 	if f.checkNginx != "" {
-		servers = append(servers, &http.Server{Addr: f.checkNginx, Handler: &nginx.Handler{Core: a.table, Pages: a.table.ErrorPage},
-			ReadHeaderTimeout: 10 * time.Second})
+		servers = append(servers, newHTTPServer(f.checkNginx, &nginx.Handler{Core: a.table, Pages: a.table.ErrorPage}, limits.checks))
+	}
+	for _, s := range servers {
+		s.ConnState = limits.connState
 	}
 	errs := make(chan error, len(servers)+1)
 	// Before the server listens: the data keys of a sign-in, so that one works when the key store goes away after the start.
 	a.openDataKeysAtStart(ctx)
 	a.startRunners(ctx)
+	var gs *grpc.Server
 	if f.checkGRPC != "" {
 		ln, err := net.Listen("tcp", f.checkGRPC)
 		if err != nil {
 			return err
 		}
-		gs := grpc.NewServer()
+		gs = newGRPCServer(limits.grpc)
 		authv3.RegisterAuthorizationServer(gs, &envoy.GRPC{Core: a.table})
 		slog.Info("listening", "address", ln.Addr().String(), "service", "envoy.service.auth.v3.Authorization")
 		go func() { errs <- gs.Serve(ln) }()
-		defer gs.GracefulStop()
+		// For a return on an error; after the stop below it does nothing.
+		defer stopGRPC(gs, limits.stopWait)
 	}
 	for _, s := range servers {
 		ln, err := net.Listen("tcp", s.Addr)
@@ -933,17 +944,23 @@ func (a *app) run(ctx context.Context, f serveFlags) error {
 	case err := <-errs:
 		return err
 	}
-	shut, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	for _, s := range servers {
-		_ = s.Shutdown(shut)
+	began := time.Now()
+	stopServers(servers, gs, limits.stopWait)
+	// The logouts of the issuers go on after their requests (decision 0072), and need the store and the keys. They have what is
+	// left of stopWait and logoutsWait more, for all sites at once.
+	end := began.Add(limits.stopWait)
+	if now := time.Now(); now.After(end) {
+		end = now
 	}
-	// The logouts of the issuers go on after their requests (decision 0072), and need the store and the keys.
+	logouts, cancel := context.WithDeadline(context.Background(), end.Add(limits.logoutsWait))
+	defer cancel()
+	var all sync.WaitGroup
 	for _, s := range a.sites {
 		if s.signin != nil {
-			s.signin.FinishLogouts(shut)
+			all.Go(func() { s.signin.FinishLogouts(logouts) })
 		}
 	}
+	all.Wait()
 	return nil
 }
 

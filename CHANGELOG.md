@@ -5,8 +5,10 @@ What changed in session, newest first. What is built and what is not is in the
 
 ## Unreleased
 
+- **Security fix, please update.** The ports of `session serve` have fixed time and size limits ([the ports](docs/proxies.md#the-service-and-its-ports)). An operator may notice: headers above about 64 KiB are refused, and a gRPC check message above 256 KiB is refused, which matters only if the proxy sends request bodies to the check.
+- At a stop, all ports stop taking requests at once and the open ones get 10 seconds together, after which a gRPC check that is still running is waited for, so that a refreshed token is saved; logouts that are still worked on get what is left of the 10 seconds and then at least about 4 seconds. Not breaking: no flag, right or value changes.
 - **atoom 0.44.0** and the audit emitter 0.31.0, security fix, please update.
-- PostgreSQL: nothing changes for `--postgres-dsn-file` and `--postgres-dsn-env`. Only if you run atoom's `store-postgres` driver beside session with `--host`: with the default `sslmode` it now uses TLS only, so a server without TLS needs `sslmode=disable` ([its README](https://atoom.id)).
+- PostgreSQL: nothing changes for `--postgres-dsn-file` and `--postgres-dsn-env`. Only if you run atoom's `store-postgres` driver beside session with `--host`: with the default `sslmode` it now uses TLS only, so a server without TLS needs `sslmode=disable` ([atoom](https://atoom.id)).
 
 ## v0.16.1
 
