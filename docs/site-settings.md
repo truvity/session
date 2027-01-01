@@ -122,7 +122,7 @@ A refreshed ID token without `groups` takes the person's groups away. So before 
 3. To test a removal too, the person needs at least two groups: take them out of one at the issuer now.
 4. Wait until the access token is due: its lifetime less 30 seconds after the sign-in. When the issuer names no lifetime, session takes 5 minutes.
 5. Note `session_refreshes_total` and `session_signins_total`, both with `outcome="ok"`, for the site ([metrics](telemetry.md), summed over the replicas). Then load one page on a route that reads the session (`/_session/whoami` never refreshes), and read both again.
-6. Go on only if the refreshes rose **and** the sign-ins did not, and the page did not answer 503. A page that loads is not enough: session may have let it pass on the old token. Then open `/_session/whoami` again and read `groups`.
+6. Go on only if the refreshes rose **and** the sign-ins did not, and the page did not answer 503. A page that loads is not enough: session may have let it pass on the old token. Then open `/_session/whoami` again and read `groups`. It must answer without a new sign-in: a 401 there means that the session ended.
 
 Otherwise nothing is tested, whatever whoami shows:
 
@@ -131,7 +131,7 @@ Otherwise nothing is tested, whatever whoami shows:
 | `session_refreshes_total` with `outcome="error"` rose | The refresh failed, and the old groups stay. After a 429, a 5xx or no answer, the page still loads while the old access token has not ended, and answers 503 after that ([0083](decisions/0083-a-temporary-failure-of-a-refresh.md)). Another failure is a 503 at once. Wait at least 10 seconds and load the page again |
 | `session_refreshes_total` with `outcome="refused"` rose, and the page answered 503 | The issuer refused the refresh. The old groups stay |
 | The page answered 503 although `outcome="ok"` rose | Something failed after the issuer's answer, such as the store: the new groups may not be stored |
-| No count of the refreshes rose | No refresh was made: the token was not due yet, session pauses the refresh after a failed one (at most 10 seconds), or the refresh did not reach the issuer |
+| No count of the refreshes rose | No refresh was made: the token was not due yet, session pauses the refresh after a failed one (at most 10 seconds), or session failed before it asked the issuer, for example at the store |
 | `session_refreshes_total` with `outcome="ended"` rose | The issuer no longer takes the refresh token, and the session ended |
 | `session_signins_total` with `outcome="ok"` rose | The session ended and the browser signed in again, perhaps without asking you. The groups are those of the new sign-in |
 | A failed `session.refresh` in the audit records with the reason `no_refresh_token` | The issuer gave no refresh token, and the session ended. No refresh is counted |
