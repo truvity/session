@@ -92,6 +92,7 @@ extra:
     install.md: Install session on Kubernetes in seven steps, with the Helm charts, a complete settings file, the first start and the alerts.
     proxies.md: Connect Envoy, Envoy Gateway or nginx to session, what does not work, and how to change the check of a live route.
     how-to/trial.md: Try session without a cloud key, with the sign-in stack, a run on your computer or a trial in a cluster.
+    how-to/small-service.md: Put sign-in at your provider in front of a small internal service, with the site file, the code that reads the identity header and how fast access ends.
     how-to/uninstall.md: Remove session, what stays after an uninstall, and how to remove the data and keys for good.
     explanation/how-it-is-tested.md: The conformance suite of session and the tests of an installation, what they run and what they do not prove.
     lambda.md: The packaging of session for AWS Lambda behind an API Gateway, its settings, and what is not proven there yet.
