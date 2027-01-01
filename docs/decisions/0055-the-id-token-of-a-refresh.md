@@ -12,6 +12,7 @@ A refresh may answer with a new ID token. session stored it unchecked and later 
 ## Decision
 
 - **A new ID token is stored only when it passes all of these.** The issuer's own verifier accepts its signature, `iss`, `aud` for the site's client and `exp`. Its `sub` is there. `iss`, `sub`, `aud` and `azp` are those of the ID token that the session holds. `iat` is there and within five minutes of now. `auth_time`, when both this token and the sign-in have one, is that of the sign-in.
+- **The groups of a token that is stored replace the session's**, and so do those of one whose `auth_time` alone differs, which is not stored ([0082](0082-the-groups-follow-the-id-token-of-a-refresh.md)).
 - **A token that names another person ends the session.** That is a `sub` or an `iss` other than the session's, whether or not the signature verifies. The access token and the refresh token of the same answer are dropped with it. The audit reason is `id_token_subject`.
 - **Any other failure drops the ID token alone.** The session keeps the old one and takes the new access and refresh tokens. The audit reason is `id_token`. Those tokens came from the token endpoint in an answer to a request that session authenticated, and they do not depend on the ID token.
 - **A refresh without an ID token keeps the old one**, as the standard allows. It records nothing.

@@ -24,7 +24,7 @@ With the setting, an access token whose issuer names no lifetime, at sign-in or 
 - While the issuer does not answer, the pages of such a site answer 503 once the access token has ended.
 - While the issuer is slow, a check can take longer than a proxy waits for it, the more so on an exchange route, where the exchange follows the refresh. The proxy then refuses the request, and what was refreshed is stored for the next one.
 - A replica that dies during a refresh leaves the lock until it ends, and the checks of that one session answer 503 until then.
-- The claims stay those of the sign-in. A change of groups takes access away only when the issuer then refuses the refresh; session's own policy does not see the new groups.
+- The claims stay those of the sign-in, except the groups, which follow a refreshed ID token that is taken ([0082](0082-the-groups-follow-the-id-token-of-a-refresh.md)).
 - On routes that take a bearer and on public routes nothing changes. A request already running, a stream included, is not checked again.
 - The process that answers checks needs the client assertion key, also for a site with no exchange route. For `session authorizer` that is a grant on the key; an answer API Gateway has cached is not checked until it ends.
 - An earlier release refuses a site file that has the setting.

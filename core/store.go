@@ -49,7 +49,8 @@ func FailedStore(err error) string {
 	return ReasonStore
 }
 
-// Claims are the person's claims, cached at sign-in for the policy decision and whoami.
+// Claims are the person's claims, cached at sign-in for the policy decision and whoami. The groups follow the ID token of a
+// refresh (decision 0082).
 type Claims struct {
 	Name     string   `json:"name,omitempty"`
 	Email    string   `json:"email,omitempty"`

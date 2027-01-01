@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -338,24 +339,35 @@ func (c *Core) check(ctx context.Context, r Request) Decision {
 			return failed(ctx, err, "refresh")
 		}
 	}
-	if c.policy != nil {
+	// refused is the policy's answer for the session as it is now: nil when the request may pass.
+	refused := func() *Decision {
+		if c.policy == nil {
+			return nil
+		}
 		res, err := c.policy.Decide(ctx, PolicyInput{Site: c.rules.Site, Route: route, Method: r.Method, Path: path,
 			Subject: s.Subject, Issuer: s.Issuer, Claims: s.Claims})
 		if err != nil {
-			return unavailable("policy")
+			d := unavailable("policy")
+			return &d
 		}
-		if !res.Allow {
-			reason := "forbidden"
-			if res.Misfit {
-				reason = "misfit"
-			}
-			c.Emit(ctx, Event{Kind: EventDenied, Subject: s.Subject, Issuer: s.Issuer, Route: route.Name, Reason: reason, PolicyDigest: res.Digest})
-			return c.deny(http.StatusForbidden, "forbidden", map[string]string{"error": "forbidden"})
+		if res.Allow {
+			return nil
 		}
+		reason := "forbidden"
+		if res.Misfit {
+			reason = "misfit"
+		}
+		c.Emit(ctx, Event{Kind: EventDenied, Subject: s.Subject, Issuer: s.Issuer, Route: route.Name, Reason: reason, PolicyDigest: res.Digest})
+		d := c.deny(http.StatusForbidden, "forbidden", map[string]string{"error": "forbidden"})
+		return &d
+	}
+	if d := refused(); d != nil {
+		return *d
 	}
 	set := map[string]string{}
 	switch route.Mode {
 	case ModeExchange:
+		groups := s.Claims.Groups
 		tok, err := c.tokenFor(ctx, s, route.Audience)
 		switch {
 		case errors.Is(err, errSessionEnded):
@@ -367,6 +379,13 @@ func (c *Core) check(ctx context.Context, r Request) Decision {
 			return c.exchangeRefused(r)
 		case err != nil:
 			return failed(ctx, err, "exchange")
+		}
+		// On the way to the token the sign-in may have been refreshed, here or by a check this one waited for. Groups that
+		// changed with it are decided on again before anything passes (decision 0082).
+		if !slices.Equal(groups, s.Claims.Groups) {
+			if d := refused(); d != nil {
+				return *d
+			}
 		}
 		set["authorization"] = "Bearer " + tok
 	case ModeIdentityHeader:

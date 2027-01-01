@@ -154,6 +154,9 @@ type standConfig struct {
 	root      *sealertest.Root
 	// jwksURL declares the client at Keycloak with the site's /_session/jwks by URL, instead of its key inline (decision 0038).
 	jwksURL bool
+	// everyRoute is session.refresh_every_route, and policy decides beside the route table.
+	everyRoute bool
+	policy     core.Policy
 }
 
 type events struct {
@@ -264,9 +267,9 @@ func newStand(t *testing.T, opts ...func(*standConfig)) *stand {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := core.New(core.Options{Items: items, Seal: sealed, Audit: st.audit, Issuers: map[string]core.Issuer{st.issuer: issuer}, Identity: identity,
+	c, err := core.New(core.Options{Items: items, Seal: sealed, Audit: st.audit, Policy: cfg.policy, Issuers: map[string]core.Issuer{st.issuer: issuer}, Identity: identity,
 		Now:   func() time.Time { return time.Now().Add(time.Duration(st.ahead.Load())) },
-		Rules: core.Rules{Site: "docs", Host: host, Routes: cfg.routes, Issuers: []core.SiteIssuer{{ID: "corp", Identifier: st.issuer}}}})
+		Rules: core.Rules{Site: "docs", Host: host, Routes: cfg.routes, RefreshEveryRoute: cfg.everyRoute, Issuers: []core.SiteIssuer{{ID: "corp", Identifier: st.issuer}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
