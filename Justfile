@@ -810,7 +810,7 @@ test-chart-dynamodb:
 # last released chart is upgraded to this tree, and an emptied store comes back (hack/shapes-in-kind.sh says what it does not prove).
 # `just test-shapes trial` runs one. Move previous_chart after each release: it is the last released chart, tag and digest. While a
 # running installation cannot upgrade from it to this tree directly, set it to "".
-previous_chart := "oci://ghcr.io/truvity/charts/session:0.15.3@sha256:48e02a2d11bd17e6c31b89f45d67b809e363fcef6e2d92fbebcf7edf3a9d2b86"
+previous_chart := "oci://ghcr.io/truvity/charts/session:0.16.1@sha256:ee58496881a54ffec630c01a19ffa2950d58e58ead2d05a615e7088f5044bdbf"
 test-shapes *shapes:
     KIND_NODE_IMAGE="{{ kind_node_image }}" REGISTRY_IMAGE="{{ registry_image }}" ENVOY_IMAGE="{{ envoy_image }}" CURL_IMAGE="{{ curl_image }}" \
       KEYCLOAK_IMAGE="{{ keycloak_image }}" DYNAMODB_IMAGE="{{ dynamodb_image }}" POSTGRES_IMAGE="{{ postgres_image }}" \
