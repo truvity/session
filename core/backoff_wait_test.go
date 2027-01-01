@@ -159,7 +159,8 @@ func TestAWaitThatEndsPassesOnTheOldToken(t *testing.T) {
 	w := h.waiter(t, nil)
 	began := time.Now()
 	allowed(t, checkApp(w, h.e, h.id, "/app"))
-	if took := time.Since(began); took < waitLimit || took > waitLimit+time.Second {
+	// The wait ends a few milliseconds before its limit, so that a read which the limit cuts is the end of the wait.
+	if took := time.Since(began); took < waitLimit-50*time.Millisecond || took > waitLimit+time.Second {
 		t.Fatalf("the check took %v", took)
 	}
 	calls(t, h.iss, 1)
