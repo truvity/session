@@ -20,7 +20,7 @@ The writer of [truvity/audit](https://github.com/truvity/audit) refuses a record
 ## Consequences
 
 - A change of `--audit-scope` changes the emitter name with it. A socket driver's name must be changed by hand.
-- Records that an earlier release sent carry the emitter `session`. The writer refuses them, whenever it reads them.
+- Records that an earlier release sent with `--audit-nats` or `--audit-sqs` carry the emitter `session`. The writer refuses them, whenever it reads them. Over `--audit-socket` they carry the name the driver gave them.
 - session writes no record whose actor is a verified workload caller, and none of a gate's refusal: the actor is session itself in every record. The writer's `--workload-emitters` list needs no entry for session.
 
 ## Roads not taken

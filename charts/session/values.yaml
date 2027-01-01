@@ -115,7 +115,7 @@ audit:
     queueUrl: ""         # --audit-sqs, the URL of the FIFO queue
   socket:
     path: /run/session/audit/emit.sock   # --audit-socket; the directory is shared with the sidecar
-    sidecar: {}          # the transport driver, a whole container spec
+    sidecar: {}          # the transport driver, a whole container spec; atoom's transport-spool needs --emitter session@<audit.scope, or local>
 
 checks:                  # which check listeners are on
   grpc: true             # 9001, Envoy ext_authz over gRPC

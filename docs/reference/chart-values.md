@@ -312,7 +312,7 @@ The lifetime of the token that Kubernetes is asked for; at least 600.
 
 <a id="session.audit.socket.sidecar"></a>[**`audit.socket.sidecar`**](#session.audit.socket.sidecar) · map · default `{}`
 
-The transport driver, a whole container spec.
+The transport driver, a whole container spec; atoom's transport-spool needs `--emitter` session@&lt;audit.scope, or local>.
 
 ### session: checks
 
