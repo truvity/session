@@ -282,8 +282,8 @@ func commonFlags(fs *flag.FlagSet, f *serveFlags) {
 		"to the audit writer: the switch of a Lambda function; exactly one of the four audit switches")
 	fs.BoolVar(&f.audit.stdout, "audit-stdout", false, "write each security-audit record as one JSON line to stdout, for local development: "+
 		"no writer receives them; exactly one of the four audit switches")
-	fs.StringVar(&f.auditScope, "audit-scope", "", "the scope of the security-audit log, a label of the installation (unset is local); "+
-		"nothing in session decides by its value")
+	fs.StringVar(&f.auditScope, "audit-scope", "", "the scope of the security-audit log, a label of the installation (unset is local): "+
+		"1 to 64 letters, digits, '.', '_' or '-', starting with a letter or digit; nothing in session decides by its value")
 	fs.StringVar(&f.table, "dynamodb-table", "", "the DynamoDB table of the store driver; exactly one store: --dynamodb-table, --store-socket, --postgres-dsn-file, "+
 		"--postgres-dsn-env or (session serve on a developer's machine only) --memory-store-loses-everything")
 	fs.StringVar(&f.storeSocket, "store-socket", "", "the UNIX socket of a store driver that runs as a process of its own (atoom's store-rqlite serve --socket), "+
@@ -323,7 +323,7 @@ func (f serveFlags) required() error {
 	if f.siteMaxInflight < 0 {
 		return errors.New("--site-max-inflight is not negative")
 	}
-	return nil
+	return f.auditScopeChoice()
 }
 
 // wrappedRequired holds the flags of a command that reads or makes the wrapped signing rings (decision 0052): the installation of
@@ -703,6 +703,16 @@ func auditScope(label string) string {
 		return "local"
 	}
 	return label
+}
+
+// auditScopeChoice refuses a --audit-scope that audit's emitter would refuse, when the flags are read: before a key, the store or
+// the transport is touched.
+func (f serveFlags) auditScopeChoice() error {
+	if !audit.ValidScope(auditScope(f.auditScope)) {
+		return fmt.Errorf("--audit-scope %q: 1 to 64 letters, digits, '.', '_' or '-', starting with a letter or digit "+
+			"(for example production); leave it unset for local", f.auditScope)
+	}
+	return nil
 }
 
 // choice is the audit transport the flags select (decisions 0024 and 0032): exactly one of --audit-socket, --audit-nats,

@@ -13,6 +13,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/truvity/session/charts"
+	"github.com/truvity/session/internal/audit"
 )
 
 // The digest a release would put in, made up so that the renders do not change from build to build.
@@ -149,6 +150,24 @@ func TestWhatIsRefused(t *testing.T) {
 				t.Errorf("want a refusal with %q: %v\n%s", c.want, err, out)
 			}
 		})
+	}
+}
+
+// The chart takes the values of audit.scope that the program takes (audit.ValidScope), and empty, which is unset.
+func TestTheAuditScopeOfTheChart(t *testing.T) {
+	for _, scope := range []string{"", "local", "production", "A.b_c-1", strings.Repeat("a", 64),
+		"   ", strings.Repeat("a", 65), "a/b", "a b", ".a", "-a", "_a", "a@b", "prod "} {
+		value, err := json.Marshal(scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := render(t, "dynamodb", "--set", "images.session.digest="+digest, "--set-json", "audit.scope="+string(value))
+		switch want := scope == "" || audit.ValidScope(scope); {
+		case want && err != nil:
+			t.Errorf("%q is refused: %v\n%s", scope, err, out)
+		case !want && (err == nil || !strings.Contains(out, "/audit/scope")):
+			t.Errorf("%q: want a refusal of /audit/scope: %v\n%s", scope, err, out)
+		}
 	}
 }
 

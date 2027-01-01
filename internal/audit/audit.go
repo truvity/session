@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strconv"
 	"time"
 
@@ -35,6 +36,12 @@ const DefaultTimeout = time.Second
 
 // SignInTimeout bounds the emit that a sign-in waits for. It is long: a sign-in that is a little late is better than one that fails.
 const SignInTimeout = 10 * time.Second
+
+// scopeForm is the form of a scope that audit's emitter takes. The emitter's own check is not exported; a test holds the two equal.
+var scopeForm = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+// ValidScope reports whether scope can be Options.Scope: 1 to 64 letters, digits, ".", "_" and "-", starting with a letter or digit.
+func ValidScope(scope string) bool { return scopeForm.MatchString(scope) }
 
 // Pseudonymiser makes the keyed hash of a pseudonym: internal/sealer.Sealer, over the seal block's purpose pseudonym.
 type Pseudonymiser interface {

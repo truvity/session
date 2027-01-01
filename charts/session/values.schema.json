@@ -235,7 +235,9 @@
           ]
         },
         "scope": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^([A-Za-z0-9][A-Za-z0-9._-]*)?$"
         },
         "nats": {
           "type": "object",

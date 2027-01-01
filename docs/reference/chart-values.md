@@ -262,7 +262,7 @@ nats | sqs | socket | stdout (stdout reaches no audit writer: development only).
 
 <a id="session.audit.scope"></a>[**`audit.scope`**](#session.audit.scope) · string · default `""`
 
-`--audit-scope`; empty is local.
+`--audit-scope`; empty is local; else 1-64 of letters, digits, . _ -, first a letter or digit.
 
 <a id="session.audit.nats.url"></a>[**`audit.nats.url`**](#session.audit.nats.url) · string · default `""`
 

@@ -3,6 +3,13 @@
 What changed in session, newest first. What is built and what is not is in the
 [design](docs/design.md#16-status-and-next-steps).
 
+## Unreleased
+
+- **Breaking** only for an installation with an `--audit-scope` (the chart's `audit.scope`) of another form than this: 1 to 64 letters, digits, `.`, `_` and `-`, starting with a letter or digit. Unset, the scope is `local`, as before. **Check the value before you update.** session now refuses another one when it reads the flags (`serve`, `authorizer`, `mint`, `ring`, `data-keys rotate`, `site erase`), and the chart refuses it at `helm upgrade`. Before, such an installation started, also one with a slash, a space or more than 64 characters. A [truvity/audit](https://github.com/truvity/audit) writer stores no record of such a scope, so an installation whose records arrive there has nothing to change.
+  - A new scope is a new log name and a new emitter name: tell your writer ([what it must be told](docs/install.md#what-the-audit-writer-must-be-told)), and with `--audit-socket` change the driver's `--emitter` with it.
+  - On AWS Lambda the flag is in `SESSION_FLAGS`: check it there too.
+- The audit emitter 0.32.0 (before: 0.31.0).
+
 ## v0.16.2
 
 - **Security fix, please update.** The ports of `session serve` have fixed time and size limits ([the ports](docs/proxies.md#the-service-and-its-ports)). An operator may notice: headers above about 64 KiB are refused, and a gRPC check message above 256 KiB is refused, which matters only if the proxy sends request bodies to the check.

@@ -13,7 +13,7 @@ The writer of [truvity/audit](https://github.com/truvity/audit) refuses a record
 
 ## Decision
 
-- The emitter name is `<component>@<scope>`, equal to `actor.user.uid`. The component and the scope are the values that the record is made from. There is no second setting.
+- The emitter name is `<component>@<scope>`, equal to `actor.user.uid`. The component and the scope are the values that the record is made from. There is no second setting. The name is made by the emitter's own `SenderName`, and a scope that the emitter refuses is refused when the flags are read, and by the chart.
 - The drivers in the process (`--audit-nats`, `--audit-sqs`) set this name themselves.
 - Over `--audit-socket` the transport driver beside session names the emitter, not session. The operator gives it the name `session@<scope>`.
 
