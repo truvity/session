@@ -21,6 +21,7 @@ nav:
           - Add, move, remove: sites.md
       - Policy: policy.md
       - Apps: apps.md
+      - A small internal service: how-to/small-service.md
       - Agents: agents.md
   - Operate:
       - Signing keys: key-rotation.md
