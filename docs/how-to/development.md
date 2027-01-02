@@ -1,4 +1,4 @@
-# Try session without a cloud key
+# Run session for development
 
 Three ways to see session work. **All three are for development only.** For real use, see [Install session on Kubernetes](../install.md).
 

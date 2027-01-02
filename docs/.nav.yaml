@@ -2,31 +2,31 @@
 # The label is the short name in the menu; the title of the page is its own first heading.
 nav:
   - Start: README.md
-  - When not to use it: when-to-take-something-else.md
-  - Migrate:
-      - From oauth2-proxy: replacing-oauth2-proxy.md
-      - From Envoy Gateway OIDC: migrating-from-envoy-gateway-oidc.md
-  - Choose an installation: choose-installation.md
-  - Install:
-      - Kubernetes: install.md
-      - From your own manifests: how-to/move-to-the-chart.md
+  - Examples: examples.md
+  - Guides:
+      - Choose an installation: choose-installation.md
+      - Install:
+          - Kubernetes: install.md
+          - One machine: one-machine.md
+          - AWS Lambda: lambda.md
+          - Run it for development: how-to/development.md
       - Connect your proxy: proxies.md
-      - One machine: one-machine.md
-      - AWS Lambda: lambda.md
-      - Try it: how-to/trial.md
-      - Uninstall: how-to/uninstall.md
-  - Configure:
-      - Sites:
+      - Site settings and policy:
           - Settings of a site: site-settings.md
-          - Add, move, remove: sites.md
-      - Policy: policy.md
-      - Apps: apps.md
-      - A small internal service: how-to/small-service.md
-      - Agents: agents.md
-  - Operate:
-      - Signing keys: key-rotation.md
-      - Back up and restore: how-to/backup-and-restore.md
-      - Monitoring: monitoring.md
+          - Add, move, remove sites: sites.md
+          - Policy: policy.md
+          - Apps: apps.md
+          - A small internal service: how-to/small-service.md
+          - Agents: agents.md
+      - Move to session:
+          - From oauth2-proxy: replacing-oauth2-proxy.md
+          - From Envoy Gateway OIDC: migrating-from-envoy-gateway-oidc.md
+          - From your own manifests: how-to/move-to-the-chart.md
+      - Operate:
+          - Signing keys: key-rotation.md
+          - Back up and restore: how-to/backup-and-restore.md
+          - Monitoring: monitoring.md
+          - Telemetry: telemetry.md
       - Alerts:
           - SessionDown: how-to/alerts/sessiondown.md
           - SessionSiteNotServed: how-to/alerts/sessionsitenotserved.md
@@ -43,14 +43,16 @@ nav:
           - SessionLogoutUnfinished: how-to/alerts/sessionlogoutunfinished.md
           - SessionItemsSkipped: how-to/alerts/sessionitemsskipped.md
           - SessionMoveUnfinished: how-to/alerts/sessionmoveunfinished.md
-      - Telemetry: telemetry.md
-  - Reference:
-      - Command line: reference/cli.md
-      - Chart values: reference/chart-values.md
-  - Design:
+      - Uninstall: how-to/uninstall.md
+  - How it works:
+      - How it works: how-it-works.md
       - Design: design.md
       - How it is tested: explanation/how-it-is-tested.md
       # A link to the records on GitHub, unless extra.decision_pages in mkdocs.yaml makes them pages (hack/site/hooks.py).
       - Decision records: decisions
+  - Reference:
+      - Command line: reference/cli.md
+      - Chart values: reference/chart-values.md
+  - When not to use it: when-to-take-something-else.md
   # Made from CHANGELOG.md at the root of the repository when the site is built.
   - Changelog: changelog.md

@@ -27,6 +27,7 @@ The facts about other products on this page are from [how it compares](../README
 ## When `session` cannot do it
 
 - You need a reverse proxy in front of the app. `session` only answers whether a request may pass.
+- One sign-in cookie must work on several subdomains. `session` has [one site per host](sites.md), and the issuer's own session gives single sign-on between them.
 - Your issuer takes only a client secret, or is not OpenID Connect.
 - An app must read the person from plain `X-Forwarded-*` headers. Only the email can be sent in a plain header ([`email_header`](site-settings.md#email-header)).
 
