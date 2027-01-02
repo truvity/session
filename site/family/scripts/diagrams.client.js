@@ -83,8 +83,8 @@ function settings(narrow) {
       useMaxWidth: false,
       wrap: true,
       // A narrow screen gets narrower columns, so that more of a sequence fits.
-      width: narrow ? 84 : 110,
-      actorMargin: narrow ? 10 : 24,
+      width: narrow ? 76 : 110,
+      actorMargin: narrow ? 8 : 24,
       diagramMarginX: narrow ? 4 : 50,
       wrapPadding: narrow ? 4 : 10,
       messageMargin: 32,
@@ -106,7 +106,9 @@ function fit(box) {
   const style = getComputedStyle(box);
   const room = box.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
   if (natural <= room) return;
-  const letters = [...svg.querySelectorAll('text, tspan, foreignObject *')].map((e) => parseFloat(getComputedStyle(e).fontSize));
+  // The words: the small figure in a step's circle is not one.
+  const words = svg.querySelectorAll('text:not(.sequenceNumber), tspan, foreignObject *');
+  const letters = [...words].map((e) => parseFloat(getComputedStyle(e).fontSize));
   if ((Math.min(14, ...letters) * room) / natural < smallestLetters) return;
   svg.style.setProperty('width', '100%', 'important');
   svg.style.height = 'auto';

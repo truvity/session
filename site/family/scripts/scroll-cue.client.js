@@ -2,7 +2,7 @@
 // scroll-cue.css softens those edges.
 import '../styles/scroll-cue.css';
 
-const boxes = 'pre, .sl-markdown-content table, .diagram, .dg';
+const boxes = 'pre, .fam-scroll, .sl-markdown-content table, .diagram, .dg';
 const known = new Set();
 
 const mark = (box) => {

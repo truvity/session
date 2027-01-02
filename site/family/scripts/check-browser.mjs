@@ -42,7 +42,10 @@ const drawingText = () => {
     const frame = svg.getBoundingClientRect();
     if (!frame.width || !svg.viewBox.baseVal) continue;
     const scale = frame.width / svg.viewBox.baseVal.width;
-    const rects = [...svg.querySelectorAll('rect')].map((r) => ({ box: r.getBoundingClientRect(), fill: getComputedStyle(r).fill }));
+    // in the order they are painted; a circle is what stands behind the number of a step
+    const shapes = [...svg.querySelectorAll('rect, circle, ellipse')].map((r) => ({
+      box: r.getBoundingClientRect(), fill: getComputedStyle(r).fill, rect: r.tagName === 'rect',
+    }));
     for (const text of svg.querySelectorAll('text')) {
       const a = text.getBoundingClientRect();
       // the glyph box has air above and below: judge the sides, and the middle part for the height
@@ -50,12 +53,17 @@ const drawingText = () => {
       const name = `"${text.textContent}"`;
       if (a.left < frame.left - 0.5 || a.right > frame.right + 0.5) bad.push(`${name} leaves the drawing`);
       let behind = page;
-      for (const { box, fill } of rects) {
+      let crosses = false;
+      for (const { box, fill, rect } of shapes) {
         const touches = a.left < box.right && a.right > box.left && top < box.bottom && bottom > box.top;
         const inside = a.left >= box.left + 1 && a.right <= box.right - 1 && top >= box.top && bottom <= box.bottom;
-        if (touches && !inside && !text.getAttribute('transform')) bad.push(`${name} crosses the edge of a box`);
-        if (inside && fill !== 'none') behind = fill;
+        if (rect && touches && !inside) crosses = true;
+        if (inside && fill !== 'none') {
+          behind = fill;
+          crosses = false; // a filled shape above the edge covers it
+        }
       }
+      if (crosses && !text.getAttribute('transform')) bad.push(`${name} crosses the edge of a box`);
       const contrast = ratio(getComputedStyle(text).fill, behind);
       if (contrast < 4.5) bad.push(`${name} contrast ${contrast.toFixed(2)}:1`);
       const size = parseFloat(getComputedStyle(text).fontSize) * scale;
