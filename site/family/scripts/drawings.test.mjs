@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { inlineSvg } from './lib/svg.mjs';
 
-const svg = (inside, root = 'id="d"') => `<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg" ${root} viewBox="0 0 9 9">\n${inside}\n</svg>\n`;
+const svg = (inside, root = 'id="d"') => `<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" ${root} viewBox="0 0 9 9">\n${inside}\n</svg>\n`;
 const errors = (inside, root) => inlineSvg(svg(inside, root), 'x.svg', 'dg-wide').errors.join('\n');
 
 test('the file goes in on one line, hidden from readers of the screen, without the colours for GitHub', () => {
   const made = inlineSvg(
-    svg('<style data-standalone>rect { fill: red }</style>\n\n<style>#d rect, #d:hover { fill: var(--dg-a) }\n@media print { #d text { fill: black } }</style>\n<rect id="d-a"/>'),
+    svg('<style data-standalone="">rect { fill: red }</style>\n\n<style>#d rect, #d:hover { fill: var(--dg-a) }\n@media print { #d text { fill: black } }</style>\n<rect id="d-a"/>'),
     'x.svg',
     'dg-wide',
   );
@@ -36,6 +36,12 @@ test('script, foreignObject, event attributes and other hosts fail', () => {
   assert.match(errors('<style>#d { fill: url(//e.example/a) }</style>'), /another host/);
   assert.match(errors('<style>@import "https://e.example/a.css";</style>'), /@import/);
   assert.equal(errors('<rect fill="url(#a)"/><use href="#a"/>'), '');
+});
+
+test('a file that is not well-formed XML fails: GitHub would show nothing', () => {
+  assert.match(errors('<style data-standalone>#d { fill: red }</style>'), /not well-formed XML/);
+  assert.match(errors('<rect>'), /not well-formed XML/);
+  assert.match(errors('<text>a & b</text>'), /not well-formed XML/);
 });
 
 test('a file that is not one drawing fails', () => {

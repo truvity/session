@@ -1,10 +1,22 @@
 // A drawing of docs/images/ is put into the page itself, so that the theme's colours reach it (the properties --dg-*). On GitHub
-// the same file is shown as a picture, with the colours of its own <style data-standalone>, which is removed here. Nothing here
-// knows a project.
+// the same file is shown as a picture, with the colours of its own <style data-standalone="">, which is removed here. Nothing
+// here knows a project.
 import { parseFragment, serialize } from 'parse5';
+import { SaxesParser } from 'saxes';
 
 const ELSEWHERE = /^\s*(https?:)?\/\//i;
 const attribute = (text) => text.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
+
+// What is wrong with the file as XML, or null.
+function notWellFormed(source) {
+  const parser = new SaxesParser({ xmlns: true });
+  let wrong = null;
+  parser.on('error', (err) => {
+    wrong ??= err.message;
+  });
+  parser.write(source).close();
+  return wrong;
+}
 
 // The selectors of a rule: a comma inside brackets is no separator.
 function selectors(list) {
@@ -48,6 +60,12 @@ export function inlineSvg(source, name, className) {
   const errors = [];
   const ids = [];
   const fail = (what) => errors.push(`${name}: ${what}`);
+  // A file that is not well-formed XML shows nothing as a picture on GitHub, although a browser would take it inside a page.
+  const broken = notWellFormed(source);
+  if (broken) {
+    fail(`is not well-formed XML: ${broken}`);
+    return { svg: '', ids, errors };
+  }
   const fragment = parseFragment(source.replace(/<\?xml[\s\S]*?\?>|<!DOCTYPE[^>]*>/gi, ''));
   const roots = fragment.childNodes.filter((n) => n.tagName);
   if (roots.length !== 1 || roots[0].tagName !== 'svg') {
