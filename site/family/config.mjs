@@ -1,6 +1,6 @@
 // The whole Astro configuration of a site of the family, made from its project.mjs.
 import { existsSync, readFileSync } from 'node:fs';
-import { copyFile, mkdir, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { passthroughImageService } from 'astro/config';
 import starlight from '@astrojs/starlight';
@@ -47,17 +47,13 @@ function familyModules(project, site) {
   };
 }
 
-// The tab's picture is the project's sign. The picture of a shared link is the project's own file.
-const pictures = (project, root) => ({
+// The tab's picture is the project's sign. The picture of a shared link is public/assets/social.png (scripts/social.mjs).
+const pictures = (project) => ({
   name: 'family-pictures',
   hooks: {
     'astro:build:done': async ({ dir }) => {
       const { light, dark } = project.colours;
       await writeFile(fileURLToPath(new URL('favicon.svg', dir)), signSvg(project.sign, light.accent, dark.accent));
-      if (project.social && !existsSync(new URL('./public/assets/social.png', root))) {
-        await mkdir(new URL('assets/', dir), { recursive: true });
-        await copyFile(new URL(project.social, root), new URL('assets/social.png', dir));
-      }
     },
   },
 });
@@ -109,7 +105,7 @@ export function familyConfig(project, root) {
           './family/styles/front.css',
         ],
       }),
-      pictures(project, root),
+      pictures(project),
     ],
     vite: { plugins: [familyModules(project, { ...site, project })] },
   };

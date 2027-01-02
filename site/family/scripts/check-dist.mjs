@@ -98,7 +98,9 @@ export function checkDist({ dist, base, origin }) {
       if (!meta.get(name)) errors.push(`${file} has no ${name}`);
     }
     const picture = meta.get('og:image');
-    if (picture) follow(file, picture, at);
+    if (picture?.endsWith('/assets/social.png') && !files.includes('assets/social.png')) {
+      errors.push('assets/social.png is missing: run family/scripts/social.mjs and commit public/assets/social.png');
+    } else if (picture) follow(file, picture, at);
   }
 
   for (const file of files.filter((f) => f.endsWith('.css'))) css(file, read(dist, file), new URL(base + file, origin));

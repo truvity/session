@@ -26,7 +26,9 @@ copied; nothing here is the text of one project.
    `docs/`).
 5. If you replace an old site, build it once, keep its addresses with
    `node family/scripts/list-addresses.mjs <old built site> > addresses.json`, and name the file in `project.mjs`.
-6. `cd site && npm ci --ignore-scripts && npm test && npm run build`, then `node family/scripts/check-browser.mjs`.
+6. `cd site && npm ci --ignore-scripts`, then `node family/scripts/social.mjs` once: it writes `public/assets/social.png`, the
+   picture of a shared link, from your name, sentence, sign and colour. Commit it, and run it again when one of them changes.
+7. `npm test && npm run build`, then `node family/scripts/check-browser.mjs`.
 
 ## project.mjs
 
@@ -35,7 +37,6 @@ copied; nothing here is the text of one project.
 | `name`, `sentence`, `sign`, `colours` | Your entry of `family.mjs`, spread into the file. The sentence is the front page's heading and the site's description. |
 | `repository`, `branch` | The repository on GitHub; links to files with no page lead there. `branch` defaults to `master`. |
 | `site`, `base` | Where the site is: `https://example.github.io`, `/name`. |
-| `social` | The picture of a shared link (1200 x 630), from `site/`. Not needed when `public/assets/social.png` exists. |
 | `docs.source`, `docs.changelog`, `docs.menu` | Paths from `site/`: `../docs`, `../CHANGELOG.md`, `../docs/.nav.yaml`. A changelog that the repository does not keep (one that is made before the build) has no edit link; a link to `CHANGELOG.md` still goes to the changelog page. |
 | `docs.changelogPage` | The name of the changelog's page and of its menu line. Defaults to `changelog.md`. |
 | `docs.front` | The page of `docs/` that the front page replaces (`README.md`). |
@@ -84,6 +85,7 @@ its place on a narrow screen. The words in `[]` are required: they are what a re
   `/usr/bin/google-chrome`). It says what it checks at its top.
 - `node family/scripts/check-family.mjs`: the sister projects' name, colours and sign build from this folder alone and pass the
   same browser check.
+- `node family/scripts/social.mjs`: the picture of a shared link. `check-dist.mjs` fails when it is missing.
 - `node family/scripts/shots.mjs [--out DIR] [PATH ...]`: pictures, wide and phone, light and dark.
 
 The packages that this folder needs are those of `package.json`.

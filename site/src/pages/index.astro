@@ -37,9 +37,9 @@ issuers:
       auth: private_key_jwt
     …
 routes:
-  …
-  - match: { prefix: /app/ }
+  - match: { exact: /healthz }
     mode: identity-header
+    unauthenticated: redirect
     …`;
 ---
 <FrontPage>
@@ -51,7 +51,7 @@ routes:
       { text: 'AWS Lambda: run in an emulator of AWS Lambda, not on AWS Lambda itself', kind: 'planned' },
     ]}
   >
-    <p><span translate="no">session</span> signs people in at the OpenID Connect issuer you already have, and keeps their tokens on the server. Your gateway asks it about each request: may this pass?</p>
+    <p><span translate="no">session</span> signs people in at the OpenID Connect issuer you already have, and keeps their access and refresh tokens on the server. Your gateway asks it about each request: may this pass?</p>
     <p>It can take the place of oauth2-proxy.</p>
     <Fragment slot="state">
       <p>The tests use emulators of AWS, and none runs against AWS itself. Truvity runs <span translate="no">session</span> on AWS, with DynamoDB and AWS KMS.</p>
@@ -74,10 +74,10 @@ routes:
 
   <Fit noId="it-does-not-fit-when">
     <ul slot="yes">
-      <li>Envoy or nginx stands in front of your sites.</li>
+      <li>Envoy or nginx stands in front of your sites. AWS API Gateway works through the Lambda authorizer, which is planned.</li>
       <li>Your issuer accepts a client with a key (<code>private_key_jwt</code>), such as Keycloak.</li>
       <li>You can run PostgreSQL or DynamoDB, and a key in AWS KMS for production today.</li>
-      <li>You have a place for audit records with a writer behind it. Without it nobody can sign in.</li>
+      <li>You have a place for audit records with a writer behind it. When the audit queue or socket is down, nobody can sign in; checks go on.</li>
       <li>Your apps can send <code>X-Requested-With: XMLHttpRequest</code> on each request other than <code>GET</code>, <code>HEAD</code> or <code>OPTIONS</code>. A route can lift this rule.</li>
     </ul>
     <ul slot="no">
@@ -100,7 +100,7 @@ routes:
     more={{ label: 'More examples', href: base + 'examples/' }}
   >
     <p>Give your <code>SecurityPolicy</code> and its <code>HTTPRoute</code> to the generator. It writes five files, with a site file and a report among them. It makes no network call and reads no cluster. No test here has run the files it makes with Envoy Gateway.</p>
-    <Code label="Command" text="session from-securitypolicy --out-dir out securitypolicy.yaml httproute.yaml" />
+    <Code label="Command" text="session from-securitypolicy --out-dir out input.yaml" />
     <Code slot="in" label="SecurityPolicy, cut short" text={input} />
     <Code slot="out" label="site.yaml, cut short" text={output} />
     <Fragment slot="after">
