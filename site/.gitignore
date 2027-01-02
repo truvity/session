@@ -5,3 +5,5 @@ dist/
 src/content/docs/
 src/generated/
 public/_docs/
+# Pictures of family/scripts/shots.mjs.
+shots/

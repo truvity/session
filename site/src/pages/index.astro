@@ -1,0 +1,124 @@
+---
+// session's front page. The words follow docs/README.md, the page it replaces; every id of that page is kept here.
+import FrontPage from '../../family/components/FrontPage.astro';
+import FrontHero from '../../family/components/FrontHero.astro';
+import Proofs from '../../family/components/Proofs.astro';
+import Fit from '../../family/components/Fit.astro';
+import Example from '../../family/components/Example.astro';
+import Code from '../../family/components/Code.astro';
+import Where from '../../family/components/Where.astro';
+import FrontFooter from '../../family/components/FrontFooter.astro';
+import TwoSides from '../components/TwoSides.astro';
+
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+const github = 'https://github.com/truvity/session/blob/master/';
+
+const input = `kind: SecurityPolicy
+metadata:
+  name: docs-oidc
+  …
+spec:
+  …
+  oidc:
+    provider:
+      issuer: https://issuer.example.com/realms/corp
+      …
+    clientID: docs-envoy
+    clientSecret:
+      name: docs-oidc-client
+    …`;
+const output = `site: docs-oidc
+host: docs.example.com
+issuers:
+  - id: login
+    …
+    client:
+      id: docs-envoy
+      auth: private_key_jwt
+    …
+routes:
+  …
+  - match: { prefix: /app/ }
+    mode: identity-header
+    …`;
+---
+<FrontPage>
+  <FrontHero
+    ids={['sign-in-for-the-websites-behind-your-gateway']}
+    shapes={[
+      { text: 'Kubernetes on AWS, with the Helm chart', kind: 'released' },
+      { text: 'One Linux machine, with PostgreSQL', kind: 'test' },
+      { text: 'AWS Lambda: run in an emulator of AWS Lambda, not on AWS Lambda itself', kind: 'planned' },
+    ]}
+  >
+    <p><span translate="no">session</span> signs people in at the OpenID Connect issuer you already have, and keeps their tokens on the server. Your gateway asks it about each request: may this pass?</p>
+    <p>It can take the place of oauth2-proxy.</p>
+    <Fragment slot="state">
+      <p>The tests use emulators of AWS, and none runs against AWS itself. Truvity runs <span translate="no">session</span> on AWS, with DynamoDB and AWS KMS.</p>
+    </Fragment>
+  </FrontHero>
+
+  <TwoSides id="how-it-fits-together" />
+
+  <Proofs
+    id="what-is-tested"
+    title="Three things you can rely on"
+    items={[
+      { claim: 'The cookie holds only a session id. No access or refresh token in the browser.', proof: 'on each pull request, browser tests sign in through Envoy and nginx and read the cookie from the browser.' },
+      { claim: 'When the store does not answer, a request that needs a session is refused.', proof: 'a browser test takes the store away and expects a 503.' },
+      { claim: 'A sign-out at the issuer ends the session here too, when the issuer sends back-channel logouts.', proof: 'the browser tests run a back-channel logout against a test Keycloak.' },
+    ]}
+  >
+    <p>Relying-party test plans of the OpenID Foundation run on each pull request too. This is not a certification. <span translate="no">session</span> holds no client secret. <a href={base + 'explanation/how-it-is-tested/'}>How it is tested</a> says what the tests do not prove.</p>
+  </Proofs>
+
+  <Fit noId="it-does-not-fit-when">
+    <ul slot="yes">
+      <li>Envoy or nginx stands in front of your sites.</li>
+      <li>Your issuer accepts a client with a key (<code>private_key_jwt</code>), such as Keycloak.</li>
+      <li>You can run PostgreSQL or DynamoDB, and a key in AWS KMS for production today.</li>
+      <li>You have a place for audit records with a writer behind it. Without it nobody can sign in.</li>
+      <li>Your apps can send <code>X-Requested-With: XMLHttpRequest</code> on each request other than <code>GET</code>, <code>HEAD</code> or <code>OPTIONS</code>. A route can lift this rule.</li>
+    </ul>
+    <ul slot="no">
+      <li>You need a reverse proxy in front of the app.</li>
+      <li>One sign-in cookie must work on several subdomains (<a href={base + 'sites/'}>one site per host</a>).</li>
+      <li>Your issuer takes only a client secret, or is not OpenID Connect.</li>
+      <li>An app must read the person from plain <code>X-Forwarded-*</code> headers.</li>
+    </ul>
+    <Fragment slot="after">
+      <p>If your gateway’s own filter is enough, keep it: see <a href={base + 'when-to-take-something-else/'}>when to take something else</a>, and <a href="https://github.com/truvity/session#how-it-compares">how it compares</a> with others.</p>
+    </Fragment>
+  </Fit>
+
+  <Example
+    ids={['try-it']}
+    title="From your Envoy Gateway policy"
+    inTitle="What goes in"
+    outTitle="What comes out: site.yaml"
+    install={{ label: 'Install on Kubernetes', href: base + 'install/' }}
+    more={{ label: 'More examples', href: base + 'examples/' }}
+  >
+    <p>Give your <code>SecurityPolicy</code> and its <code>HTTPRoute</code> to the generator. It writes five files, with a site file and a report among them. It makes no network call and reads no cluster. No test here has run the files it makes with Envoy Gateway.</p>
+    <Code label="Command" text="session from-securitypolicy --out-dir out securitypolicy.yaml httproute.yaml" />
+    <Code slot="in" label="SecurityPolicy, cut short" text={input} />
+    <Code slot="out" label="site.yaml, cut short" text={output} />
+    <Fragment slot="after">
+      <p>And <code>report.md</code> counts what happened to each field: “11 carried, 3 mapped with a difference, 3 not carried, 1 refused (level 2), 0 open (a setting not built yet), 4 notes.” The refused one is the client secret: <span translate="no">session</span> never holds one.</p>
+    </Fragment>
+  </Example>
+
+  <div class="fam-wrap" id="ways-to-install-it">
+    <p>Other ways to install it: <a href={base + 'choose-installation/'}>choose an installation</a>. Moving from <a href={base + 'replacing-oauth2-proxy/'}>oauth2-proxy</a> or from <a href={base + 'migrating-from-envoy-gateway-oidc/'}>the OIDC filter of Envoy Gateway</a>.</p>
+    <span class="fam-anchor" id="where-to-go-next"></span>
+    <p>The program is in each <a href="https://github.com/truvity/session/releases">release</a>, as an archive and as the image <code>ghcr.io/truvity/session</code>. How it is secured: the <a href={base + 'design/#13-threat-model-summary'}>threat model</a>, <a href={base + 'key-rotation/'}>the keys</a> and the <a href={github + 'docs/decisions/README.md'}>decision records</a>.</p>
+  </div>
+
+  <Where>
+    <p>Your issuer knows the people. Your gateway asks <span translate="no">session</span> about each request. <span translate="no">session</span> keeps the sign-in and the tokens. Your app decides what a person may do inside it. It sends its security events to <a href="https://truvity.github.io/audit/">audit</a>.</p>
+  </Where>
+
+  <FrontFooter ids={['built-with']} written="written in Go, under the MIT licence">
+    <p><span translate="no">session</span> is an example of a product on <a href="https://atoom.id">atoom</a>, a public library of building blocks, which it uses for its keys, its encryption and its storage. The library is early, and its interfaces can still change. <a href="https://www.cedarpolicy.com/">Cedar</a> decides who may reach a route.</p>
+  </FrontFooter>
+</FrontPage>
