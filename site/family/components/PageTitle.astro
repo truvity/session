@@ -16,9 +16,12 @@ const { title } = Astro.locals.starlightRoute.entry.data;
 <style>
   h1 {
     margin-top: 1rem;
-    font-size: var(--sl-text-h1);
+    font-family: var(--ui-font-display);
+    font-size: clamp(2rem, 5vw, 2.75rem);
     line-height: var(--sl-line-height-headings);
-    font-weight: 700;
-    color: var(--sl-color-white);
+    letter-spacing: -0.015em;
+    font-weight: 800;
+    color: var(--ui-color-text);
+    overflow-wrap: anywhere;
   }
 </style>

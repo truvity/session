@@ -12,7 +12,7 @@ const { id, title = 'Where it fits' } = Astro.props;
     {Object.values(family).map((one) => (
       <li>
         <Sign sign={one.sign as keyof typeof family} size={32} />
-        <b translate="no">{one.name === site.project.name ? one.name : <a href={one.url}>{one.name}</a>}</b>
+        <b translate="no">{one.name !== site.project.name && one.url ? <a href={one.url}>{one.name}</a> : one.name}</b>
         <span>{one.sentence}</span>
       </li>
     ))}
