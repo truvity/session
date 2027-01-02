@@ -1,6 +1,6 @@
 // Mermaid diagrams are drawn when the site is built, in Chrome, so that no reader waits for a script and sees the source
-// first. Each pre.diagram-source (markdown.mjs) becomes two drawings, a wide and a narrow one, of which the width of their box
-// shows one. The drawings are made with stand-in colours, and those are replaced by the page's CSS properties, so they follow
+// first. Each pre.diagram-source (markdown.mjs) becomes drawings (wide, narrow and, for a sequence, one with wide columns), of
+// which the width of their box shows one. The drawings are made with stand-in colours, and those are replaced by the page's CSS properties, so they follow
 // light and dark; a colour that is left over stops the build. Nothing here knows a project.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -26,7 +26,16 @@ const colours = {
   tint: ['#0a0b06', '--ui-color-tint'],
 };
 
-function settings(narrow) {
+// The columns of a sequence diagram in each form: narrow ones, so that more fits on a phone; wide ones for a very wide
+// screen, so that its words take few lines.
+const sequences = {
+  upright: { width: 76, actorMargin: 8, diagramMarginX: 4, wrapPadding: 4 },
+  wide: { width: 110, actorMargin: 24, diagramMarginX: 50, wrapPadding: 10 },
+  // A message of a part to itself wraps at the column's width: 210 gives a sentence two lines, and four parts still fit.
+  desk: { width: 210, actorMargin: 24, diagramMarginX: 10, wrapPadding: 10 },
+};
+
+function settings(form) {
   const c = Object.fromEntries(Object.entries(colours).map(([name, [standIn]]) => [name, standIn]));
   return {
     startOnLoad: false,
@@ -79,11 +88,7 @@ function settings(narrow) {
     sequence: {
       useMaxWidth: false,
       wrap: true,
-      // The narrow form has narrow columns, so that more of a sequence fits.
-      width: narrow ? 76 : 110,
-      actorMargin: narrow ? 8 : 24,
-      diagramMarginX: narrow ? 4 : 50,
-      wrapPadding: narrow ? 4 : 10,
+      ...sequences[form],
       messageMargin: 32,
       actorFontFamily: font,
       noteFontFamily: font,
@@ -101,82 +106,85 @@ async function drawInPage({ id, source, config, standIns }) {
   mermaid.initialize(config);
   const { svg } = await mermaid.render(id, source);
   const host = document.createElement('div');
-  host.innerHTML = svg;
-  document.body.append(host);
-  const root = host.querySelector('svg');
-
-  // Only the rules that style something of this drawing are kept: Mermaid writes rules for every kind of diagram.
-  const style = root.querySelector('style');
-  if (style) {
-    const rules = [];
-    for (const rule of style.sheet.cssRules) {
-      if (!rule.selectorText) continue; // animations
-      const plain = rule.selectorText.replace(/::?(hover|focus|before|after)\b/g, '');
-      if (!root.matches(plain) && !root.querySelector(plain)) continue;
-      for (const property of ['filter', 'box-shadow', 'animation']) rule.style.removeProperty(property);
-      if (rule.style.length) rules.push(rule.cssText);
-    }
-    style.textContent = rules.join('\n');
-  }
-  for (const e of root.querySelectorAll('[filter]')) e.removeAttribute('filter');
-  for (const e of root.querySelectorAll('filter, linearGradient')) e.remove();
-  // Arrow heads and pictures that nothing in this drawing points at.
-  const text = root.outerHTML;
-  for (const e of root.querySelectorAll('marker, symbol')) {
-    if (!text.includes(`url(#${e.id})`) && !text.includes(`href="#${e.id}"`)) e.remove();
-  }
-  for (const e of root.querySelectorAll('defs')) if (!e.childElementCount) e.remove();
-
-  const width = Math.ceil(root.viewBox.baseVal.width);
-  for (const name of ['style', 'height', 'aria-roledescription', 'aria-labelledby', 'aria-describedby']) root.removeAttribute(name);
-  root.setAttribute('width', '100%');
-  root.setAttribute('role', 'img');
-  root.setAttribute('aria-label', 'Diagram');
-
-  // Every colour of the drawing, as the browser reads it, is a stand-in or none.
   const probe = document.createElement('span');
-  document.body.append(probe);
-  const resolved = (value) => {
-    probe.style.color = '';
-    probe.style.color = value;
-    return getComputedStyle(probe).color;
-  };
-  const known = new Set([...standIns, 'transparent'].map(resolved));
-  const left = new Set();
-  const painted = 'text, tspan, rect, circle, ellipse, path, line, polygon, polyline';
-  // A colour written on an element that a rule paints over says nothing: it goes.
-  for (const e of root.querySelectorAll('[fill], [stroke]')) {
-    for (const property of ['fill', 'stroke']) {
-      const value = e.getAttribute(property);
-      if (!value || value === 'none' || value.startsWith('url(')) continue;
-      const shown = getComputedStyle(e)[property];
-      if (shown !== resolved(value) && (shown === 'none' || known.has(shown))) e.removeAttribute(property);
+  // The page draws the next one too: nothing of this one stays, also when it fails.
+  try {
+    host.innerHTML = svg;
+    document.body.append(host, probe);
+    const root = host.querySelector('svg');
+
+    // Only the rules that style something of this drawing are kept: Mermaid writes rules for every kind of diagram.
+    const style = root.querySelector('style');
+    if (style) {
+      const rules = [];
+      for (const rule of style.sheet.cssRules) {
+        if (!rule.selectorText) continue; // animations
+        const plain = rule.selectorText.replace(/::?(hover|focus|before|after)\b/g, '');
+        if (!root.matches(plain) && !root.querySelector(plain)) continue;
+        for (const property of ['filter', 'box-shadow', 'animation']) rule.style.removeProperty(property);
+        if (rule.style.length) rules.push(rule.cssText);
+      }
+      style.textContent = rules.join('\n');
     }
-  }
-  for (const e of root.querySelectorAll(painted)) {
-    if (e.closest('symbol')) continue;
-    const computed = getComputedStyle(e);
-    for (const property of ['fill', 'stroke']) {
-      const value = computed[property];
-      if (property === 'stroke' && computed.strokeWidth === '0px') continue;
-      if (value === 'none' || value.startsWith('url(') || known.has(value)) continue;
-      left.add(`${property} ${value} on ${e.localName}.${e.getAttribute('class') ?? ''}`);
+    for (const e of root.querySelectorAll('[filter]')) e.removeAttribute('filter');
+    for (const e of root.querySelectorAll('filter, linearGradient')) e.remove();
+    // Arrow heads and pictures that nothing in this drawing points at.
+    const text = root.outerHTML;
+    for (const e of root.querySelectorAll('marker, symbol')) {
+      if (!text.includes(`url(#${e.id})`) && !text.includes(`href="#${e.id}"`)) e.remove();
     }
+    for (const e of root.querySelectorAll('defs')) if (!e.childElementCount) e.remove();
+
+    const width = Math.ceil(root.viewBox.baseVal.width);
+    for (const name of ['style', 'height', 'aria-roledescription', 'aria-labelledby', 'aria-describedby']) root.removeAttribute(name);
+    root.setAttribute('width', '100%');
+    root.setAttribute('role', 'img');
+    root.setAttribute('aria-label', 'Diagram');
+
+    // Every colour of the drawing, as the browser reads it, is a stand-in or none.
+    const resolved = (value) => {
+      probe.style.color = '';
+      probe.style.color = value;
+      return getComputedStyle(probe).color;
+    };
+    const known = new Set([...standIns, 'transparent'].map(resolved));
+    const left = new Set();
+    const painted = 'text, tspan, rect, circle, ellipse, path, line, polygon, polyline';
+    // A colour written on an element that a rule paints over says nothing: it goes.
+    for (const e of root.querySelectorAll('[fill], [stroke]')) {
+      for (const property of ['fill', 'stroke']) {
+        const value = e.getAttribute(property);
+        if (!value || value === 'none' || value.startsWith('url(')) continue;
+        const shown = getComputedStyle(e)[property];
+        if (shown !== resolved(value) && (shown === 'none' || known.has(shown))) e.removeAttribute(property);
+      }
+    }
+    for (const e of root.querySelectorAll(painted)) {
+      if (e.closest('symbol')) continue;
+      const computed = getComputedStyle(e);
+      for (const property of ['fill', 'stroke']) {
+        const value = computed[property];
+        if (property === 'stroke' && computed.strokeWidth === '0px') continue;
+        if (value === 'none' || value.startsWith('url(') || known.has(value)) continue;
+        left.add(`${property} ${value} on ${e.localName}.${e.getAttribute('class') ?? ''}`);
+      }
+    }
+    const sizes = [...root.querySelectorAll('text:not(.sequenceNumber), tspan')].map((e) => parseFloat(getComputedStyle(e).fontSize));
+    const smallestDrawn = sizes.length ? Math.min(...sizes) : 16;
+    // The words were measured with the wide font; the page writes them in the reader's own.
+    for (const e of [root, ...root.querySelectorAll('[style]')]) if (e.style.fontFamily) e.style.fontFamily = 'var(--ui-font-sans)';
+    for (const e of root.querySelectorAll('[font-family]')) e.setAttribute('font-family', 'var(--ui-font-sans)');
+    for (const e of root.querySelectorAll('style')) e.textContent = e.textContent.replaceAll(/font-family:[^;}]*/g, 'font-family: var(--ui-font-sans)');
+    // What is written as a colour must be a stand-in too.
+    const out = new XMLSerializer().serializeToString(root);
+    for (const value of out.match(/#[0-9a-fA-F]{3,8}(?=[\s;"')!}])|\b(?:rgba?|hsla?)\([^)]*\)/g) ?? []) {
+      if (!known.has(resolved(value)) && !/,\s*0\)$/.test(resolved(value))) left.add(`written ${value}`);
+    }
+    return { svg: out, width, letters: smallestDrawn, left: [...left] };
+  } finally {
+    host.remove();
+    probe.remove();
   }
-  const sizes = [...root.querySelectorAll('text:not(.sequenceNumber), tspan')].map((e) => parseFloat(getComputedStyle(e).fontSize));
-  const smallestDrawn = sizes.length ? Math.min(...sizes) : 16;
-  // The words were measured with the wide font; the page writes them in the reader's own.
-  for (const e of [root, ...root.querySelectorAll('[style]')]) if (e.style.fontFamily) e.style.fontFamily = 'var(--ui-font-sans)';
-  for (const e of root.querySelectorAll('[font-family]')) e.setAttribute('font-family', 'var(--ui-font-sans)');
-  for (const e of root.querySelectorAll('style')) e.textContent = e.textContent.replaceAll(/font-family:[^;}]*/g, 'font-family: var(--ui-font-sans)');
-  // What is written as a colour must be a stand-in too.
-  let out = new XMLSerializer().serializeToString(root);
-  host.remove();
-  for (const value of out.match(/#[0-9a-fA-F]{3,8}(?=[\s;"')!}])|\b(?:rgba?|hsla?)\([^)]*\)/g) ?? []) {
-    if (!known.has(resolved(value)) && !/,\s*0\)$/.test(resolved(value))) left.add(`written ${value}`);
-  }
-  probe.remove();
-  return { svg: out, width, letters: smallestDrawn, left: [...left] };
 }
 
 // The stand-ins, as the drawing may write them, become the page's properties.
@@ -193,18 +201,25 @@ export function themed(svg) {
 
 const escape = (text) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
-// The box of one diagram: both forms, the rule that picks one by the box's width, and the source for who wants to read it.
-export function diagramBox(id, source, wide, narrow) {
+// The box of one diagram: its forms, the rules that pick one by the box's width, and the source for who wants to read it.
+// A desk form that is no wider than the wide one, and an upright one that is no narrower, are left out.
+export function diagramBox(id, source, wide, narrow, desk = wide) {
   const least = (drawing) => Math.ceil((drawing.width * smallest) / drawing.letters);
   const svg = (drawing, form) =>
     themed(drawing.svg).replace('<svg ', `<svg class="dg-${form}" style="max-width:${drawing.width}px;min-width:${least(drawing)}px" `);
   const both = narrow.width < wide.width;
-  const rule = both
-    ? `<style>#${id}-box .dg-upright{display:none}@container (max-width:${least(wide) - 1}px){#${id}-box .dg-wide{display:none}#${id}-box .dg-upright{display:block}}</style>`
-    : '';
+  const roomy = desk.width > wide.width;
+  const rules =
+    (both
+      ? `#${id}-box .dg-upright{display:none}@container (max-width:${least(wide) - 1}px){#${id}-box .dg-wide{display:none}#${id}-box .dg-upright{display:block}}`
+      : '') +
+    (roomy
+      ? `#${id}-box .dg-desk{display:none}@container (min-width:${desk.width}px){#${id}-box .dg-wide{display:none}#${id}-box .dg-desk{display:block}}`
+      : '');
+  const forms = svg(wide, 'wide') + (both ? svg(narrow, 'upright') : '') + (roomy ? svg(desk, 'desk') : '');
   return (
     `<div class="diagram not-content" tabindex="0" role="group" aria-label="Diagram">` +
-    `<div class="diagram-forms" id="${id}-box">${rule}${svg(wide, 'wide')}${both ? svg(narrow, 'upright') : ''}</div></div>` +
+    `<div class="diagram-forms" id="${id}-box">${rules && `<style>${rules}</style>`}${forms}</div></div>` +
     `<details class="diagram-text not-content"><summary>The diagram as text</summary>` +
     `<pre tabindex="0" role="region" aria-label="The diagram as text">${escape(source)}</pre></details>`
   );
@@ -249,14 +264,15 @@ export async function drawDiagrams(dist) {
       let from = 0;
       for (const [index, [start, end, source]] of found.entries()) {
         const id = `diagram-${index + 1}`;
-        const draw = (form, narrow) =>
-          page.evaluate(drawInPage, { id: `${id}-${form}`, source, config: settings(narrow), standIns });
+        const draw = (form) =>
+          page.evaluate(drawInPage, { id: `${id}-${form}`, source, config: settings(form), standIns });
         try {
-          const wide = await draw('wide', false);
-          const narrow = await draw('narrow', true);
-          const left = [...new Set([...wide.left, ...narrow.left])];
+          const wide = await draw('wide');
+          const narrow = await draw('upright');
+          const desk = await draw('desk');
+          const left = [...new Set([...wide.left, ...narrow.left, ...desk.left])];
           if (left.length) errors.push(`${file}, diagram ${index + 1}: colours that do not follow the page: ${left.slice(0, 6).join('; ')}`);
-          out += html.slice(from, start) + diagramBox(id, source, wide, narrow);
+          out += html.slice(from, start) + diagramBox(id, source, wide, narrow, desk);
           from = end;
           count++;
         } catch (error) {

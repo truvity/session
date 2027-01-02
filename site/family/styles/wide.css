@@ -66,17 +66,12 @@
   .fam-front .fam-family li { grid-template-columns: 32px minmax(0, 1fr); align-content: start; gap: 0 var(--ui-space-4); }
   .fam-front .fam-family li span { grid-column: 2; }
 
-  /* the pages of the documents: "On this page" at the right edge, the words in the middle of the room that is left, and
-     code, tables and drawings wider than the words */
-  :root:not(:has(.fam-front)) { --sl-content-width: 56rem; --sl-text-body: 1.125rem; }
+  /* the pages of the documents: "On this page" at the right edge and one column in the middle of the room that is left.
+     Everything starts at its left edge; the words stop before the code, tables and drawings do. */
+  :root:not(:has(.fam-front)) { --sl-content-width: 64rem; --sl-text-body: 1.125rem; }
   :root:not(:has(.fam-front))[data-has-sidebar][data-has-toc] .right-sidebar-container { flex: none; width: 17rem; }
   :root:not(:has(.fam-front))[data-has-sidebar][data-has-toc] .right-sidebar { width: 17rem; }
   :root:not(:has(.fam-front))[data-has-sidebar][data-has-toc] .main-pane { --sl-content-margin-inline: auto; flex: 1; width: auto; min-width: 0; }
-  :root:not(:has(.fam-front)) main .content-panel { container-type: inline-size; }
-  .sl-markdown-content > :is(.expressive-code, .fam-scroll, .diagram, .diagram-text, .dg) {
-    width: min(72rem, 100cqi);
-    max-width: none;
-    margin-inline: calc((100% - min(72rem, 100cqi)) / 2);
-  }
+  :root:not(:has(.fam-front)) .sl-markdown-content > :not(.expressive-code, .fam-scroll, .diagram, .diagram-text, .dg) { max-width: 58rem; }
   .sl-markdown-content > .fam-scroll > table { width: 100%; }
 }
