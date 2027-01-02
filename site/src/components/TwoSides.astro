@@ -1,0 +1,149 @@
+---
+// session's drawing: the main way of one request. The browser's side is almost empty, the server's side is full, the
+// gateway stands between them. Your issuer and your app are outside the server's field. The browser goes to the issuer
+// itself to sign in. Two forms: wide (the field from x=392 to x=900 of 1152) and upright for a narrow screen.
+import Split from '../../family/components/Split.astro';
+interface Props { id?: string }
+const { id } = Astro.props;
+const desc =
+  'The browser sends a request with its cookie to your gateway. The gateway asks session: may this pass? ' +
+  'If yes, the gateway sends the request to your app. A signed identity header, on routes that ask for it, tells the app who is asking. ' +
+  'The first time, the browser signs in at your OpenID Connect issuer. session also talks to the issuer, and keeps the sessions and tokens, sealed, in a store, and its keys in a key store.';
+const heads = { open: 'The browser keeps a session id.', full: 'The server keeps the tokens.' };
+---
+<Split id={id} {...heads}>
+  <svg slot="wide" viewBox="0 0 1152 572" role="img" aria-label={desc}>
+    <defs>
+      <marker id="wi" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="f-ink" /></marker>
+      <marker id="wo" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="f-on" /></marker>
+    </defs>
+    <rect x="392" y="0" width="508" height="572" class="f-side" />
+
+    <!-- the browser's own way to the issuer, outside the gateway -->
+    <path d="M100 96V40H392" class="l-ink" />
+    <path d="M392 40H900" class="l-on" />
+    <path d="M900 40H1056V92" class="l-ink" marker-end="url(#wi)" />
+    <text x="646" y="27" class="t-on" text-anchor="middle">The first time, the browser signs in at your issuer.</text>
+
+    <rect x="336" y="60" width="56" height="512" class="f-gate" />
+    <text x="364" y="316" class="t-gate" text-anchor="middle" dominant-baseline="central" transform="rotate(-90 364 316)">your gateway</text>
+
+    <rect x="2" y="96" width="196" height="160" rx="16" class="o-ink" />
+    <line x1="2" y1="134" x2="198" y2="134" class="l-ink" />
+    <text x="20" y="122" class="t-ink t-b">Browser</text>
+    <rect x="18" y="168" width="164" height="56" rx="28" class="f-side" />
+    <text x="100" y="192" class="t-on t-b" text-anchor="middle">cookie:</text>
+    <text x="100" y="212" class="t-on" text-anchor="middle">a session id</text>
+    <line x1="200" y1="176" x2="332" y2="176" class="l-ink w" marker-end="url(#wi)" />
+    <text x="266" y="150" class="t-ink" text-anchor="middle">request,</text>
+    <text x="266" y="166" class="t-ink" text-anchor="middle">with cookie</text>
+
+    <rect x="520" y="96" width="290" height="160" rx="16" class="f-paper" />
+    <text x="665" y="160" class="t-side t-big" text-anchor="middle">session</text>
+    <text x="665" y="196" class="t-ink" text-anchor="middle">reads the cookie, loads the</text>
+    <text x="665" y="216" class="t-ink" text-anchor="middle">session, applies the route’s rule</text>
+
+    <line x1="394" y1="144" x2="516" y2="144" class="l-on w" marker-end="url(#wo)" />
+    <text x="455" y="132" class="t-on t-b" text-anchor="middle">may this pass?</text>
+    <line x1="518" y1="208" x2="396" y2="208" class="l-on w" marker-end="url(#wo)" />
+    <text x="455" y="232" class="t-on t-b" text-anchor="middle">yes, or no</text>
+
+    <rect x="960" y="96" width="190" height="160" rx="16" class="f-surface" />
+    <text x="1055" y="150" class="t-ink t-b t-mid" text-anchor="middle">Your issuer</text>
+    <text x="1055" y="182" class="t-ink" text-anchor="middle">OpenID Connect</text>
+    <text x="1055" y="206" class="t-ink" text-anchor="middle">where people sign in</text>
+    <line x1="814" y1="184" x2="900" y2="184" class="l-on w" marker-start="url(#wo)" />
+    <line x1="900" y1="184" x2="956" y2="184" class="l-ink w" marker-end="url(#wi)" />
+    <text x="855" y="158" class="t-on" text-anchor="middle">sign-in,</text>
+    <text x="855" y="174" class="t-on" text-anchor="middle">tokens</text>
+
+    <line x1="580" y1="258" x2="580" y2="292" class="l-on w" marker-end="url(#wo)" />
+    <line x1="756" y1="258" x2="756" y2="292" class="l-on w" marker-end="url(#wo)" />
+    <rect x="416" y="296" width="224" height="150" rx="16" class="o-on" />
+    <text x="436" y="328" class="t-on t-b t-mid">Store</text>
+    <text x="436" y="358" class="t-on t-b">access token</text>
+    <text x="436" y="380" class="t-on t-b">refresh token</text>
+    <text x="436" y="402" class="t-on t-b">the session, all sealed</text>
+    <text x="436" y="430" class="t-on">PostgreSQL or DynamoDB</text>
+    <rect x="656" y="296" width="224" height="150" rx="16" class="o-on" />
+    <text x="676" y="328" class="t-on t-b t-mid">Key store</text>
+    <text x="676" y="358" class="t-on t-b">root key</text>
+    <text x="676" y="380" class="t-on t-b">wrapping key</text>
+    <text x="676" y="430" class="t-on">AWS KMS</text>
+
+    <rect x="960" y="458" width="190" height="104" rx="16" class="f-surface" />
+    <text x="1055" y="516" class="t-ink t-b t-mid" text-anchor="middle">Your app</text>
+    <line x1="394" y1="510" x2="900" y2="510" class="l-on ww" />
+    <line x1="900" y1="510" x2="956" y2="510" class="l-ink ww" marker-end="url(#wi)" />
+    <text x="416" y="490" class="t-on t-b t-mid">If yes, the request goes on to your app.</text>
+    <text x="416" y="536" class="t-on">A signed identity header, on routes that ask for it,</text>
+    <text x="416" y="556" class="t-on">tells the app who is asking.</text>
+  </svg>
+
+  <svg slot="tall" viewBox="0 0 342 790" role="img" aria-label={desc}>
+    <defs>
+      <marker id="ti" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="f-ink" /></marker>
+      <marker id="to" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="f-on" /></marker>
+    </defs>
+    <rect x="36" y="198" width="306" height="410" class="f-side" />
+
+    <rect x="1" y="2" width="240" height="106" rx="14" class="o-ink" />
+    <line x1="1" y1="36" x2="241" y2="36" class="l-ink" />
+    <text x="16" y="25" class="t-ink t-b">Browser</text>
+    <rect x="16" y="46" width="168" height="52" rx="26" class="f-side" />
+    <text x="100" y="69" class="t-on t-b" text-anchor="middle">cookie:</text>
+    <text x="100" y="88" class="t-on" text-anchor="middle">a session id</text>
+
+    <line x1="214" y1="109" x2="214" y2="150" class="l-ink w" marker-end="url(#ti)" />
+    <text x="204" y="134" class="t-ink" text-anchor="end">request, with cookie</text>
+    <!-- the browser's own way to the issuer, beside the gateway -->
+    <line x1="14" y1="109" x2="14" y2="652" class="l-ink" marker-end="url(#ti)" />
+
+    <rect x="36" y="154" width="306" height="44" class="f-gate" />
+    <text x="189" y="176" class="t-gate" text-anchor="middle" dominant-baseline="central">your gateway</text>
+
+    <line x1="64" y1="202" x2="64" y2="260" class="l-on w" marker-end="url(#to)" />
+    <text x="72" y="236" class="t-on t-b">may this pass?</text>
+    <line x1="192" y1="262" x2="192" y2="204" class="l-on w" marker-end="url(#to)" />
+    <text x="200" y="236" class="t-on t-b">yes, or no</text>
+    <line x1="310" y1="200" x2="310" y2="372" class="l-on ww" />
+    <text x="310" y="394" class="t-on t-b" text-anchor="middle">if yes</text>
+    <line x1="310" y1="404" x2="310" y2="608" class="l-on ww" />
+    <line x1="310" y1="608" x2="310" y2="650" class="l-ink ww" marker-end="url(#ti)" />
+
+    <rect x="48" y="264" width="226" height="86" rx="14" class="f-paper" />
+    <text x="161" y="308" class="t-side t-big" text-anchor="middle">session</text>
+    <text x="161" y="336" class="t-ink" text-anchor="middle">loads the session</text>
+
+    <line x1="120" y1="352" x2="120" y2="374" class="l-on w" marker-end="url(#to)" />
+    <rect x="48" y="378" width="226" height="130" rx="14" class="o-on" />
+    <text x="64" y="406" class="t-on t-b t-mid">Store</text>
+    <text x="64" y="434" class="t-on t-b">access token</text>
+    <text x="64" y="454" class="t-on t-b">refresh token</text>
+    <text x="64" y="474" class="t-on t-b">the session, all sealed</text>
+    <text x="64" y="496" class="t-on">PostgreSQL or DynamoDB</text>
+    <path d="M274 328H290V550H278" class="l-on w" marker-end="url(#to)" />
+    <rect x="48" y="524" width="226" height="52" rx="14" class="o-on" />
+    <text x="64" y="547" class="t-on t-b t-mid">Key store</text>
+    <text x="64" y="566" class="t-on">AWS KMS</text>
+
+    <!-- session and the issuer -->
+    <path d="M48 307H42V608" class="l-on" marker-start="url(#to)" />
+    <path d="M42 608V652" class="l-ink" marker-end="url(#ti)" />
+
+    <rect x="1" y="656" width="178" height="128" rx="14" class="f-surface" />
+    <text x="16" y="686" class="t-ink t-b t-mid">Your issuer</text>
+    <text x="16" y="712" class="t-ink">OpenID Connect</text>
+    <text x="16" y="740" class="t-ink">The first time, the</text>
+    <text x="16" y="760" class="t-ink">browser signs in here.</text>
+
+    <rect x="191" y="656" width="150" height="128" rx="14" class="f-surface" />
+    <text x="266" y="686" class="t-ink t-b t-mid" text-anchor="middle">Your app</text>
+    <text x="266" y="712" class="t-ink" text-anchor="middle">signed identity</text>
+    <text x="266" y="732" class="t-ink" text-anchor="middle">header, on</text>
+    <text x="266" y="752" class="t-ink" text-anchor="middle">routes that</text>
+    <text x="266" y="772" class="t-ink" text-anchor="middle">ask for it</text>
+  </svg>
+
+  The app’s traffic does not go through <b>session</b>. When the store does not answer, a request that needs a session is refused. At sign-out, the ID token passes through the browser once.
+</Split>

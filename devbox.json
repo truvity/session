@@ -13,7 +13,8 @@
     "kubeconform":     "0.8.0",
     "prometheus":      {"version": "3.15.0", "outputs": ["cli"]},
     "kubectl":         "1.36.3",
-    "kind":            "0.32.0"
+    "kind":            "0.32.0",
+    "nodejs":          "24.11.1"
   },
   "shell": {
     "init_hook": [],
