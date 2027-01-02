@@ -93,8 +93,8 @@ nav.sidebar a[aria-current='page']:focus-visible { outline-offset: 2px; }
 
 /* A table scrolls in its own box, never the page. */
 .sl-markdown-content table { font-size: var(--ui-text-sm); }
-/* A name in a cell does not break in the middle: the table gets wider and scrolls instead. */
-.sl-markdown-content table code { overflow-wrap: normal; word-break: normal; }
+/* A word in a cell does not break in the middle: the table gets wider and its box scrolls instead. */
+.sl-markdown-content table, .sl-markdown-content table * { overflow-wrap: normal; word-break: normal; }
 
 /* the key hint is not part of the search button's name */
 site-search button kbd { display: none !important; }
