@@ -1,6 +1,6 @@
 # Sign-in for the websites behind your gateway
 
-`session` signs people in to the websites behind your gateway, at the OpenID Connect issuer you already have, and keeps their tokens on the server. The gateway asks `session` about each request: may this pass? It can take the place of oauth2-proxy. It has a generator for moving from the OIDC filter of Envoy Gateway; no test here has run the files it makes with Envoy Gateway.
+`session` signs people in to the websites behind your gateway, at the OpenID Connect issuer you already have, and keeps their access and refresh tokens on the server. The gateway asks `session` about each request: may this pass? It can take the place of oauth2-proxy. It has a generator for moving from the OIDC filter of Envoy Gateway; no test here has run the files it makes with Envoy Gateway.
 
 **State: released, and early.** <!-- newest-release -->The newest [release](https://github.com/truvity/session/releases)<!-- /newest-release --> is below 1.0: a new minor version can break an installation. The [changelog](../CHANGELOG.md) says what to change. The tests use emulators of AWS, and none runs against AWS itself. Truvity runs `session` on AWS, with DynamoDB and AWS KMS. AWS Lambda has run in an emulator of AWS Lambda, not on AWS Lambda itself.
 
@@ -9,13 +9,13 @@
 - No access or refresh token in the browser. The cookie holds only a session id.
 - A sign-out at the issuer ends the session here too, when the issuer sends back-channel logouts.
 - Rules for each route say who may open it, for example one group only.
-- A signed header tells your app who is asking.
+- A route can send your app a signed header that says who is asking.
 - One installation serves several sites.
 - Programs and AI agents can call too, with a token of your issuer, behind Envoy and nginx.
 
 ## What you need
 
-- Envoy or nginx in front of your sites.
+- Envoy, nginx or AWS API Gateway in front of your sites.
 - An issuer that accepts a client with a key (`private_key_jwt`), such as Keycloak. `session` takes no client secret. Tested with Keycloak 26.8, and by hand with sluis version 1 ([how it is tested](explanation/how-it-is-tested.md#sluis-version-1)).
 - PostgreSQL or DynamoDB.
 - A key in AWS KMS, for production today. It works from outside AWS too. A self-hosted key service is in test.
