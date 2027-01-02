@@ -151,6 +151,9 @@ async function check(path, width, scheme) {
   try {
     await page.goto(site.url + path, { waitUntil: 'networkidle' });
     await page.evaluate(() => document.fonts.ready);
+    // A code block gets its keyboard stop from a script that waits a moment after the layout: judge it after that.
+    await page.waitForFunction(() => [...document.querySelectorAll('.expressive-code pre')]
+      .every((pre) => pre.scrollWidth <= pre.clientWidth || pre.hasAttribute('tabindex')), null, { timeout: 5000 }).catch(() => {});
     const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
     for (const v of axe.violations) fail(`axe ${v.id}: ${v.nodes.slice(0, 3).map((n) => n.target.join(' ')).join(' | ')} ${v.nodes[0].any[0]?.message ?? ''}`);
     for (const m of await page.evaluate(sideways)) fail(`sideways: ${m}`);
