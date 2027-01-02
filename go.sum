@@ -188,8 +188,8 @@ github.com/stretchr/testify v1.3.0/go.mod h1:M5WIy9Dh21IEIfnGCwXGc5bZfKNJtfHm1UV
 github.com/stretchr/testify v1.7.0/go.mod h1:6Fq8oRcR53rry900zMqJjRRixrwX3KX962/h/Wwjteg=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
-github.com/truvity/audit/emitter v0.34.0 h1:XCC7UFa/rylBlgDzd9oPcEcTegLdooHn3cH7R/StMPE=
-github.com/truvity/audit/emitter v0.34.0/go.mod h1:Z6FEj2Mb/X9+jMSPwLxv56gM8bs/bkkFYwog4zKVnGw=
+github.com/truvity/audit/emitter v0.36.0 h1:yf7hugK2F0iRvdHA/QM5o2oev9TZrzlfb0BLV7KhLLw=
+github.com/truvity/audit/emitter v0.36.0/go.mod h1:Z6FEj2Mb/X9+jMSPwLxv56gM8bs/bkkFYwog4zKVnGw=
 github.com/truvity/ocictl v0.12.0 h1:KMxN/XRISWr8dbl2wxuGN8g3yghmxZZseJQlYih8XqM=
 github.com/truvity/ocictl v0.12.0/go.mod h1:r+ttqNz8WOpqNJ8XJGDrD73cEYakOOnaRO8bWoTyx2o=
 github.com/urfave/cli/v3 v3.10.1 h1:7Kx9H50hrHbRbyxgO1KP6/BcbiGRz0uYh5YyQ30JEEY=
