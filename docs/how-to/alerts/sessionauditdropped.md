@@ -73,7 +73,7 @@ Sample output:
 | `the audit connection to NATS is not up, session goes on trying` | At most one a minute. `refused`: the server does not accept the credentials. `unreachable`: no connection, or no complete one |
 | `the audit connection to NATS ended, session connects again`, then `... is back` | Normal when `away_ms` is small. With `reason` `expired` the token of the connection had reached its end, which happens again and again where tokens are renewed. Connections that last under 10 seconds have these lines at most once a minute |
 | `a fault on the audit connection to NATS` | At most one a minute for each `reason`. `permission`: the credentials may not publish to `audit.nats.subject`, or not receive the answer. `other`: any other fault, of the server or of session's own side, such as a write that failed. Look at the lines after it: when the connection comes back, there is nothing to do |
-| `NATS failed`, then `NATS works again` | A record that was sent on a connection, or as it ended, failed, with the call and the error; and the first that was sent after it. One line for a run of failures. A record that waited for a connection until its time ran out has no such line, only `an audit record is lost` |
+| `NATS failed`, then `NATS works again` | A record that was sent on a connection that stayed up failed, with the call and the error; and the first that was sent after it. One line for a run of failures. A record that waited for a connection, or was on its way when one ended, has no such line when its time runs out: a best-effort one has `an audit record is lost`, and a sign-in is refused with 503 |
 | `the audit connection to NATS is closed for good` | session does not connect again. Restart this pod |
 
 These steps only read.
