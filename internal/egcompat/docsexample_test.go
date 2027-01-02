@@ -12,7 +12,7 @@ import (
 // The first example of docs/examples.md: what goes in is the test data, what comes out is what the generator makes of it now.
 func TestDocsExample(t *testing.T) {
 	dir := filepath.Join("testdata", "oidc-only")
-	input, err := os.ReadFile(filepath.Join(dir, "input.yaml"))
+	input, err := os.ReadFile(filepath.Join(dir, "input.yaml")) //nolint:gosec // G304: a test file
 	if err != nil {
 		t.Fatal(err)
 	}
