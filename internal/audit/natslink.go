@@ -42,19 +42,24 @@ func reconnectDelay(n int) time.Duration {
 	return d/2 + rand.N(d/2) //nolint:gosec // a spread of attempts, not a secret
 }
 
-// natsLink follows the connection to NATS: it writes its lines in the log, says whether it is away, and sends a record again that was
-// on its way when the connection ended.
+// reconnectWait is reconnectDelay. A test sets another, so that it knows when a connection comes back.
+var reconnectWait = reconnectDelay
+
+// natsLink follows the connection to NATS: it writes its lines in the log, says whether it is away, holds a record while it is, and
+// sends a record again that was on its way when the connection ended.
 type natsLink struct {
 	transportv1alpha1connect.TransportServiceClient // the driver over the connection
 
 	away  *atomic.Bool
 	conn  atomic.Pointer[natsgo.Conn]
 	lines limiter
-	first chan struct{} // closed once a connection has been up
-	open  sync.Once     // closes first
+	wait  func(n int) time.Duration // the wait before an attempt
 
 	mu       sync.Mutex
-	ended    chan struct{} // closed when the connection that is up now ends
+	back     chan struct{} // closed while a connection is up, and for ever once it is closed for good
+	open     bool          // back is closed
+	gone     bool          // closed for good
+	ended    chan struct{} // closed when the connection that is up now ends, or, while away, the next one
 	since    time.Time     // when it ended; zero while it is up
 	began    time.Time     // when the last one began
 	short    int           // how many short-lived ones came one after the other
@@ -68,7 +73,15 @@ func newNATSLink(away *atomic.Bool) *natsLink {
 		away = &atomic.Bool{}
 	}
 	away.Store(true)
-	return &natsLink{away: away, first: make(chan struct{}), ended: make(chan struct{})}
+	return &natsLink{away: away, wait: reconnectWait, back: make(chan struct{}), ended: make(chan struct{})}
+}
+
+// release lets the records that wait go to the driver. The caller holds mu.
+func (l *natsLink) release() {
+	if !l.open {
+		l.open = true
+		close(l.back)
+	}
 }
 
 // options make the connection never give up. Without IgnoreAuthErrorAbort nats.go closes it for good when a server refuses the
@@ -108,16 +121,16 @@ func (l *natsLink) delay(n int) time.Duration {
 			l.short = 0
 		}
 	}
-	return reconnectDelay(n + l.short)
+	return l.wait(n + l.short)
 }
 
 func (l *natsLink) up(*natsgo.Conn) {
 	l.mu.Lock()
 	since, quiet := l.since, l.quiet
 	l.since, l.began, l.why, l.quiet = time.Time{}, time.Now(), "", false
-	l.mu.Unlock()
 	l.away.Store(false)
-	l.open.Do(func() { close(l.first) })
+	l.release()
+	l.mu.Unlock()
 	if since.IsZero() {
 		slog.Info("the audit connection to NATS is up")
 		return
@@ -138,6 +151,9 @@ func (l *natsLink) down(*natsgo.Conn, error) {
 	}
 	close(l.ended)
 	l.ended = make(chan struct{})
+	if l.open && !l.gone {
+		l.open, l.back = false, make(chan struct{})
+	}
 	silent := l.stopping || l.quiet
 	l.mu.Unlock()
 	l.away.Store(true)
@@ -167,10 +183,13 @@ func (l *natsLink) failed(_ *natsgo.Conn, _ *natsgo.Subscription, err error) {
 	}
 }
 
-// closed is the end that session did not ask for. nats.go does it only on an error of the protocol that it does not know.
+// closed is the end of the connection for good: session's own at a stop, or else nats.go's, which it does only on an error of the
+// protocol that it does not know. No record waits for a connection then: the driver answers at once that there is none.
 func (l *natsLink) closed(*natsgo.Conn) {
 	l.mu.Lock()
 	stopping := l.stopping
+	l.gone = true
+	l.release()
 	l.mu.Unlock()
 	l.away.Store(true)
 	if !stopping {
@@ -187,19 +206,20 @@ func (l *natsLink) stop() {
 
 // Emit sends the record, and sends it again each time the connection ends before the answer, until ctx ends: nothing brings back what
 // went to a connection that was ending. The message is the same, with the same id, so that the stream drops the second one within its
-// duplicate window, and the writer after it. While there is no connection the driver hands nats.go nothing and tries again itself, so
-// an emit that is not answered ends at the deadline of ctx.
+// duplicate window, and the writer after it.
+//
+// While there is no connection the record waits here, and goes as soon as one is up: the driver would find that only at its next try,
+// up to half a second later, which is too late for many a record. One that waits until ctx ends was never sent.
 func (l *natsLink) Emit(ctx context.Context, req *connect.Request[transportv1alpha1.EmitRequest]) (*connect.Response[transportv1alpha1.EmitResponse], error) {
-	// A record waits here for the first connection, and goes as soon as it is up: the driver would find that only at its next try.
-	select {
-	case <-l.first:
-	case <-ctx.Done():
-		return nil, connect.NewError(connect.CodeDeadlineExceeded, ctx.Err())
-	}
 	for {
 		l.mu.Lock()
-		ended := l.ended
+		ended, back := l.ended, l.back
 		l.mu.Unlock()
+		select {
+		case <-back:
+		case <-ctx.Done():
+			return nil, connect.NewError(connect.CodeDeadlineExceeded, ctx.Err())
+		}
 		res, err := l.once(ctx, req.Msg, ended)
 		if err == nil || ctx.Err() != nil {
 			return res, err

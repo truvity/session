@@ -2,11 +2,82 @@ package audit
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"strings"
 	"testing"
 	"time"
+
+	"connectrpc.com/connect"
+	natsgo "github.com/nats-io/nats.go"
+
+	transportv1alpha1 "atoom.id/transport/gen/atoom/transport/v1alpha1"
+	"atoom.id/transport/gen/atoom/transport/v1alpha1/transportv1alpha1connect"
 )
+
+// atoom's driver asks its host for a connection that keeps no publish while it is away.
+func TestTheConnectionKeepsNoPublishWhileAway(t *testing.T) {
+	o := natsgo.GetDefaultOptions()
+	for _, option := range newNATSLink(nil).options() {
+		if err := option(&o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if o.ReconnectBufSize != -1 {
+		t.Errorf("ReconnectBufSize %d, want -1", o.ReconnectBufSize)
+	}
+}
+
+// calls is a driver that tells of each emit.
+type calls struct {
+	transportv1alpha1connect.TransportServiceClient
+	came chan struct{}
+}
+
+func (c calls) Emit(context.Context, *connect.Request[transportv1alpha1.EmitRequest]) (*connect.Response[transportv1alpha1.EmitResponse], error) {
+	c.came <- struct{}{}
+	return connect.NewResponse(&transportv1alpha1.EmitResponse{}), nil
+}
+
+// The driver is not called while there is no connection, and is as soon as one is up, or when the connection is closed for good.
+func TestARecordWaitsHereWhileTheConnectionIsAway(t *testing.T) {
+	driver := calls{came: make(chan struct{}, 1)}
+	l := newNATSLink(nil)
+	l.TransportServiceClient = driver
+	held := func(release func()) {
+		t.Helper()
+		done := make(chan error, 1)
+		go func() {
+			_, err := l.Emit(t.Context(), connect.NewRequest(&transportv1alpha1.EmitRequest{}))
+			done <- err
+		}()
+		select {
+		case <-driver.came:
+			t.Fatal("the driver is called while there is no connection")
+		case <-time.After(20 * time.Millisecond):
+		}
+		release()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatal("the record still waits")
+		}
+		<-driver.came
+	}
+	held(func() { l.up(nil) }) // before the first connection
+	l.up(nil)                  // a second one without an end between them does no harm
+	l.down(nil, nil)
+	held(func() { l.up(nil) })
+	l.down(nil, nil)
+	held(func() { l.stop(); l.closed(nil) })
+	l.down(nil, nil) // an end that is told late does not hold records again
+	if _, err := l.Emit(t.Context(), connect.NewRequest(&transportv1alpha1.EmitRequest{})); err != nil {
+		t.Fatal(err)
+	}
+}
 
 // Two attempts to connect again fit in the time of a best-effort record, with room for the connection itself, and later ones come at
 // most once in 2 to 4 seconds, not all at one moment.

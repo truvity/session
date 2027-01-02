@@ -73,7 +73,7 @@ Sample output:
 | `the audit connection to NATS is not up, session goes on trying` | At most one a minute. `refused`: the server does not accept the credentials. `unreachable`: no connection, or no complete one |
 | `the audit connection to NATS ended, session connects again`, then `... is back` | Normal when `away_ms` is small. With `reason` `expired` the token of the connection had reached its end, which happens again and again where tokens are renewed. Connections that last under 10 seconds have these lines at most once a minute |
 | `a fault on the audit connection to NATS` | At most one a minute for each `reason`. `permission`: the credentials may not publish to `audit.nats.subject`, or not receive the answer. `other`: any other fault, of the server or of session's own side, such as a write that failed. Look at the lines after it: when the connection comes back, there is nothing to do |
-| `NATS failed`, then `NATS works again` | The first record that could not be sent, with the call and the error, and the first that was sent after it |
+| `NATS failed`, then `NATS works again` | A record that was sent on a connection, or as it ended, failed, with the call and the error; and the first that was sent after it. One line for a run of failures. A record that waited for a connection until its time ran out has no such line, only `an audit record is lost` |
 | `the audit connection to NATS is closed for good` | session does not connect again. Restart this pod |
 
 These steps only read.
@@ -116,8 +116,8 @@ Background for `--audit-nats`. You do not need it for the steps.
 
 - session waits at most 0.2 seconds before the first attempt to connect again (longer when the connection had lasted under 10 seconds), and then at growing and random distances of at most 4 seconds. The time away is that wait and the time to connect.
 - It reads the credentials' file at each attempt, and never gives up, also when the server refuses the credentials.
-- A record that was on its way when the connection ended is sent again with the same message id: a stream keeps one of the two when the second comes within its duplicate window, and after that the writer drops the second by its id. So a reconnect that fits in the second of a best-effort record loses nothing.
-- While there is no connection, a record is not handed to the NATS library: it is tried again until its time ends. When the connection is away for longer, a best-effort record is counted as lost after its second, and a sign-in is refused with 503 after its 10 seconds. **Neither arrives later.** Only a record that had left before that, whose answer did not come, may be stored: so the count of lost records is an upper limit.
+- A record that was on its way when the connection ended is sent again with the same message id: a stream keeps one of the two when the second comes within its duplicate window, and after that the writer drops the second by its id.
+- While there is no connection, a record is not handed to the NATS library: session holds it and sends it as soon as the connection is up. So a reconnect within the record's time, 1 second for a best-effort record and 10 for a sign-in's, loses nothing. When the connection is away for longer, a best-effort record is counted as lost after its second, and a sign-in is refused with 503 after its 10 seconds. **Neither arrives later.** Only a record that had left before that, whose answer did not come, may be stored: so the count of lost records is an upper limit.
 - Before the first connection of a process nothing is published: a record waits for the connection, a best-effort one for its second, and so does the answer to its check.
 - What is on the way to a server that died without closing the connection is noticed only by the pings of the connection, after minutes.
 

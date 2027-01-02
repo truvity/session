@@ -53,7 +53,7 @@ type NATSOptions struct {
 // makes no stream or consumer (Create off), so the deployment's user needs only to publish on the subject and STREAM.INFO.
 // The connection retries in the background for as long as the process runs, also at start and also when the credentials are refused:
 // while NATS is down an emit fails (a sign-in fails closed, every other event is counted as lost) and the check goes on. A connection
-// that ends and comes back at once loses no record (natsLink). stop stops the driver and closes the connection.
+// that ends and is back within a record's time loses no record (natsLink). stop stops the driver and closes the connection.
 func NATS(o NATSOptions) (transportv1alpha1connect.TransportServiceClient, func(), error) {
 	switch {
 	case o.URL == "" || o.Stream == "" || o.Subject == "":
