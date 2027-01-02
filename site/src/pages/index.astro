@@ -48,13 +48,13 @@ routes:
     shapes={[
       { text: 'Kubernetes on AWS, with the Helm chart', kind: 'released' },
       { text: 'One Linux machine, with PostgreSQL', kind: 'test' },
-      { text: 'AWS Lambda: run in an emulator of AWS Lambda, not on AWS Lambda itself', kind: 'planned' },
+      { text: 'AWS Lambda (run in an emulator only)', kind: 'planned' },
     ]}
   >
     <p><span translate="no">session</span> signs people in at the OpenID Connect issuer you already have, and keeps their access and refresh tokens on the server. Your gateway asks it about each request: may this pass?</p>
     <p>It can take the place of oauth2-proxy.</p>
     <Fragment slot="state">
-      <p>The tests use emulators of AWS, and none runs against AWS itself. Truvity runs <span translate="no">session</span> on AWS, with DynamoDB and AWS KMS.</p>
+      <p>Truvity, which makes <span translate="no">session</span>, runs it on AWS, with DynamoDB and AWS KMS. The automated tests use emulators of AWS only.</p>
     </Fragment>
   </FrontHero>
 
@@ -66,7 +66,7 @@ routes:
     items={[
       { claim: 'The cookie holds only a session id. No access or refresh token in the browser.', proof: 'on each pull request, browser tests sign in through Envoy and nginx and read the cookie from the browser.' },
       { claim: 'When the store does not answer, a request that needs a session is refused.', proof: 'a browser test takes the store away and expects a 503.' },
-      { claim: 'A sign-out at the issuer ends the session here too, when the issuer sends back-channel logouts.', proof: 'the browser tests run a back-channel logout against a test Keycloak.' },
+      { claim: 'A sign-out at the issuer ends the session here too, when the issuer sends back-channel logouts.', proof: 'a back-channel logout is the issuer telling session directly, and the browser tests run one against a test Keycloak.' },
     ]}
   >
     <p>Relying-party test plans of the OpenID Foundation run on each pull request too. This is not a certification. <span translate="no">session</span> holds no client secret. <a href={base + 'how-it-works/'}>How it works</a>, and <a href={base + 'explanation/how-it-is-tested/'}>how it is tested</a>, with what the tests do not prove.</p>
@@ -74,11 +74,11 @@ routes:
 
   <Fit noId="it-does-not-fit-when">
     <ul slot="yes">
-      <li>Envoy or nginx stands in front of your sites. AWS API Gateway works through the Lambda authorizer, which is planned.</li>
+      <li>Envoy or nginx stands in front of your sites. AWS API Gateway: built, run in an emulator only.</li>
       <li>Your issuer accepts a client with a key (<code>private_key_jwt</code>), such as Keycloak.</li>
-      <li>You can run PostgreSQL or DynamoDB, and a key in AWS KMS for production today.</li>
-      <li>You have a place for audit records with a writer behind it. When the audit queue or socket is down, nobody can sign in; checks go on.</li>
-      <li>Your apps can send <code>X-Requested-With: XMLHttpRequest</code> on each request other than <code>GET</code>, <code>HEAD</code> or <code>OPTIONS</code>. A route can lift this rule.</li>
+      <li>You can use AWS KMS. For production it is needed today, wherever <span translate="no">session</span> runs. The store is PostgreSQL or DynamoDB.</li>
+      <li>You run a queue for audit records (NATS or SQS) and a program that stores them, such as <a href="https://github.com/truvity/audit">audit</a>. <span translate="no">session</span> ships neither. When the queue is down, nobody can sign in; checks go on.</li>
+      <li>Your apps can send <code>X-Requested-With: XMLHttpRequest</code> with each request that changes something. A plain HTML form cannot; such a request is refused, as protection against forged requests. <a href={base + 'site-settings/#the-csrf-rule-of-a-route'}>A route can lift this rule</a>.</li>
     </ul>
     <ul slot="no">
       <li>You need a reverse proxy in front of the app.</li>
@@ -87,7 +87,7 @@ routes:
       <li>An app must read the person from plain <code>X-Forwarded-*</code> headers.</li>
     </ul>
     <Fragment slot="after">
-      <p>If your gateway’s own filter is enough, keep it: see <a href={base + 'when-to-take-something-else/'}>when to take something else</a>, and <a href="https://github.com/truvity/session#how-it-compares">how it compares</a> with others.</p>
+      <p>If your gateway’s own filter is enough, keep it: see <a href={base + 'when-to-take-something-else/'}>when not to use it</a>, and <a href={base + 'when-to-take-something-else/#how-it-compares'}>how it compares</a> with others.</p>
     </Fragment>
   </Fit>
 
@@ -96,10 +96,15 @@ routes:
     title="From your Envoy Gateway policy"
     inTitle="What goes in"
     outTitle="What comes out: site.yaml"
-    install={{ label: 'Install on Kubernetes', href: base + 'install/' }}
-    more={{ label: 'More examples', href: base + 'examples/' }}
+    install={{ label: 'Kubernetes with the chart', href: base + 'install/' }}
+    links={[
+      { label: 'On one Linux machine', href: base + 'one-machine/' },
+      { label: 'Run it for development', href: base + 'how-to/development/' },
+      { label: 'More examples', href: base + 'examples/' },
+    ]}
   >
     <p>Give your <code>SecurityPolicy</code> and its <code>HTTPRoute</code> to the generator. It writes five files, with a site file and a report among them. It makes no network call and reads no cluster. No test here has run the files it makes with Envoy Gateway.</p>
+    <p>For plain Envoy or nginx: <a href={base + 'proxies/'}>Connect your proxy</a>.</p>
     <Code label="Command" text="session from-securitypolicy --out-dir out input.yaml" />
     <Code slot="in" label="SecurityPolicy, cut short" text={input} />
     <Code slot="out" label="site.yaml, cut short" text={output} />

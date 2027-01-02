@@ -50,7 +50,8 @@
 .fam-state { font-size: var(--ui-text-md); }
 .fam-state strong { font-family: var(--ui-font-display); font-size: var(--ui-text-lg); }
 .fam-front .fam-state ul { list-style: none; padding: 0; margin: var(--ui-space-3) 0 0; }
-.fam-state li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--ui-space-4); padding: var(--ui-space-1) 0; border-top: 1px solid var(--ui-color-border); }
+.fam-state li { display: flex; justify-content: space-between; align-items: baseline; gap: var(--ui-space-4); padding: var(--ui-space-1) 0; border-top: 1px solid var(--ui-color-border); }
+.fam-state li > span:first-child { min-width: 0; }
 
 .fam-mark { display: inline-flex; align-items: center; gap: 0.4em; font-size: 0.875em; white-space: nowrap; }
 .fam-mark svg { width: 1.6em; height: 0.6em; flex: none; }
@@ -90,7 +91,9 @@
 .fam-split .t-mid { font-size: 18px; }
 .fam-split .t-big { font-family: var(--ui-font-display); font-weight: 800; font-size: 44px; letter-spacing: -0.02em; }
 
-@media (max-width: 61.99rem) {
+/* The upright form as soon as the figure is narrower than 920 px: there the wide form's words (15 of 1152) fall under 12 px. */
+.fam-split { container-type: inline-size; }
+@container (max-width: 57.49rem) {
   .fam-heads { display: block; }
   .fam-front .fam-split h2 { font-size: 1.75rem; padding: 0; }
   .fam-front .fam-split h2.fam-full { background: none; color: var(--ui-color-accent); padding: 0; margin-bottom: var(--ui-space-5); }
