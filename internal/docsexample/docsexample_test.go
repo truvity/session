@@ -1,10 +1,32 @@
 package docsexample_test
 
 import (
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/truvity/session/internal/docsexample"
 )
+
+// The proxies page shows the gRPC filter of the Envoy example. It stays lines of the file that the tests run in Envoy.
+func TestProxiesPageShowsTheEnvoyFilter(t *testing.T) {
+	page, err := os.ReadFile(docsexample.Root("docs/proxies.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.ReadFile(docsexample.Root("examples/envoy/envoy.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, after, ok := strings.Cut(string(page), "<!-- example: ext_authz -->\n\n```yaml\n")
+	if !ok {
+		t.Fatal("docs/proxies.md has no block marked for ext_authz")
+	}
+	block, _, ok := strings.Cut(after, "```\n")
+	if !ok || !docsexample.Shows(block, string(file)) {
+		t.Errorf("the block ext_authz of docs/proxies.md is not in examples/envoy/envoy.yaml")
+	}
+}
 
 func TestShows(t *testing.T) {
 	const out = "a\nb\nc\nd\ne\n"

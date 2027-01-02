@@ -2,7 +2,7 @@
 
 At the end, your proxy asks session about each request and sends the paths under `/_session/` to it. Install session first: [Install session on Kubernetes](install.md) or [One machine](one-machine.md).
 
-> **Warning: do not change the check of a live route with the app up.** For up to about 60 seconds, requests can reach the app with no check. Take [the closed order](#changing-the-policy-of-a-live-route-leaves-it-unchecked-for-a-while).
+> **Warning, seen with Envoy Gateway: take the app offline first, before you change the check of a live route.** For up to about 60 seconds, requests can reach the app with no check. [The steps](#changing-the-policy-of-a-live-route-leaves-it-unchecked-for-a-while).
 
 ## Which proxies work
 
@@ -27,7 +27,7 @@ The chart makes the Service `session` in the namespace `session` (with a release
 
 | Port | Flag and default of `session serve` | What | Turn on in the chart |
 | --- | --- | --- | --- |
-| 8080 | `--listen`, `:8080` | The paths under `/_session/`: browsers through the proxy, and the issuer's back-channel logout | Always |
+| 8080 | `--listen`, `:8080` | The paths under `/_session/`: browsers through the proxy, and the issuer's back-channel logout (its own message that a person signed out) | Always |
 | 9001 | `--check-grpc`, `:9001` | Envoy `ext_authz` over gRPC | `checks.grpc` (on) |
 | 9002 | `--check-http`, off | Envoy `ext_authz` over HTTP, path prefix `/check` | `checks.http` |
 | 9003 | `--check-nginx`, off | nginx `auth_request`, paths `/auth` and `/error-page` | `checks.nginx` |
@@ -48,23 +48,62 @@ In manifests of your own:
 
 ## Envoy
 
-The configuration that the tests run is [examples/envoy/envoy.yaml](../examples/envoy/envoy.yaml), with both modes. In a cluster, point its session clusters at `session.session.svc`. Every site needs this:
+First choose how Envoy asks: over **gRPC** (port 9001, on in the chart, preferred) or over **HTTP** (port 9002, off until `checks.http`). For gRPC, the filter is this, from the configuration that the tests run:
+
+<!-- example: ext_authz -->
+
+```yaml
+# ...
+          http_filters:
+          - name: envoy.filters.http.ext_authz
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthz
+              transport_api_version: V3
+              failure_mode_allow: false
+              status_on_error: { code: ServiceUnavailable }
+              allowed_headers:
+                patterns:
+                - { exact: cookie }
+                - { exact: authorization }   # the bearer of a route for callers without a browser (decision 0040)
+                - { exact: accept }
+                - { exact: sec-fetch-mode }
+                - { exact: sec-fetch-site }
+                - { exact: origin }
+                - { exact: x-requested-with }
+              grpc_service:
+                envoy_grpc: { cluster_name: session_check_grpc }
+                timeout: 4s
+# ...
+```
+
+The whole file, [examples/envoy/envoy.yaml](../examples/envoy/envoy.yaml), has the HTTP filter, the routes and the clusters too. In a cluster, point its session clusters at `session.session.svc`.
+
+Every site needs this:
 
 - `normalize_path`, `merge_slashes` and `path_with_escaped_slashes_action: REJECT_REQUEST`, so the check sees the path that the router uses.
 - A route for `/_session/` with `ext_authz` disabled.
 - The same for `/.well-known/oauth-protected-resource` and every path under it, when a route takes a bearer token ([agents](agents.md)).
-- `failure_mode_allow: false` and `status_on_error: ServiceUnavailable`.
-- `allowed_headers`: `cookie`, `authorization`, `accept`, `sec-fetch-mode`, `sec-fetch-site`, `origin`, `x-requested-with`.
-- A check timeout longer than session's store timeout plus its exchange timeout (1.5 s + 2 s by default; the example has 4 s). On an exchange route of a site with `refresh_every_route` it is twice the exchange timeout (4 s by default). A store that reads in time and writes slowly can add one store timeout, at most once a minute for each session.
+- `failure_mode_allow: false` and `status_on_error: ServiceUnavailable`, so that a check which fails lets nothing through.
+- `allowed_headers` as above: session decides from these headers.
+- An access log that does not print `cookie` or `authorization`.
+- A long enough check timeout, as below.
+
+**The check timeout** must be longer than session's store timeout plus its exchange timeout: 1.5 s + 2 s by default, and the example has 4 s.
+
+Two settings matter here. An **exchange route** is a route of mode `exchange`: it gives the app a token made for one API. With **`refresh_every_route`**, a site refreshes the sign-in token on every route with a session.
+
+- On an exchange route of a site with `refresh_every_route`, allow twice the exchange timeout (4 s by default).
+- A store that reads in time and writes slowly can add one store timeout, at most once a minute for each session.
 - A slow store adds more while a sign-in token is being refreshed. Give the timeout more room where the store can be slow. With the default timeouts:
-  - A check that waits for another check's refresh, on a route without an exchange: up to 6 s. The rare cases, a lock taken too late and released, or an ended pause found late, bring the limits to 8 s.
+  - A check that waits for another check's refresh, on a route without an exchange: up to 6 s. Two rare cases bring the limit to 8 s: a lock taken too late and released, or an ended pause found late.
   - On an exchange route the exchange comes on top, with its own exchange timeout and store calls. Measured: 6.2 s with 0.7 s for each store call, 9.6 s with 1.4 s.
   - The check that refreshes takes longer still. It also writes the lock, then the new tokens, or after a temporary failure the mark of the pause.
-- An access log that does not print `cookie` or `authorization`.
 
 ## Envoy Gateway
 
-[examples/envoy-gateway/site.yaml](../examples/envoy-gateway/site.yaml) states the same rules in Envoy Gateway's API. **It has not been run**, so check it against your Envoy Gateway version. It sets **no check timeout**. It must be longer than the time session itself may take, with a store that answers quickly the exchange timeout twice (4 s by default) on an exchange route of a site with `refresh_every_route`, 3.5 s otherwise, and more with a slow one ([Envoy](#envoy), above): see how your version sets the timeout of `extAuth`, and set it. It has:
+[examples/envoy-gateway/site.yaml](../examples/envoy-gateway/site.yaml) states the same rules in Envoy Gateway's API. **It has not been run**, so check it against your Envoy Gateway version. It sets **no check timeout**. Set one: see how your version sets the timeout of `extAuth`. It must be longer than the time session itself may take. With a store that answers quickly, that is 4 s by default on an exchange route of a site with `refresh_every_route`, and 3.5 s otherwise. A slow store takes more ([Envoy](#envoy), above).
+
+The example has:
 
 - an `HTTPRoute` for `/_session/` with no `SecurityPolicy`;
 - the app's `HTTPRoute`, with a `SecurityPolicy` that has `extAuth` (`failOpen: false`, `headersToExtAuth`);
@@ -76,7 +115,7 @@ The objects name the Service `session` with no namespace. Apply them where that 
 
 **Adding or replacing the `SecurityPolicy` of a route that is serving traffic can let requests reach the backend with no check for up to about 60 seconds on each gateway pod.** Envoy Gateway puts the filter of a policy on the listener and turns it on for each route. A connection that was open before the change keeps the old listener configuration until it is drained, but follows the new routes, which name a filter it does not have. New connections are checked. A deny-by-default policy on the listener does not close this. This was observed on a running gateway; the drain time is the gateway's setting, so measure it on yours.
 
-The closed order, for an app that may be unavailable for a few minutes:
+Take the app offline first. These are the steps, for an app that may be unavailable for a few minutes:
 
 1. Take the backend away: scale the app to zero, or point the route at nothing.
 2. Apply the new policy. Run `session mint` first if the site is new.
@@ -84,7 +123,7 @@ The closed order, for an app that may be unavailable for a few minutes:
 4. Wait longer than the drain time (90 seconds for a 60 second drain), and send them again.
 5. Bring the backend back.
 
-A rollback has the same window, so it takes the same order. An app that cannot be unavailable must accept the window or keep its own authentication until the switch is over. No way to switch with the app up has been proven here.
+A rollback has the same window, so it takes the same order. An app that cannot be unavailable must accept the window or keep its own authentication until the switch is over. No way to switch without taking the app offline has been proven here.
 
 ## nginx
 
