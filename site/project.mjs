@@ -8,8 +8,6 @@ export default {
   branch: 'master',
   site: 'https://truvity.github.io',
   base: '/session',
-  // The picture of a shared link, from this folder. Not needed when public/assets/social.png exists.
-  social: '../hack/site/theme/assets/social.png',
 
   // Where the pages come from (family/scripts/prepare.mjs). Paths are from this folder.
   docs: {

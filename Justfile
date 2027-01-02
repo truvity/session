@@ -766,19 +766,27 @@ test-remote *settings:
 lint:
     #!/usr/bin/env bash
     set -euo pipefail
-    unformatted=$(find . -name '*.go' -not -path './spike/*' -not -path './.devbox/*' -print0 | xargs -0 gofmt -l)
+    unformatted=$(find . -name '*.go' -not -path './spike/*' -not -path './.devbox/*' -not -path '*/node_modules/*' -print0 | xargs -0 gofmt -l)
     if [ -n "$unformatted" ]; then echo "not gofmt'ed:"; echo "$unformatted"; exit 1; fi
     go vet ./...
     golangci-lint run ./...
     actionlint
 
-# The website, built strictly from docs/ into dist/site (mkdocs.yaml, hack/site.sh): a broken link fails it.
+# The website, built from docs/ into dist/site (site/, site/family/README.md), with the tests of its scripts and every check of the
+# built pages except the browser's: a broken link or a lost address fails it.
 site:
-    hack/site.sh build
+    cd site && npm ci --ignore-scripts --no-audit --no-fund
+    cd site && npm test
+    cd site && ASTRO_TELEMETRY_DISABLED=1 npm run build
 
-# The website on this machine, built again on every change.
-site-serve address="127.0.0.1:8000":
-    hack/site.sh serve "{{ address }}"
+# The built pages in a real browser (Chrome: CHROME_PATH, else /usr/bin/google-chrome). Run `just site` first.
+site-browser-check:
+    cd site && node family/scripts/check-browser.mjs
+
+# The website on this machine. A change in docs/ shows after `node family/scripts/prepare.mjs` in site/.
+site-serve address="127.0.0.1" port="4321":
+    cd site && npm ci --ignore-scripts --no-audit --no-fund
+    cd site && node family/scripts/prepare.mjs && ASTRO_TELEMETRY_DISABLED=1 npx --no-install astro dev --host "{{ address }}" --port "{{ port }}"
 
 # The installation shape "one machine, no cluster" (docs/one-machine.md): the systemd units verified, and the files of
 # deploy/one-machine run in containers against PostgreSQL, a KMS emulator and nginx. What it does not prove is in the script.
@@ -816,6 +824,7 @@ test-shapes *shapes:
       KEYCLOAK_IMAGE="{{ keycloak_image }}" DYNAMODB_IMAGE="{{ dynamodb_image }}" POSTGRES_IMAGE="{{ postgres_image }}" \
       KEY_SOFTWARE_IMAGE="{{ atoom_key_software_image }}" PREVIOUS_CHART="{{ previous_chart }}" hack/shapes-in-kind.sh {{ shapes }}
 
-# Known vulnerabilities in the dependencies.
+# Known vulnerabilities in the dependencies: of the Go code, and of the packages that build the website.
 vuln:
     govulncheck ./...
+    osv-scanner scan source --lockfile site/package-lock.json
