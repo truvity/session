@@ -76,6 +76,8 @@ const (
 	lineBack  = "the audit connection to NATS is back"
 	lineAway  = "the audit connection to NATS is not up, session goes on trying"
 	lineLost  = "an audit record is lost"
+
+	lineClosed = "the audit connection to NATS is closed for good: restart this server, nobody can sign in through it"
 )
 
 func readLog(t *testing.T) *logLines {
@@ -166,9 +168,52 @@ func TestARecordOnItsWayWhenTheConnectionEndsArrives(t *testing.T) {
 	}
 }
 
+// A record that is sent at a cut arrives when NATS is back late in the record's time: it goes as soon as the connection is up. The
+// driver by itself tries at 0.05, 0.15, 0.35, 0.75, 1.25, 1.75 and 2.25 seconds, so one that left it to the driver would have no try
+// between the return at 1.8 seconds, when session connects again here, and the end at 2.2.
+func TestARecordSentAtACutArrivesWhenNATSIsBackLateInItsTime(t *testing.T) {
+	const limit, back = 2200 * time.Millisecond, 1800 * time.Millisecond
+	for name, event := range map[string]core.Event{
+		"best effort": backChannelLogout,
+		"sign-in":     {Kind: core.EventSignIn, Site: "docs", Subject: subject, Issuer: issuer},
+	} {
+		t.Run(name, func(t *testing.T) {
+			log := readLog(t)
+			f := newFakeNATS(t, "t")
+			audit.SetReconnectWait(t, back)
+			a, _, _ := natsAuditor(t, f, "t", audit.Options{Timeout: limit, SignInTimeout: limit})
+			log.wait(t, lineUp)
+			f.expire()
+			log.wait(t, lineEnded)
+			if err := a.Emit(t.Context(), event); err != nil {
+				t.Fatalf("the record: %v", err)
+			}
+			if got := f.copies(); len(got) != 1 || a.Lost() != 0 {
+				t.Errorf("%v stored and %d lost, want one record and 0", got, a.Lost())
+			}
+		})
+	}
+}
+
+// Once nats.go has closed the connection for good, no record waits for one: a sign-in is refused at once.
+func TestARecordAfterTheConnectionIsClosedForGoodFailsAtOnce(t *testing.T) {
+	log := readLog(t)
+	f := newFakeNATS(t, "t")
+	a, _, _ := natsAuditor(t, f, "t", audit.Options{SignInTimeout: time.Minute})
+	log.wait(t, lineUp)
+	f.drop("Something That No Library Knows")
+	log.wait(t, lineClosed)
+	began := time.Now()
+	if err := a.Emit(t.Context(), core.Event{Kind: core.EventSignIn, Site: "docs", Subject: subject, Issuer: issuer}); err == nil {
+		t.Fatal("a sign-in's record is said to have arrived")
+	}
+	if took := time.Since(began); took > 30*time.Second {
+		t.Errorf("the sign-in was held for %v", took)
+	}
+}
+
 // A record whose emit failed because there was no connection does not arrive after the reconnect: a sign-in that was refused leaves
-// no record of a success. nats.go would keep what it was given while away, so session connects with ReconnectBufSize(-1), and the
-// driver says so in the log when its host does not.
+// no record of a success.
 func TestARecordThatFailedInACutDoesNotArriveLater(t *testing.T) {
 	log := readLog(t)
 	f := newFakeNATS(t, "t")
@@ -187,11 +232,6 @@ func TestARecordThatFailedInACutDoesNotArriveLater(t *testing.T) {
 	}
 	if got := f.copies(); len(got) != 1 {
 		t.Errorf("%v stored, want the record after the cut only", got)
-	}
-	for _, l := range log.all() {
-		if strings.Contains(l.msg, "ReconnectBufSize") {
-			t.Errorf("the driver says that the connection keeps publishes: %v", l)
-		}
 	}
 }
 
