@@ -1,5 +1,6 @@
 // One test for each rule of prepare.mjs, with made-up pages: node --test 'family/scripts/*.test.mjs'
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -238,6 +239,30 @@ test('a release heading with a date, below "Unreleased", which stays on the page
   const { page, site } = run({ 'CHANGELOG.md': '# Changelog\n\nWhat changed.\n\n## Unreleased\n\n- Soon.\n\n## v0.36.0 - 2027-01-02\n\n## v0.35.0\n' });
   assert.deepEqual([site.version, site.date], ['0.36.0', '2027-01-02']);
   assert.match(page('changelog.md'), /## Unreleased/);
+});
+
+test('a changelog made for the site: links to CHANGELOG.md go to its page, and it has no edit link', () => {
+  const root = mkdtempSync(join(tmpdir(), 'prepare-'));
+  made.push(root);
+  const files = {
+    'CHANGELOG.md': '# Changelog\n\n## v1.0.0\n',
+    'made/CHANGES.md': '# Changelog\n\nMade.\n\n## v1.0.0\n',
+    'docs/.nav.yaml': 'nav:\n  - install.md\n  - changelog.md\n',
+    'docs/install.md': '# Install\n\nSee [changes](../CHANGELOG.md#v100).\n',
+  };
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), content);
+  }
+  const git = (...args) => assert.equal(spawnSync('git', ['-C', root, ...args]).status, 0);
+  git('init', '-q');
+  git('add', 'CHANGELOG.md', 'docs');
+  const project = { repository: 'https://github.com/acme/thing', base: '/thing', docs: { changelog: '../made/CHANGES.md' } };
+  prepare({ project, repoRoot: root, siteDir: join(root, 'site') });
+  const page = (name) => readFileSync(join(root, 'site/src/content/docs', name), 'utf8');
+  assert.match(page('install.md'), /\[changes\]\(\/thing\/changelog\/#v100\)/);
+  assert.match(page('install.md'), /editUrl: /);
+  assert.doesNotMatch(page('changelog.md'), /editUrl/);
 });
 
 test('a release heading without a date, and with one', () => {
