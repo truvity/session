@@ -1,6 +1,6 @@
 # Signing keys: the root, the daily rings, rotation and revocation
 
-For operators of a deployment. What session needs for its signing keys, how `session mint` makes them, how a deployment moves a running site off the slots of earlier releases, how it revokes a key, and [how it rotates the data keys](#rotating-the-data-keys). The design is in [design.md](design.md#keys-and-sealing).
+For operators of a deployment. What session needs for its signing keys, how `session mint` makes them, how a deployment moves a running site off the slots of earlier releases, how it revokes a key, and [how it rotates the data keys](#rotating-the-data-keys). The design is in [Keys and sealing](design.md#keys-and-sealing).
 
 ## What the deployment provides
 
@@ -55,7 +55,7 @@ session seals what it keeps in the store, and makes its keyed hashes, with data 
 | `wrapped` (the default) | the root and the wrapping key | every installation, unchanged |
 | `under-root` | the root only: one key fewer to make, pay for and grant | an empty installation, or one whose sessions may be lost |
 
-An anchored site has its signing key in both modes. In the charts it is `keys.dataKeys` (`session`) and `session.dataKeys` (`session-infra`) ([install.md](install.md#data-keys-under-the-root)).
+An anchored site has its signing key in both modes. In the charts it is `keys.dataKeys` (`session`) and `session.dataKeys` (`session-infra`) ([Data keys under the root](install.md#data-keys-under-the-root)).
 
 With `under-root`, `--key wrapping=...` and `--wraps first-form` are refused, and every context under the root, the data keys' too, names the installation of `--root-installation`. **Two installations must not share both the root key and `--root-installation`:** their data keys would be interchangeable.
 
@@ -284,7 +284,7 @@ helm get notes session -n session                     # has the command of `sess
 kubectl -n session exec deploy/session -c session -- session data-keys rotate <those flags> </dev/null
 ```
 
-**On one machine** ([one-machine.md](one-machine.md)), after `systemctl restart session.service`:
+**On one machine** ([One machine, no cluster](one-machine.md)), after `systemctl restart session.service`:
 
 <!-- check: rotate -->
 ```
@@ -353,7 +353,7 @@ With `--site` the rings are each site's own, and the scope of the root's context
 - `--anchor-client-assertion SITE` and `--overlap-key SITE/PURPOSE=...` name a site; a `:KEY` needs `SITE/` when the installation has several sites, because a key is one site's.
 - `session ring show` prints the rings of every site; `--ring-site NAME` names one. `session ring revoke` needs `--ring-site` when the installation has several sites.
 - `--root-installation` is the installation's, one for all its sites. The wrapping key's purpose in the key port is `wrapping-<installation>`.
-- A site that leaves the installation is offboarded with `session site erase` ([sites.md](sites.md#offboarding-a-site)). Its wrapped pairs are blobs in the store, not KMS keys: they go with its rings. An anchor key of the site is left to the deployment: schedule its deletion once the issuer no longer trusts its kid.
+- A site that leaves the installation is offboarded with `session site erase` ([Offboarding a site](sites.md#offboarding-a-site)). Its wrapped pairs are blobs in the store, not KMS keys: they go with its rings. An anchor key of the site is left to the deployment: schedule its deletion once the issuer no longer trusts its kid.
 
 ## Keys on a card
 
