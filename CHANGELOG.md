@@ -3,7 +3,7 @@
 What changed in session, newest first. What is built and what is not is in the
 [design](docs/design.md#16-status-and-next-steps).
 
-## Unreleased
+## v0.17.2
 
 - A release signs and attests its images and its charts by digest, and an installer can check where each comes from: [check where a release comes from](docs/install.md#check-where-a-release-comes-from) ([decision 0084](docs/decisions/0084-a-release-attests-its-images-and-charts.md), proposed). Not breaking: no flag, right or value changes.
 - The audit emitter of `truvity/audit` is 0.36.0 (before: 0.34.0). Not breaking: session's records, their pseudonyms and its catalogue do not change, and a deployment changes nothing.
