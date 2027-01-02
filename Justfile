@@ -772,8 +772,7 @@ lint:
     golangci-lint run ./...
     actionlint
 
-# The website, built from docs/ into dist/site (site/, site/family/README.md), with the tests of its scripts and every check of the
-# built pages except the browser's: a broken link or a lost address fails it.
+# The website from docs/ into dist/site (site/family/README.md): the scripts' tests, the build, the checks of the built pages.
 site:
     cd site && npm ci --ignore-scripts --no-audit --no-fund
     cd site && npm test
