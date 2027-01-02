@@ -8,7 +8,7 @@
 
 - **What you get**
 
-    - No token in the browser. The cookie holds only a session id.
+    - No access or refresh token in the browser. The cookie holds only a session id.
     - A sign-out at the issuer ends the session here too, when the issuer sends back-channel logouts.
     - Rules for each route say who may open it, for example one group only.
     - A signed header tells your app who is asking.
