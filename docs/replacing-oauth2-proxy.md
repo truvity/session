@@ -43,5 +43,5 @@ The claims that replace each `X-Forwarded-*` header are in the [README](../READM
 1. Change the app to verify `X-Session-Identity`, while it still accepts the old headers from oauth2-proxy.
 2. Register a new client at the issuer beside the old one ([register the client](install.md#register-the-client-at-the-issuer)).
 3. Install session, run `session mint`, and route `/_session/` to it. Sign in there and read `/_session/whoami`. Nothing is protected by session yet.
-4. Switch the proxy's check to session. On Envoy Gateway, read [the unchecked window of a live route](install.md#changing-the-policy-of-a-live-route-leaves-it-unchecked-for-a-while) first. Everybody signs in once more.
+4. Switch the proxy's check to session. On Envoy Gateway, read [the unchecked window of a live route](proxies.md#changing-the-policy-of-a-live-route-leaves-it-unchecked-for-a-while) first. Everybody signs in once more.
 5. Stop accepting the plain headers in the app, then remove oauth2-proxy and its client.
