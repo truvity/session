@@ -1,4 +1,4 @@
-# The navigation of the website (mkdocs.yaml). Every page of docs/ has a line here, and the build fails on a page that has none.
+# The navigation of the website (site/project.mjs). Every page of docs/ has a line here, and the build fails on a page that has none.
 # The label is the short name in the menu; the title of the page is its own first heading.
 nav:
   - Start: README.md
@@ -48,7 +48,7 @@ nav:
       - How it works: how-it-works.md
       - Design: design.md
       - How it is tested: explanation/how-it-is-tested.md
-      # A link to the records on GitHub, unless extra.decision_pages in mkdocs.yaml makes them pages (hack/site/hooks.py).
+      # A link to the records on GitHub: decisions/ is left out of the site (docs.leftOut in site/project.mjs).
       - Decision records: decisions
   - Reference:
       - Command line: reference/cli.md
