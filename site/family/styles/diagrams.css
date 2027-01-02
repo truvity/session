@@ -1,0 +1,21 @@
+/* A diagram is drawn at its natural size and scrolls sideways in its own box where the page is narrower. */
+pre.diagram-source,
+.diagram {
+  max-width: 100%;
+  overflow-x: auto;
+  margin-block: 1rem;
+  padding: 0.75rem;
+  border: 1px solid var(--sl-color-hairline);
+  border-radius: 0.25rem;
+}
+.diagram svg {
+  display: block;
+  max-width: none !important;
+  height: auto;
+  margin: 0 auto;
+}
+.diagram-failed {
+  white-space: pre;
+  font-family: var(--__sl-font-mono);
+  font-size: var(--sl-text-xs);
+}
