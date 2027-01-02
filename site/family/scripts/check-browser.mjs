@@ -9,6 +9,7 @@
 import { availableParallelism } from 'node:os';
 import { chromium } from 'playwright-core';
 import AxeBuilder from '@axe-core/playwright';
+import project from '../../project.mjs';
 import { chrome, pages, serve } from './serve.mjs';
 
 const widths = [390, 1440];
@@ -128,9 +129,9 @@ async function keyboard(page, width, fail) {
   await field.waitFor({ timeout: 10000 }).catch(() => {});
   if (!(await field.count())) return fail('Enter on the search button opens no search field');
   await field.focus();
-  await page.keyboard.type('session');
+  await page.keyboard.type(project.name);
   const result = page.locator('site-search dialog[open] a[href]').first();
-  await result.waitFor({ timeout: 10000 }).catch(() => fail('the search finds nothing for "session"'.replace('session', 'the project’s name')));
+  await result.waitFor({ timeout: 10000 }).catch(() => fail(`the search finds nothing for "${project.name}"`));
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   if (await page.locator('site-search dialog[open]').count()) fail('Escape does not close the search');

@@ -7,3 +7,5 @@ src/generated/
 public/_docs/
 # Pictures of family/scripts/shots.mjs.
 shots/
+# The sites that family/scripts/check-family.mjs makes and removes.
+.family-check/
