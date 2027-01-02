@@ -332,7 +332,7 @@ It also ends with an error, `nothing was rotated`, when a site has no data key a
 
 ## Hardening
 
-`serve`, `mint`, `authorizer` and `data-keys rotate` call atoom's `common/harden` after their flags are parsed and before they read anything, and do not start when a step fails: not dumpable, no core file, no debug endpoint, memory out of swap (`mlockall`, or no swap at all). No step is skipped. One refusal can be accepted: on AWS Lambda, `serve` and `authorizer` go on without "not dumpable" with `--allow-memory-read-by-same-user`, and every extension of the function can then read the process ([lambda.md](lambda.md)). The process needs `RLIMIT_MEMLOCK` unlimited or `CAP_IPC_LOCK`, or a node without swap. When swap appears at run time, `serve` stops (exit 70). `ring` and `site erase` open no pair and are not hardened. session has not been run on real AWS Lambda.
+`serve`, `mint`, `authorizer` and `data-keys rotate` call atoom's `common/harden` after their flags are parsed and before they read anything, and do not start when a step fails: not dumpable, no core file, no debug endpoint, memory out of swap (`mlockall`, or no swap at all). No step is skipped. One refusal can be accepted: on AWS Lambda, `serve` and `authorizer` go on without "not dumpable" with `--allow-memory-read-by-same-user`, and every extension of the function can then read the process ([session on AWS Lambda](lambda.md)). The process needs `RLIMIT_MEMLOCK` unlimited or `CAP_IPC_LOCK`, or a node without swap. When swap appears at run time, `serve` stops (exit 70). `ring` and `site erase` open no pair and are not hardened. session has not been run on real AWS Lambda.
 
 ## `session ring`
 
