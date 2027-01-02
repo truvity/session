@@ -369,7 +369,7 @@ kubectl -n session create job --from=cronjob/session-mint mint-now
 
 ### Without AWS: PostgreSQL
 
-PostgreSQL holds the store, **not the keys**. You still need a root key: on AWS KMS, or in a key driver over a socket. [No driver safe for production is tested yet](choose-installation.md#not-supported-yet). A [self-hosted key service](../examples/kubernetes/README.md#a-key-service) is **not production ready**. The software key driver of the [trial](how-to/trial.md#a-trial-with-the-software-key-driver) is for trials only.
+PostgreSQL holds the store, **not the keys**. You still need a root key: on AWS KMS, or in a key driver over a socket. [No driver safe for production is tested yet](choose-installation.md#not-supported-yet). A [self-hosted key service](../examples/kubernetes/README.md#a-key-service) is **not production ready**. The software key driver of the [trial](how-to/development.md#a-trial-with-the-software-key-driver) is for trials only.
 
 `session-infra` can make the database with [CloudNativePG](https://cloudnative-pg.io). The difference from the AWS files:
 
@@ -463,7 +463,7 @@ The rules for users, volumes and `fsGroup` stand beside each setting in [values.
 - The drivers of `serve` and of `mint` each have **a state directory of their own**. A driver does not start on a directory with a key of a purpose it does not declare.
 - With `keys.wrapping: software`, every replica mounts the same claim, prepared before the install. The chart adds no step that prepares it.
 
-A set of sidecars that runs is in the [trial](how-to/trial.md).
+A set of sidecars that runs is in the [trial](how-to/development.md).
 
 ### Manifests of your own, and several sites
 
@@ -585,11 +585,11 @@ The nginx configuration is now in [Connect your proxy](proxies.md#nginx).
 
 ## A developer's local run
 
-The run with the memory store is now in [Try it](how-to/trial.md#a-developers-local-run).
+The run with the memory store is now in [Run session for development](how-to/development.md#a-developers-local-run).
 
 ## A trial with the software key driver
 
-The trial in a cluster, for development only, is now in [Try it](how-to/trial.md#a-trial-with-the-software-key-driver).
+The trial in a cluster, for development only, is now in [Run session for development](how-to/development.md#a-trial-with-the-software-key-driver).
 
 ## What stays after an uninstall
 

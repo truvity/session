@@ -363,7 +363,7 @@ Sessions can live in any atoom store driver that passes the kit. A driver declar
 Rules:
 
 - The check reads the session item for each request, and nothing else: one strongly consistent read, which is 1 read unit on DynamoDB for an item under 4 KB. Reading tombstones on each request was tested and rejected: it costs 3 read units instead of 1. A route of mode `exchange` reads the cached token as well.
-- Exactly one store is chosen. The memory store keeps nothing and is for a developer's local run: `session serve` refuses it on each mark of a real installation, and every other command refuses it ([the trial page](how-to/trial.md#before-you-start) lists the marks, [0064](decisions/0064-postgresql-and-a-memory-store-in-the-process.md) says why). The lab root (`--root-key lab`) is accepted only with this store ([0065](decisions/0065-the-lab-root-on-a-developers-local-run.md)).
+- Exactly one store is chosen. The memory store keeps nothing and is for a developer's local run: `session serve` refuses it on each mark of a real installation, and every other command refuses it ([the development page](how-to/development.md#before-you-start) lists the marks, [0064](decisions/0064-postgresql-and-a-memory-store-in-the-process.md) says why). The lab root (`--root-key lab`) is accepted only with this store ([0065](decisions/0065-the-lab-root-on-a-developers-local-run.md)).
 - The connection string of PostgreSQL comes from a file or the environment, never a flag value, and no log line or error holds a part of it. One schema for each installation (`--postgres-schema`).
 - The Helm chart takes the store and key driver settings and a cloud identity. It does not run a store.
 
