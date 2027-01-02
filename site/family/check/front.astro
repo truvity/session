@@ -42,7 +42,7 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
     <ul slot="no"><li>The first reason against.</li></ul>
     <p slot="after">Or <a href={base}>something else</a>.</p>
   </Fit>
-  <Example install={{ label: 'Install', href: base }} more={{ label: 'More examples', href: base }}>
+  <Example install={{ label: 'Install', href: base }} links={[{ label: 'More examples', href: base }]}>
     <p>What goes in, and what comes out.</p>
     <Code slot="in" label="What goes in" text={'key: value\n'} />
     <Code slot="out" label="What comes out" text={'answer: yes, with a line that is long enough to scroll sideways in its own box on a narrow screen of a phone\n'} />
