@@ -1,6 +1,17 @@
 # Choosing an installation
 
-For a new operator: which parts to put together, what each combination needs, and how far it is tested. The steps are in [install.md](install.md), [lambda.md](lambda.md) and [one-machine.md](one-machine.md).
+For a new operator: which parts to put together, what each combination needs, and how far it is tested.
+
+**Most people: Kubernetes, with DynamoDB and AWS KMS.** Follow [Install session on Kubernetes](install.md). Without Kubernetes, take [one machine](one-machine.md), with PostgreSQL and AWS KMS. It is **in test**, not yet for work you depend on.
+
+Four words used here (more in [the words of the install page](install.md#the-words-of-this-page)):
+
+- **Shape:** one way to put together a place, a store and a root key.
+- **Root key:** the key that wraps (encrypts) the keys that session signs with.
+- **Wrapping key:** a second key, which protects the data in the store.
+- **Driver:** a program of its own beside session that does one job for it, such as holding the root.
+
+The other steps are in [session on AWS Lambda](lambda.md) and [One machine, no cluster](one-machine.md).
 
 ## Two choices, then a place
 
@@ -11,22 +22,28 @@ The two choices do not depend on each other.
 | | Take it when |
 | --- | --- |
 | DynamoDB | You run in AWS. There is no server to look after |
-| PostgreSQL | You have a PostgreSQL to use, or no AWS. It must be a primary with `fsync` on ([install.md](install.md#postgresql)) |
+| PostgreSQL | You have a PostgreSQL to use, or no AWS. It must be a primary with `fsync` on ([PostgreSQL on the install page](install.md#postgresql)) |
 
 **2. The root key** wraps the signing pairs. Who can use it can sign as your site.
 
 | | Take it when |
 | --- | --- |
 | AWS KMS | Always, for production today. The key never leaves KMS. It works with either store, and from outside AWS too. There, give `serve` and `mint` separate credentials: the chart's top-level `extraEnv` goes to both, so credentials in it would give both the same identity |
-| A key driver over a socket | You have a driver, a process of its own beside session, that keeps a root safely. session is tested with three drivers of atoom (the library that session's stores and keys are built on): the software key driver, which is **for development** (its root is a plain file), the key service driver, for a self-hosted key service, **not production ready**, and the OpenBao driver, for [a root in OpenBao](#the-root-in-openbao), **not production ready** |
+| A key driver over a socket | You have a driver that keeps a root safely. session is tested with [three drivers](#the-three-key-drivers), and none is ready for production |
 
-There is a second key, the wrapping key, which protects the data in the store. It goes on KMS beside the root, or in a file ([key-rotation.md](key-rotation.md#what-the-deployment-provides)). A new installation can do without it: with `--data-keys under-root` (`keys.dataKeys` in the chart) the data is protected under the root, one key fewer to make, pay for and grant ([where the data keys lie](key-rotation.md#where-the-data-keys-lie)).
+<a id="the-three-key-drivers"></a>The three drivers are from atoom, the library that session's stores and keys are built on:
+
+- the software key driver, **for development**: its root is a plain file;
+- the key service driver, for a self-hosted key service (a service of your own that keeps the root), **not production ready**;
+- the OpenBao driver, for [a root in OpenBao](#the-root-in-openbao), **not production ready**.
+
+There is a second key, the wrapping key. It goes on KMS beside the root, or in a file ([what the deployment provides](key-rotation.md#what-the-deployment-provides)). A new installation can do without it. With `--data-keys under-root` (`keys.dataKeys` in the chart) the root protects the data too: one key fewer to make, pay for and grant ([where the data keys lie](key-rotation.md#where-the-data-keys-lie)).
 
 **Then the place:** Kubernetes when you have a cluster, one Linux machine with systemd when you do not, or your own computer for a trial. Lambda is there to try, not to rely on.
 
 ## The shapes
 
-A **shape** is one way to put together a place, a store and a root key. The first table says how far each shape is tested and what it needs. The second says what it uses and where the steps are.
+The first table says how far each shape is tested and what it needs. The second says what it uses and where the steps are.
 
 Every shape also needs a gateway that asks session about each request, a client at your issuer and, for real use, an audit transport with a writer behind it: without a working transport every sign-in is answered 503 ([what an installation needs](install.md#what-an-installation-needs)).
 
@@ -54,10 +71,10 @@ What each shape uses, and where to install it:
 | Kubernetes with PostgreSQL | PostgreSQL; AWS KMS | The chart, [kms-postgres](../examples/kubernetes/kms-postgres/values.yaml) |
 | Kubernetes with a key driver of yours | Either store, or a store driver over a socket; a root over a socket | The chart, [sidecars](install.md#kubernetes-with-the-chart) |
 | Kubernetes with a self-hosted key service | Either store; the root at the service | The chart, [key-service](../examples/kubernetes/README.md#a-key-service) |
-| One machine | PostgreSQL; AWS KMS | [one-machine.md](one-machine.md) |
-| One machine with a self-hosted key service | PostgreSQL; the root at the service | [one-machine.md](one-machine.md#the-root-at-a-self-hosted-key-service) |
+| One machine | PostgreSQL; AWS KMS | [One machine, no cluster](one-machine.md) |
+| One machine with a self-hosted key service | PostgreSQL; the root at the service | [The root at a key service](one-machine.md#the-root-at-a-self-hosted-key-service) |
 | PostgreSQL with the root in OpenBao | PostgreSQL; the root in OpenBao, `--data-keys under-root` | [The root in OpenBao](#the-root-in-openbao) |
-| AWS Lambda | DynamoDB; AWS KMS | [lambda.md](lambda.md) |
+| AWS Lambda | DynamoDB; AWS KMS | [session on AWS Lambda](lambda.md) |
 | Trial in a cluster | One PostgreSQL pod; a root in a file | The chart, [trial](../examples/kubernetes/README.md#the-trial) |
 | Trial on your computer | Memory; a root in a file | [`session serve`](install.md#a-developers-local-run) |
 | Trial with everything in it | DynamoDB Local; an emulator of KMS | [examples/stack](../examples/stack/README.md) |
@@ -66,7 +83,7 @@ What the state rests on:
 
 - **No test here runs against AWS.** CI uses DynamoDB Local and emulators of KMS. They check no signature, role or key policy, so try your roles and key policies in a test installation first.
 - **CI installs the chart in a cluster of one node**, on a PostgreSQL cluster and on DynamoDB Local that the second chart, `session-infra`, asked for. The root is the software key driver there. AWS roles, keys and policies are checked as documents only.
-- **`just test-shapes` does not gate a merge.** CI runs it for a pull request that changes what it tests, and once a week. It installs the three chart examples, signs a person in at Keycloak, upgrades from the last release, empties the store and uninstalls. On top of the examples' values it sets the endpoints and credentials of the emulators (DynamoDB Local and session's own KMS emulator), the certificate authority of its issuer, the audit records on stdout, and the images of the tests.
+- **`just test-shapes` does not gate a merge.** CI runs it for a pull request that changes what it tests, and once a week. It installs the three chart examples, signs a person in at Keycloak, upgrades from the last release, empties the store and uninstalls. It changes some of the examples' values: the endpoints and credentials of the emulators (DynamoDB Local and session's own KMS emulator), the certificate authority of its issuer, audit records on stdout, and the images of the tests.
 - The audit transport is yours to try as well: NATS is tested in CI, SQS is not, and no example is tested with either.
 
 ## When the store is lost
@@ -75,7 +92,7 @@ The store needs no backup, and an old copy must not be restored: stop every serv
 
 ## The root in OpenBao
 
-**Not production ready.** An installation needs no AWS and one kind of key when its data keys lie under the root (`--data-keys under-root`, [where the data keys lie](key-rotation.md#where-the-data-keys-lie)) and the root is in the Transit engine of an OpenBao. atoom's OpenBao key driver (`atoom-key-openbao`, at the atoom version that session is built with) runs beside session and offers it the root over `--key-socket`. The driver's README, in atoom's module `key/openbao`, has its flags and its sign-in.
+**Not production ready.** With the root in the Transit engine of an OpenBao, an installation needs no AWS. It needs one kind of key, because its data keys lie under the root (`--data-keys under-root`, [where the data keys lie](key-rotation.md#where-the-data-keys-lie)). atoom's OpenBao key driver (`atoom-key-openbao`, at the atoom version that session is built with) runs beside session and offers it the root over `--key-socket`. The driver's README, in atoom's module `key/openbao`, has its flags and its sign-in.
 
 **What is tested**, by `just test-openbao-root` (a CI job that gates no merge): the built binary on PostgreSQL over OpenBao 2.7.4 and the driver 0.46.0, everything in containers on one machine. `mint`, `serve`, a sign-in at a test issuer that checks the client assertion against `/_session/jwks`, a check with its identity header, a restart, `data-keys rotate`, `ring show`, OpenBao stopped and started again, and the two policies below, which the test takes from this page. Two installations on one OpenBao: each mints and serves once, and the second one is refused the first one's data.
 
@@ -130,10 +147,10 @@ The test uses `--token-file` with tokens of one hour that nothing replaces. `--j
 
 **The minter's driver sees each new signing pair.** Transit makes no pair that it hands out wrapped, so the driver makes the pair in its own process and encrypts the private key with `encrypt`; `session mint` itself never sees it. AWS KMS makes the pair inside KMS.
 
-**While OpenBao is away,** keys in memory go on for up to 15 minutes. A start of `serve` opens the signing pairs and the data keys that a sign-in uses, so for 15 minutes after a start a sign-in works too. That holds only after a start without the warning `a data key of a sign-in is not opened at the start`, not across a new UTC day or month, and never on a site with an anchor key ([the exceptions](key-rotation.md#when-the-key-store-is-not-available)). A key that is not in memory is a 503. `mint` fails when it has a pair to make; a `serve` that starts tries again for two minutes and serves nothing until it has its keys. The key driver itself does not start while OpenBao is sealed or unreachable: what runs it must start it again. OpenBao's storage holds the only copy of the Transit keys, which it does not give out, so back it up: without them the store can only be emptied.
+**While OpenBao is away,** keys in memory go on for up to 15 minutes. A start of `serve` opens the signing pairs and the data keys that a sign-in uses, so for 15 minutes after a start a sign-in works too. That holds only after a start without the warning `a data key of a sign-in is not opened at the start`, not across a new UTC day or month, and never on a site with an anchor key, a fixed key for the issuer ([the exceptions](key-rotation.md#when-the-key-store-is-not-available)). A key that is not in memory is a 503. `mint` fails when it has a pair to make; a `serve` that starts tries again for two minutes and serves nothing until it has its keys. The key driver itself does not start while OpenBao is sealed or unreachable: what runs it must start it again. OpenBao's storage holds the only copy of the Transit keys, which it does not give out, so back it up: without them the store can only be emptied.
 
 ## Not supported yet
 
 - **OpenBao as the only key store with wrapped data keys (the default mode).** It has no operation for the wrapping key, which is a key agreement (ECDH on P-384). With the data keys under the root there is no wrapping key: see [the root in OpenBao](#the-root-in-openbao).
-- **One machine without a cloud KMS, safe for production.** On such a machine something that opens the root is a plain file today: the root itself, or the token or identity token for OpenBao or a self-hosted key service ([one-machine.md](one-machine.md#choose-the-root-first)).
+- **One machine without a cloud KMS, safe for production.** On such a machine something that opens the root is a plain file today: the root itself, or the token or identity token for OpenBao or a self-hosted key service ([choose the root first](one-machine.md#choose-the-root-first)).
 - **A self-hosted key service, safe for production.** atoom's driver for one is tested with session against a stand-in; how it ran against a real service is in the table above (Kubernetes with a self-hosted key service). Whether a service keeps its keys in hardware is the service's matter, and nothing here tests it.
