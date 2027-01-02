@@ -279,7 +279,8 @@ var (
 )
 
 // defaultCalls are the store calls of one start of each process of a default installation of one site, with how often each is made.
-// The one call that decision 0073 added is the Get of <site>/data-keys.
+// The one call that decision 0073 added is the Get of <site>/data-keys. The Gets of <site>/seal-wrapped/import, the Query of the
+// whole of <site>/seal-wrapped/ and of one generation are the seal block's look for an unfinished import of its items.
 var defaultCalls = map[string]map[string]int{
 	"mint": {
 		"Get %s/data-keys":                                1,
@@ -291,22 +292,27 @@ var defaultCalls = map[string]map[string]int{
 	"serve": {
 		"Get %s/data-keys": 1,
 		"Get %[1]s/seal-wrapped/mark2/%[1]s.ring-R/ring-entry/1":        2,
-		"Get %[1]s/seal-wrapped/wrap2/%[1]s.ring-R/ring-entry/1/K":      4,
-		"Query %[1]s/seal-wrapped/wrap2/%[1]s.ring-R/ring-entry/":       4,
+		"Get %[1]s/seal-wrapped/wrap2/%[1]s.ring-R/ring-entry/1/K":      2,
+		"Query %[1]s/seal-wrapped/wrap2/%[1]s.ring-R/ring-entry/":       2,
+		"Query %[1]s/seal-wrapped/wrap2/%[1]s.ring-R/ring-entry/1/":     1,
+		"Query %s/seal-wrapped/":                                        1,
+		"Get %s/seal-wrapped/import":                                    2,
 		"Transact %[1]s/seal-wrapped/wrap2/%[1]s.ring-R/ring-entry/1/K": 2,
-		"Query %s/seal/wrap/":                             2,
-		"Get %s/token-ring-wrapped/client-assertion":      3,
-		"Get %s/token-ring-wrapped/identity-header":       3,
-		"Transact %s/token-ring-wrapped/client-assertion": 1,
-		"Transact %s/token-ring-wrapped/identity-header":  1,
+		"Query %s/seal/wrap/":                                           2,
+		"Get %s/token-ring-wrapped/client-assertion":                    3,
+		"Get %s/token-ring-wrapped/identity-header":                     3,
+		"Transact %s/token-ring-wrapped/client-assertion":               1,
+		"Transact %s/token-ring-wrapped/identity-header":                1,
 	},
 	"ring show": {
 		"Get %s/data-keys": 1,
 		"Get %[1]s/seal-wrapped/mark2/%[1]s.ring-R/ring-entry/1":   2,
-		"Get %[1]s/seal-wrapped/wrap2/%[1]s.ring-R/ring-entry/1/K": 2,
-		"Query %s/seal/wrap/":                        1,
-		"Get %s/token-ring-wrapped/client-assertion": 2,
-		"Get %s/token-ring-wrapped/identity-header":  2,
+		"Get %[1]s/seal-wrapped/wrap2/%[1]s.ring-R/ring-entry/1/K": 3,
+		"Query %s/seal-wrapped/":                                   1,
+		"Get %s/seal-wrapped/import":                               2,
+		"Query %s/seal/wrap/":                                      1,
+		"Get %s/token-ring-wrapped/client-assertion":               2,
+		"Get %s/token-ring-wrapped/identity-header":                2,
 	},
 }
 
