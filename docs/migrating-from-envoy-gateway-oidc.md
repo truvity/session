@@ -90,7 +90,7 @@ These hold for every policy; they are notes of the migration, not gaps.
 
 ## The field table
 
-Each field of `oidc` and `jwt`, and what the generator does with it. "Built" means a setting of the site file that the level-1 work added.
+Each field of `oidc` and `jwt`, and what the generator does with it. "Built" means a setting of the site file that was added so that session can do what the field does.
 
 ### `oidc`
 

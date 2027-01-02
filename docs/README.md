@@ -15,7 +15,7 @@
 
 ## What you need
 
-- Envoy, nginx or AWS API Gateway in front of your sites.
+- Envoy or nginx in front of your sites. AWS API Gateway has run in an emulator only.
 - An issuer that accepts a client with a key (`private_key_jwt`), such as Keycloak. `session` takes no client secret. Tested with Keycloak 26.8, and by hand with sluis version 1 ([how it is tested](explanation/how-it-is-tested.md#sluis-version-1)).
 - PostgreSQL or DynamoDB.
 - A key in AWS KMS, for production today. It works from outside AWS too. A self-hosted key service is in test.

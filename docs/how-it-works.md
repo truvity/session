@@ -2,7 +2,9 @@
 
 For a reader who wants to know what `session` does, not install it.
 
-Your gateway (Envoy, nginx or AWS API Gateway) asks `session` about each request: may this pass? For a browser, `session` answers from a record that it keeps on the server. Your app's traffic does not go through `session`: the gateway sends it the headers of a request, never the body.
+Your gateway (Envoy or nginx) asks `session` about each request: may this pass? AWS API Gateway works in another way, and has run in an emulator only ([Lambda](lambda.md)).
+
+For a browser, `session` answers from a record that it keeps on the server. Your app's traffic does not go through `session`: the gateway sends it the headers of a request, never the body.
 
 ## A request
 
@@ -28,7 +30,7 @@ sequenceDiagram
     end
 ```
 
-The cookie holds an id and nothing else. The gateway removes the `Authorization` and `session`'s own identity headers that the browser sent, and puts in what `session` says. A route can give the app a signed header that says who is asking ([an example](examples.md#what-your-app-receives)), or a token that is made for one API. A route can also take the token of a program or an AI agent that has no browser.
+The cookie holds an id and nothing else. Envoy and nginx remove the `Authorization` and `session`'s own identity headers that the browser sent, and put in what `session` says. A route can give the app a signed header that says who is asking ([an example](examples.md#what-your-app-receives)), or a token that is made for one API. A route can also take the token of a program or an AI agent that has no browser.
 
 ## The sign-in
 
@@ -36,7 +38,7 @@ A person who has no session is sent to your issuer, the OpenID Connect provider 
 
 ## The sign-out
 
-A sign-out ends the session on the server, so every replica sees it at the next request. `session` asks the issuer to revoke the refresh token, where the issuer can, and, if the issuer has a sign-out page, sends the browser there, with the ID token as a hint. It also ends the session when the issuer signs the person out and sends a back-channel logout.
+A sign-out ends the session on the server, so every replica sees it at the next request. `session` asks the issuer to revoke the refresh token, where the issuer can, and, if the issuer has a sign-out page, sends the browser there, with the ID token as a hint. It also ends the session when the issuer signs the person out and sends a back-channel logout: a message from the issuer straight to `session`, not through the browser.
 
 ## Where keys and tokens live
 
