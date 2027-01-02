@@ -191,6 +191,7 @@ A route of mode `public` takes no caller mode other than `browser`. A route of m
 ### Routes that take a bearer
 
 What session checks in a token, and what it answers: [bearer callers](design.md#54-bearer-callers). To let an AI agent call a site, start with [agents](agents.md).
+
 | Key of the route | What it holds |
 | --- | --- |
 | `bearer.audience` | The token's `aud` must contain it exactly. It is a declared exchange client of the issuer, or the exact `https` resource URL. The site file is refused when it equals the `client.id` of any of the site's issuers |
