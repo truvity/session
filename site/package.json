@@ -12,7 +12,7 @@
     "@fontsource/ibm-plex-mono": "6.0.2",
     "astro": "7.5.8",
     "github-slugger": "2.0.0",
-    "mermaid": "11.17.2",
+    "mermaid": "12.4.1",
     "parse5": "8.1.1",
     "saxes": "6.0.0",
     "yaml": "2.9.1"
@@ -20,5 +20,11 @@
   "devDependencies": {
     "@axe-core/playwright": "4.11.0",
     "playwright-core": "1.57.0"
+  },
+  "overrides": {
+    "svgo": {
+      "css-select": "7.0.0",
+      "css-what": "8.1.0"
+    }
   }
 }
