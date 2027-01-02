@@ -130,6 +130,38 @@ test('a missing picture fails', () => {
   fails(/links to 'a.png'/, { 'docs/install.md': '# Install\n\nWords.\n\n![a](a.png)\n' });
 });
 
+const draw = (id) => `<svg id="${id}" viewBox="0 0 1 1">\n\n<rect/></svg>\n`;
+const withImage = (line) => `# Install\n\nWords.\n\n${line}\nMore words.\n`;
+
+test('a drawing of images/ goes into the page, with its upright form', () => {
+  const { page } = run({
+    'docs/images/flow.svg': draw('flow'),
+    'docs/images/flow-upright.svg': draw('flow-up'),
+    'docs/images/one.svg': draw('one'),
+    'docs/install.md': withImage('![How "it" goes](images/flow.svg)\n\n![One](images/one.svg)'),
+  });
+  const text = page('install.md');
+  assert.match(text, /\n<div class="dg dg-both not-content" role="img" aria-label="How &quot;it&quot; goes"><svg id="flow" [^\n]*class="dg-wide" aria-hidden="true">[^\n]*<svg id="flow-up" [^\n]*class="dg-upright" aria-hidden="true">[^\n]*<\/div>\n\n/);
+  assert.match(text, /<div class="dg not-content" role="img" aria-label="One">/);
+});
+
+test('a drawing without words fails', () => {
+  fails(/has no words/, { 'docs/images/a.svg': draw('a'), 'docs/install.md': withImage('![](images/a.svg)') });
+});
+
+test('a drawing inside a sentence fails', () => {
+  fails(/must stand alone/, { 'docs/images/a.svg': draw('a'), 'docs/install.md': withImage('See ![a](images/a.svg) here.') });
+});
+
+test('ids are unique over the page', () => {
+  fails(/the id 'a' of a.svg is also in a.svg/, { 'docs/images/a.svg': draw('a'), 'docs/install.md': withImage('![a](images/a.svg)\n\n![b](images/a.svg)') });
+  fails(/the id 'x' of a-upright.svg is also in a.svg/, {
+    'docs/images/a.svg': draw('x'),
+    'docs/images/a-upright.svg': draw('x'),
+    'docs/install.md': withImage('![a](images/a.svg)'),
+  });
+});
+
 test('left-out folders and files are no pages, and a link to one goes to GitHub', () => {
   const { page, site, sidebar } = run(
     {

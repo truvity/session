@@ -13,7 +13,8 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statS
 import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse as parseYaml } from 'yaml';
-import { diagrams, firstSentences, rewriteLinks, stripComments, takeTitle } from './lib/markdown.mjs';
+import { diagrams, firstSentences, outsideFences, rewriteLinks, stripComments, takeTitle } from './lib/markdown.mjs';
+import { drawing, inlineSvg } from './lib/svg.mjs';
 
 export const RELEASE = /^## v(\d+\.\d+\.\d+)(?: - (\d{4}-\d\d-\d\d))?[ \t]*$/m;
 const PICTURE = /\.(svg|png|jpe?g|gif|webp|avif)$/i;
@@ -58,6 +59,7 @@ export function prepare({ project, repoRoot, siteDir }) {
   const front = config.front ?? 'README.md';
   const descriptions = config.descriptions ?? {};
   const isLeftOut = leftOut(config.leftOut ?? []);
+  const drawingsFolder = config.drawings ?? 'images';
 
   const files = walk(join(repoRoot, source));
   const pages = new Set(files.filter((f) => f.endsWith('.md') && !isLeftOut(f)));
@@ -118,11 +120,55 @@ export function prepare({ project, repoRoot, siteDir }) {
     if (!title) errors.push(`${from} has no first heading, which is its title`);
     const description = descriptions[page] ?? firstSentences(body);
     if (!description) errors.push(`${from} has no description: give it one in project.mjs`);
-    markdown = diagrams(rewriteLinks(body, fixLink(from)));
+    markdown = inlineDrawings(diagrams(rewriteLinks(body, fixLink(from))), from);
     made.push({ page, source: from, path: address(page), title: title ?? '', description: description ?? '', body: markdown });
   }
 
   const sidebar = menu();
+
+  // "![alt](images/name.svg)" alone on its line becomes the drawing itself (lib/svg.mjs), with name-upright.svg when it exists.
+  function inlineDrawings(markdown, from) {
+    const prefix = `${base}${PICTURES}/`;
+    const drawings = drawingsFolder.replace(/[.+?^${}()|[\]\\*]/g, '\\$&');
+    const link = new RegExp(`!\\[([^\\]]*)\\]\\(${(prefix + drawings).replaceAll('/', '\\/')}\\/([^)\\s#]+)\\.svg(?:#[^)\\s]*)?(?:\\s+"[^"]*")?\\)`, 'g');
+    const ids = new Map();
+    for (const m of markdown.matchAll(/<a\s+(?:id|name)="([^"]+)"/g)) ids.set(m[1], from);
+
+    function read(file, alt, className) {
+      const path = join(repoRoot, source, drawingsFolder, file);
+      const { svg, ids: found, errors: wrong } = inlineSvg(readFileSync(path, 'utf8'), `${source}/${drawingsFolder}/${file}`, className);
+      errors.push(...wrong);
+      for (const id of found) {
+        if (ids.has(id)) errors.push(`${from}: the id '${id}' of ${file} is also in ${ids.get(id)}, and must be unique on the page`);
+        ids.set(id, file);
+      }
+      return svg;
+    }
+
+    return outsideFences(markdown, (text) =>
+      text
+        .split('\n')
+        .map((line) => {
+          const found = [...line.matchAll(link)];
+          if (!found.length) return line;
+          const [all, alt, name] = found[0];
+          if (found.length > 1 || line.trim() !== all) {
+            errors.push(`${from}: the drawing ${name}.svg must stand alone on its line`);
+            return line;
+          }
+          if (!alt.trim()) errors.push(`${from}: the drawing ${name}.svg has no words for those who do not see it`);
+          // A missing file is already reported as a broken link.
+          if (!existsSync(join(repoRoot, source, drawingsFolder, `${name}.svg`))) return line;
+          const wide = read(`${name}.svg`, alt, 'dg-wide');
+          const narrow = existsSync(join(repoRoot, source, drawingsFolder, `${name}-upright.svg`))
+            ? read(`${name}-upright.svg`, alt, 'dg-upright')
+            : null;
+          const indent = line.slice(0, line.length - line.trimStart().length);
+          return `\n${indent}${drawing(alt, wide, narrow)}\n`;
+        })
+        .join('\n'),
+    );
+  }
 
   // The menu of docs/.nav.yaml as a Starlight sidebar.
   function menu() {
