@@ -72,9 +72,12 @@ func newNATSLink(away *atomic.Bool) *natsLink {
 }
 
 // options make the connection never give up. Without IgnoreAuthErrorAbort nats.go closes it for good when a server refuses the
-// credentials twice in a row, whatever MaxReconnects says, and also when it was never up.
+// credentials twice in a row, whatever MaxReconnects says, and also when it was never up. With ReconnectBufSize(-1) nats.go keeps
+// no publish while the connection is away: it would send it after the reconnect, when the emit has failed and a sign-in was refused.
+// atoom's driver waits and publishes again by itself, and asks its host for this option.
 func (l *natsLink) options() []natsgo.Option {
 	return []natsgo.Option{natsgo.MaxReconnects(-1), natsgo.RetryOnFailedConnect(true), natsgo.IgnoreAuthErrorAbort(),
+		natsgo.ReconnectBufSize(-1),
 		natsgo.CustomReconnectDelay(l.delay), natsgo.ConnectHandler(l.up), natsgo.ReconnectHandler(l.up),
 		natsgo.DisconnectErrHandler(l.down), natsgo.ErrorHandler(l.failed), natsgo.ClosedHandler(l.closed)}
 }
@@ -182,11 +185,12 @@ func (l *natsLink) stop() {
 	l.stopping = true
 }
 
-// Emit sends the record, and sends it again each time the connection ends before the answer, until ctx ends: nats.go keeps what is
-// published while it connects again, but nothing brings back what went to a connection that was ending. The message is the same, with
-// the same id, so that the stream drops the second one within its duplicate window, and the writer after it.
+// Emit sends the record, and sends it again each time the connection ends before the answer, until ctx ends: nothing brings back what
+// went to a connection that was ending. The message is the same, with the same id, so that the stream drops the second one within its
+// duplicate window, and the writer after it. While there is no connection the driver hands nats.go nothing and tries again itself, so
+// an emit that is not answered ends at the deadline of ctx.
 func (l *natsLink) Emit(ctx context.Context, req *connect.Request[transportv1alpha1.EmitRequest]) (*connect.Response[transportv1alpha1.EmitResponse], error) {
-	// Before the first connection nats.go refuses a message with headers at once, because no server has said yet that it takes them.
+	// A record waits here for the first connection, and goes as soon as it is up: the driver would find that only at its next try.
 	select {
 	case <-l.first:
 	case <-ctx.Done():

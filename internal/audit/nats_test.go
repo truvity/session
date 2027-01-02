@@ -166,6 +166,35 @@ func TestARecordOnItsWayWhenTheConnectionEndsArrives(t *testing.T) {
 	}
 }
 
+// A record whose emit failed because there was no connection does not arrive after the reconnect: a sign-in that was refused leaves
+// no record of a success. nats.go would keep what it was given while away, so session connects with ReconnectBufSize(-1), and the
+// driver says so in the log when its host does not.
+func TestARecordThatFailedInACutDoesNotArriveLater(t *testing.T) {
+	log := readLog(t)
+	f := newFakeNATS(t, "t")
+	a, _, _ := natsAuditor(t, f, "t", audit.Options{SignInTimeout: 300 * time.Millisecond})
+	log.wait(t, lineUp)
+	f.set(func() { f.token = "" })
+	f.expire()
+	log.wait(t, lineEnded)
+	if err := a.Emit(t.Context(), core.Event{Kind: core.EventSignIn, Site: "docs", Subject: subject, Issuer: issuer}); err == nil {
+		t.Fatal("a sign-in's record is said to have arrived while there is no connection")
+	}
+	f.set(func() { f.token = "t" })
+	log.wait(t, lineBack)
+	if err := a.Emit(t.Context(), backChannelLogout); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.copies(); len(got) != 1 {
+		t.Errorf("%v stored, want the record after the cut only", got)
+	}
+	for _, l := range log.all() {
+		if strings.Contains(l.msg, "ReconnectBufSize") {
+			t.Errorf("the driver says that the connection keeps publishes: %v", l)
+		}
+	}
+}
+
 // A server that refuses the credentials several times, while its authoriser is away for example, does not end session's connection for
 // good: neither when the connection was up before, nor at the start.
 func TestRefusedCredentialsAreTriedAgainUntilTheyAreGood(t *testing.T) {
