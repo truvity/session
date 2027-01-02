@@ -121,7 +121,8 @@ export function diagrams(markdown) {
       if (!part.fence || part.info !== 'mermaid') return part.text;
       // A line that is empty would end the raw block in some readers of Markdown, so it is written as an entity.
       const source = part.body.replace(/[&<>]/g, (c) => ESCAPES[c]).replace(/^$/gm, '&#32;');
-      return `<pre class="diagram-source not-content">${source}</pre>`;
+      // The source scrolls sideways when it is long, so the keyboard must be able to reach it.
+      return `<pre class="diagram-source not-content" tabindex="0">${source}</pre>`;
     })
     .join('\n');
 }

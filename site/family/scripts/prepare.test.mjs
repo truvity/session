@@ -225,7 +225,7 @@ test('HTML comments do not show, outside code', () => {
 
 test('a mermaid fence becomes a raw block for the diagram script', () => {
   const { page } = run({ 'docs/install.md': '# Install\n\nWords.\n\n```mermaid\nflowchart LR\n\n  A --> B\n```\n' });
-  assert.match(page('install.md'), /<pre class="diagram-source not-content">flowchart LR\n&#32;\n {2}A --&gt; B<\/pre>/);
+  assert.match(page('install.md'), /<pre class="diagram-source not-content" tabindex="0">flowchart LR\n&#32;\n {2}A --&gt; B<\/pre>/);
 });
 
 test('the changelog is a page, and its newest release is read', () => {
