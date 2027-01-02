@@ -1,4 +1,4 @@
-# The website, https://truvity.github.io/session/, built from docs/ (mkdocs.yaml, hack/site.sh).
+# The website, https://truvity.github.io/session/, built from docs/ (site/).
 #
 # A pull request builds it and publishes nothing: every pull request, because moving a source file can break a link of a page. A
 # push to master that changes the site, or a manual start on master, builds it and puts it online.
@@ -14,9 +14,8 @@ on:
     paths:
       - docs/**
       - CHANGELOG.md
-      - mkdocs.yaml
-      - hack/site.sh
-      - hack/site/**
+      - site/**
+      - Justfile
       - devbox.json
       - devbox.lock
       - .github/workflows/site.yaml
@@ -45,6 +44,8 @@ jobs:
           persist-credentials: false
       - uses: truvity/ci-actions/setup-devbox@82e404675ef3f826755e2939d1072cddcd07ed26 # v3.9.0
       - run: devbox run -- just site
+      # Chrome is the one of the runner's image.
+      - run: devbox run -- just site-browser-check
       # 404 is Pages switched off. Any other failure of the call fails the job.
       - name: Is GitHub Pages on?
         id: pages

@@ -667,6 +667,44 @@
         }
       }
     },
+    "osv-scanner@2.7.0": {
+      "last_modified": "2026-12-31T06:48:56Z",
+      "resolved": "github:NixOS/nixpkgs/2996381a2e5e795cb45c4fa0d24255d4684a71f1#osv-scanner",
+      "source": "devbox-search",
+      "version": "2.7.0",
+      "systems": {
+        "aarch64-darwin": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/l5idz5hnkfjvs5nncqm8qhrv0801ldnv-osv-scanner-2.7.0",
+              "default": true
+            }
+          ],
+          "store_path": "/nix/store/l5idz5hnkfjvs5nncqm8qhrv0801ldnv-osv-scanner-2.7.0"
+        },
+        "aarch64-linux": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/zxkq39l85ky9aq41bnzbjln106c5qvnh-osv-scanner-2.7.0",
+              "default": true
+            }
+          ],
+          "store_path": "/nix/store/zxkq39l85ky9aq41bnzbjln106c5qvnh-osv-scanner-2.7.0"
+        },
+        "x86_64-linux": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/n22ivmw1vrsdsxz5c1bq9hj07bgpzadg-osv-scanner-2.7.0",
+              "default": true
+            }
+          ],
+          "store_path": "/nix/store/n22ivmw1vrsdsxz5c1bq9hj07bgpzadg-osv-scanner-2.7.0"
+        }
+      }
+    },
     "prometheus@3.15.0": {
       "last_modified": "2026-10-24T11:44:37Z",
       "resolved": "github:NixOS/nixpkgs/d3b13ad75cc492690728f9307e443dec9ef9a20e#prometheus",

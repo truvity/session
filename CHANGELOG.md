@@ -3,6 +3,10 @@
 What changed in session, newest first. What is built and what is not is in the
 [design](docs/design.md#16-status-and-next-steps).
 
+## Unreleased
+
+- The website is built with Astro Starlight (`site/`) in place of MkDocs, from the same Markdown of `docs/`. Its addresses stay, but for the trial page, which forwards to the development page. Building it needs Node (in `devbox.json`). Not breaking: nothing of session itself changes.
+
 ## v0.17.2
 
 - A release signs and attests its images and its charts by digest, and an installer can check where each comes from: [check where a release comes from](docs/install.md#check-where-a-release-comes-from) ([decision 0084](docs/decisions/0084-a-release-attests-its-images-and-charts.md), proposed). Not breaking: no flag, right or value changes.

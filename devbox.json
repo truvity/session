@@ -14,10 +14,11 @@
     "prometheus":      {"version": "3.15.0", "outputs": ["cli"]},
     "kubectl":         "1.36.3",
     "kind":            "0.32.0",
-    "nodejs":          "24.11.1"
+    "nodejs":          "24.11.1",
+    "osv-scanner":     "2.7.0"
   },
   "shell": {
     "init_hook": [],
-    "scripts": {}
+    "scripts":   {}
   }
 }

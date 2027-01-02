@@ -22,7 +22,7 @@ The [README](README.md#layout) lists the packages. The [design](docs/design.md) 
 
 - Plain English, short sentences, the same word for the same thing.
 - Links inside the repository are relative. Links to other repositories are absolute GitHub URLs on the default branch.
-- `docs/` is also the website: `just site` builds it and fails on a broken link, `just site-serve` shows it. A new page needs its line in `docs/.nav.yaml`.
+- `docs/` is also the website: `just site` builds it and fails on a broken link or a lost address, `just site-browser-check` opens the built pages in Chrome, `just site-serve` shows them. A new page needs its line in `docs/.nav.yaml`. How the site is made: [site/family/README.md](site/family/README.md).
 - This repository is public. Do not write the hostnames, account ids, emails, people's names or private repository names of any installation. Use example names.
 
 ## Pull requests
