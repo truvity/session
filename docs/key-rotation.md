@@ -248,12 +248,9 @@ Readers' copies of the JWKS may hold the revoked key for up to `max-age` (300 se
 
 ## A store put back from an older copy
 
-Do not run on such a copy: [empty the store](how-to/backup-and-restore.md#why-an-old-copy-is-worse-than-an-empty-store). First see to the revocations. In a copy that is older than a revocation the revoked signing key is active again, and it would sign.
+Stop every process at once, empty the store and mint, [in this order](how-to/backup-and-restore.md#after-a-lost-store). In the copy, a signing pair that was revoked since is active again, and a server that runs on it signs with that pair ([why an old copy is worse than an empty store](how-to/backup-and-restore.md#why-an-old-copy-is-worse-than-an-empty-store)).
 
-1. Give every kid that was ever revoked as `--revoked-kid` (with the chart, `keys.revokedKids`) to every process and command, before any of them starts on the copy.
-2. Run `session ring revoke` for each of them, with its site and purpose.
-
-Without a complete list of those kids, every slot needs a new key: empty the store and run `session mint`, [in this order](how-to/backup-and-restore.md#after-a-lost-store), and give a site on an anchor key a new KMS key, registered at its issuer.
+Keep every `--revoked-kid`. It matters most for an anchor key, which is not in the store: an emptied store does not know that the key was revoked, and only the flag refuses it. If that key is still in its slot, give the slot a new KMS key and register it at the issuer.
 
 ## Rotating the data keys
 
@@ -266,7 +263,7 @@ Without a complete list of those kids, every slot needs a new key: empty the sto
   2. Wait until the last old server is gone. Rotate nothing before that.
   3. Run the command once, with the new version, and look at `finished`.
 - **When a server says that the newest data key is gone from the store**: the ERROR line of that name, and the reason `rotate` for its 503s ([SessionDataKeyMissing](how-to/alerts/sessiondatakeymissing.md) has every step). The order matters:
-  1. **Look why the key is missing.** If an older copy of the store was put back, **do not rotate**: that copy also brings back sessions that were signed out and signing pairs that were revoked. [See to the revocations](#a-store-put-back-from-an-older-copy), then empty the store, [in this order](how-to/backup-and-restore.md#after-a-lost-store). If only the item is missing and it comes back now, the refusal ends by itself.
+  1. **Look why the key is missing.** If an older copy of the store was put back, **do not rotate**: that copy also brings back sessions that were signed out and signing pairs that were revoked. Empty the store, [in this order](how-to/backup-and-restore.md#after-a-lost-store), and keep every `--revoked-kid` ([why](#a-store-put-back-from-an-older-copy)). If only the item is missing and it comes back now, the refusal ends by itself.
   2. **Otherwise restart all servers**: a rolling restart of `serve` and the authorizer. Wait until the last old one is gone. The refusal ends here.
   3. **Then run the command once.** It is a process of its own and does not know which key a running server has used, so before the restart it is too early.
   4. **Never put the old item back** after that.
