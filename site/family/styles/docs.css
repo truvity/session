@@ -67,13 +67,11 @@ header.header { border-top: 6px solid var(--ui-color-side); }
 .fam-menu-button:has(~ :popover-open) { background: var(--ui-color-surface); }
 @media (min-width: 50rem) { .fam-menu-button { display: none; } }
 
-h1#_top,
 .sl-markdown-content :is(h2, h3) {
   font-family: var(--ui-font-display);
+  font-weight: 700;
   letter-spacing: -0.015em;
 }
-h1#_top { font-weight: 800; font-size: clamp(2rem, 5vw, 2.75rem); }
-.sl-markdown-content :is(h2, h3) { font-weight: 700; }
 
 nav.sidebar a[aria-current='page'],
 nav.sidebar a[aria-current='page']:hover {

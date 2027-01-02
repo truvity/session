@@ -1,6 +1,6 @@
 // The whole Astro configuration of a site of the family, made from its project.mjs.
 import { existsSync, readFileSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { passthroughImageService } from 'astro/config';
 import starlight from '@astrojs/starlight';
@@ -43,16 +43,32 @@ function familyModules(project, site) {
   };
 }
 
-// The tab's picture is the project's sign.
-const favicon = (project) => ({
-  name: 'family-favicon',
+// The tab's picture is the project's sign. The picture of a shared link is the project's own file.
+const pictures = (project, root) => ({
+  name: 'family-pictures',
   hooks: {
     'astro:build:done': async ({ dir }) => {
       const { light, dark } = project.colours;
       await writeFile(fileURLToPath(new URL('favicon.svg', dir)), signSvg(project.sign, light.accent, dark.accent));
+      if (project.social && !existsSync(new URL('./public/assets/social.png', root))) {
+        await mkdir(new URL('assets/', dir), { recursive: true });
+        await copyFile(new URL(project.social, root), new URL('assets/social.png', dir));
+      }
     },
   },
 });
+
+// What Starlight does not say about a shared link.
+const socialHead = (project) => {
+  const picture = `${project.site}${project.base}/assets/social.png`;
+  const meta = (key, name, content) => ({ tag: 'meta', attrs: { [key]: name, content } });
+  return [
+    meta('property', 'og:image', picture),
+    meta('property', 'og:image:width', '1200'),
+    meta('property', 'og:image:height', '630'),
+    meta('name', 'twitter:image', picture),
+  ];
+};
 
 export function familyConfig(project, root) {
   const site = generated(root, 'site.json', { version: null, date: null, pages: [] });
@@ -69,12 +85,14 @@ export function familyConfig(project, root) {
         title: project.name,
         description: project.sentence,
         sidebar,
+        head: socialHead(project),
         social: [{ icon: 'github', label: 'Source on GitHub', href: project.repository }],
         components: {
           Header: './family/components/Header.astro',
           Hero: './family/components/Hero.astro',
           MarkdownContent: './family/components/MarkdownContent.astro',
           MobileMenuToggle: './family/components/MobileMenuToggle.astro',
+          PageTitle: './family/components/PageTitle.astro',
           SiteTitle: './family/components/SiteTitle.astro',
         },
         customCss: [
@@ -87,7 +105,7 @@ export function familyConfig(project, root) {
           './family/styles/front.css',
         ],
       }),
-      favicon(project),
+      pictures(project, root),
     ],
     vite: { plugins: [familyModules(project, { ...site, project })] },
   };

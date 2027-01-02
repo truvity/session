@@ -1,19 +1,19 @@
 /* The front page. Every class begins with fam- so that nothing here reaches a documentation page. */
 
 /* the frame: no side menu on a wide screen, the menu is a row under the header */
-:root[data-has-hero] { --sl-content-width: var(--ui-width-content); }
-:root[data-has-hero] .content-panel { padding: 0; border: 0; }
-:root[data-has-hero] .content-panel .sl-container { max-width: none; margin: 0; }
-:root[data-has-hero] main { padding: 0; }
-:root[data-has-hero] .content-panel footer { display: none; }
+:root:has(.fam-front) { --sl-content-width: var(--ui-width-content); }
+:root:has(.fam-front) .content-panel { padding: 0; border: 0; }
+:root:has(.fam-front) .content-panel .sl-container { max-width: none; margin: 0; }
+:root:has(.fam-front) main { padding: 0; }
+:root:has(.fam-front) .content-panel footer { display: none; }
 .fam-front-header { display: contents; }
 .fam-front-top { height: 100%; }
 .fam-menu { display: none; }
 @media (min-width: 50rem) {
-  :root[data-has-hero] { --sl-nav-height: 7.5rem; }
-  :root[data-has-hero][data-has-sidebar] { --sl-content-inline-start: 0rem; }
-  :root[data-has-hero] nav.sidebar { display: none; }
-  :root[data-has-hero] header.header {
+  :root:has(.fam-front) { --sl-nav-height: 7.5rem; }
+  :root:has(.fam-front)[data-has-sidebar] { --sl-content-inline-start: 0rem; }
+  :root:has(.fam-front) nav.sidebar { display: none; }
+  :root:has(.fam-front) header.header {
     padding-inline: max(var(--ui-space-5), calc(50% - var(--ui-width-content) / 2));
   }
   .fam-front-header { display: flex; flex-direction: column; height: 100%; }
