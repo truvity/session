@@ -85,7 +85,7 @@ A chart:
 gh attestation verify oci://ghcr.io/truvity/charts/session:X.Y.Z --repo truvity/session --signer-workflow truvity/ci-workflows/.github/workflows/sign-images.yaml --source-ref refs/tags/vX.Y.Z
 ```
 
-The signer is a shared workflow in [truvity/ci-workflows](https://github.com/truvity/ci-workflows), so the command names it. A success shows that a run of `truvity/session` for the tag `vX.Y.Z` had this digest signed as part of its release, not that the program has no faults ([0084](decisions/0084-a-release-attests-its-images-and-charts.md)). For a chart, the digest is the one the registry held at `X.Y.Z` right after the push. With `@sha256:…` in place of `:X.Y.Z`, the command checks the digest you run.
+The signer is a shared workflow in [truvity/ci-workflows](https://github.com/truvity/ci-workflows), so the command names it. A success shows that a run of `truvity/session` for the tag `vX.Y.Z` had this digest signed as part of its release, not that the program has no faults. For a chart, the digest is the one the registry held at `X.Y.Z` right after the push. With `@sha256:…` in place of `:X.Y.Z`, the command checks the digest you run.
 
 ### Write the site file
 

@@ -166,4 +166,4 @@ Sign in, open a page, and sign out. Run step 1 again after 15 minutes: no new li
 - [SessionStoreWriteFailed](sessionstorewritefailed.md) and [SessionCheckUnavailable](sessioncheckunavailable.md) (reason `rotate`) can fire together with this alert. They end with the same repair.
 - Stop what removed the key: a clean-up job, or a restore. Only session deletes from its store, and the store [needs no backup](../backup-and-restore.md).
 
-Sources: [the rule](../../../charts/session/templates/prometheusrule.yaml), [the log line](../../../cmd/session/stage.go), [the command](../../../cmd/session/datakeysrotate.go), [the decision](../../decisions/0077-an-operator-rotates-the-data-keys.md).
+Sources: [the rule](../../../charts/session/templates/prometheusrule.yaml), [the log line](../../../cmd/session/stage.go), [the command](../../../cmd/session/datakeysrotate.go).

@@ -1,16 +1,15 @@
 # session on AWS Lambda
 
-The packaging of the two functions behind an API Gateway: the zips, their settings and a test in AWS's runtime interface emulator. The design is in decisions [0012](decisions/0012-lambda.md), [0014](decisions/0014-authorizer-native-go-handler.md) and [0030](decisions/0030-lambda-handlers-step-5-choices.md).
-
+The packaging of the two functions behind an API Gateway: the zips, their settings and a test in AWS's runtime interface emulator.
 ## Not proven on AWS Lambda
 
 **`session` has not been run on real AWS Lambda.** It is packaged and tested in AWS's runtime interface emulator only.
 
 ## The hardening, and the flag it needs on Lambda
 
-`session serve` and `session authorizer` harden their process before they read anything (atoom's `common/harden`, [0052](decisions/0052-session-moves-to-wrapped-signing-rings-under-one-root-key-per-installation.md)), and a failed step ends the start. atoom's documentation of the package records a measurement on Lambda (arm64, `provided.al2023`): `prctl(PR_SET_DUMPABLE)` is refused with `EPERM`. Without a setting, both functions therefore refuse to start there.
+`session serve` and `session authorizer` harden their process before they read anything (atoom's `common/harden`), and a failed step ends the start. atoom's documentation of the package records a measurement on Lambda (arm64, `provided.al2023`): `prctl(PR_SET_DUMPABLE)` is refused with `EPERM`. Without a setting, both functions therefore refuse to start there.
 
-`--allow-memory-read-by-same-user` accepts that one refusal ([0066](decisions/0066-on-lambda-the-one-refused-hardening-step-may-be-accepted.md)). It is off by default, and `lambda/functions.json` does not set it. To turn it on, add it to `SESSION_FLAGS` of both functions:
+`--allow-memory-read-by-same-user` accepts that one refusal. It is off by default, and `lambda/functions.json` does not set it. To turn it on, add it to `SESSION_FLAGS` of both functions:
 
 ```json
 "SESSION_FLAGS": "--config-dir /opt/session ... --allow-memory-read-by-same-user"
@@ -62,14 +61,14 @@ A site file or policy document may instead come from AWS AppConfig: give `--sour
 | Store | `--dynamodb-table` |
 | Keys | `--root-key awskms` and `--key wrapping=awskms`: both on KMS. A software key would live in one execution environment only |
 | Audit | `--audit-sqs` with a FIFO queue: a function has no spool sidecar |
-| Sites | One ([0039](decisions/0039-several-sites-as-tenants-of-one-installation.md)) |
+| Sites | One |
 | Architecture | `arm64` or `amd64`, the same as the zip |
 
-Behind the API (the HTTP API is the default, [0030](decisions/0030-lambda-handlers-step-5-choices.md)):
+Behind the API (the HTTP API is the default):
 
 - `/_session/{proxy+}` goes to the sign-in function, a proxy integration on payload 2.0, with no authorizer.
 - Every other route has the authorizer function, a `REQUEST` authorizer with simple responses, the `Cookie` header as identity source and a cache of 0 seconds.
-- The integration behind the authorizer maps the context to headers, by the table below ([0030](decisions/0030-lambda-handlers-step-5-choices.md#the-context-and-the-integrations-parameter-mapping)). Without it a browser's own `X-Session-Identity` reaches the site.
+- The integration behind the authorizer maps the context to headers, by the table below. Without it a browser's own `X-Session-Identity` reaches the site.
 - Routes with bearer callers, and `email_header`, are refused by the authorizer: use Envoy or nginx.
 
 Map all three headers on every route behind the authorizer. Every key is present on every allow, empty when the route sets nothing, so the mapping overwrites what a browser sent.
@@ -191,9 +190,9 @@ Beside them:
 
 ## A function that was frozen
 
-Lambda freezes an execution environment between requests, and the monotonic clock of a Go process need not count that time ([0075](decisions/0075-the-authorizer-on-lambda-before-a-first-run.md)). On Lambda session therefore times what it keeps by the wall clock: the reuse of an identity header, the JWKS and the issuer's keys, and the opened data keys, opened pairs and remembered proofs of atoom's seal and token blocks.
+Lambda freezes an execution environment between requests, and the monotonic clock of a Go process need not count that time. On Lambda session therefore times what it keeps by the wall clock: the reuse of an identity header, the JWKS and the issuer's keys, and the opened data keys, opened pairs and remembered proofs of atoom's seal and token blocks.
 
-**The policy document.** The refresh from AppConfig is a timer of session's own policy engine, which stands still with the function. So the authorizer also looks before each check: when the time that AppConfig named has passed since the last read, the frozen time counted, it reads the document first and decides by what it read ([0078](decisions/0078-the-authorizer-reads-a-due-policy-before-it-decides.md)). The check waits for that at most 1.5 s. A document that cannot be read in that time, or is refused, leaves the one in force, as any failed read does. After a read that did not reach the document, a check does not try again for 30 seconds or the named time, whichever is longer; the timer is not bound by this. If the function froze in the middle of a read of the timer, each check waits up to 1.5 s and decides by the document in force until that read ends. A document in the configuration layer does not change.
+**The policy document.** The refresh from AppConfig is a timer of session's own policy engine, which stands still with the function. So the authorizer also looks before each check: when the time that AppConfig named has passed since the last read, the frozen time counted, it reads the document first and decides by what it read. The check waits for that at most 1.5 s. A document that cannot be read in that time, or is refused, leaves the one in force, as any failed read does. After a read that did not reach the document, a check does not try again for 30 seconds or the named time, whichever is longer; the timer is not bound by this. If the function froze in the middle of a read of the timer, each check waits up to 1.5 s and decides by the document in force until that read ends. A document in the configuration layer does not change.
 
 Timers still run on the monotonic clock, those of atoom among them:
 
@@ -207,12 +206,12 @@ The authorizer also opens the day's signing pair at its cold start, so that the 
 - **`session mint` on a schedule.** The signing keys are made by `session mint` ([key-rotation.md](key-rotation.md)). It is a command that runs once and ends, not a Lambda handler, and no zip here runs it: run the binary on a scheduler of your own, with its own role.
 - **The table, the keys, the queue, the roles and the API.** There is no CloudFormation or other template here; [the roles' rights](#the-roles) are above.
 - **The sign-in function between invocations.** Lambda freezes an execution environment, so the timers of `session serve` (the policy refresh and the rings' reconcile, every 60 seconds) run only while a request is served. The authorizer runs no reconcile. How a ring behaves in a function with no timer has not been tested.
-- **The data keys at a cold start of the sign-in function.** It is `session serve`, so it opens the data keys that a sign-in uses before it listens, at most 5 seconds and best effort ([0079](decisions/0079-a-start-opens-the-data-keys-of-a-sign-in.md)). A slow cold start can so pass Lambda's 10 s limit of the init phase, and Lambda then starts the init again inside the invocation. Not measured on AWS Lambda.
-- **A key store that is not available at a cold start.** The functions do not wait for it: a site whose load needs it is not served, a start with no site to serve fails, and Lambda starts the function again ([0070](decisions/0070-a-start-waits-for-a-key-store-that-is-temporarily-not-available.md)). Elsewhere `session serve` waits up to 2 minutes.
+- **The data keys at a cold start of the sign-in function.** It is `session serve`, so it opens the data keys that a sign-in uses before it listens, at most 5 seconds and best effort. A slow cold start can so pass Lambda's 10 s limit of the init phase, and Lambda then starts the init again inside the invocation. Not measured on AWS Lambda.
+- **A key store that is not available at a cold start.** The functions do not wait for it: a site whose load needs it is not served, a start with no site to serve fails, and Lambda starts the function again. Elsewhere `session serve` waits up to 2 minutes.
 - **Monitoring.** On Lambda session sends no telemetry, also when the address of a collector is set, and says so once at its start; nothing scrapes `/metrics` there ([telemetry.md](telemetry.md#on-aws-lambda)). What is left is the log in CloudWatch and AWS's own metrics of the functions, the table, the keys and the queue.
 
 ## The test
 
 `just test-lambda` builds the zips, unpacks them into two containers of AWS's `provided:al2023` image as Lambda lays them out, and runs them as a user that is not root on a read-only file system. Beside them: DynamoDB Local, a test Keycloak, and in the test itself session's KMS double over HTTP and a small HTTP API. It runs `session mint`, signs a person in through the sign-in function behind the Web Adapter, asks the authorizer for the HTTP API's and the REST API's event, signs out and asks again. Then, once with each of `--data-keys wrapped` and `under-root`, it runs the shape of a first run: `session serve` as a plain container and the authorizer on one table and one set of keys, with a sign-in and a logout at `serve` and the checks at the authorizer. The functions run with the memory limit and are told the timeout of `lambda/functions.json`. It needs `zip`, `unzip` and a container runtime.
 
-What differs from Lambda: whatever else its sandbox refuses (only `PR_SET_DUMPABLE` is imitated, above); the memory lock, which the containers may take and a Lambda function may not (there the process needs the host to have no swap); no API Gateway, so no parameter mapping and no authorizer cache; no IAM; audit on stdout in place of SQS. The real-account checks are `spike/scripts/aws-check.sh` and the open points of [0030](decisions/0030-lambda-handlers-step-5-choices.md).
+What differs from Lambda: whatever else its sandbox refuses (only `PR_SET_DUMPABLE` is imitated, above); the memory lock, which the containers may take and a Lambda function may not (there the process needs the host to have no swap); no API Gateway, so no parameter mapping and no authorizer cache; no IAM; audit on stdout in place of SQS. The real-account checks are `spike/scripts/aws-check.sh`.
