@@ -119,7 +119,7 @@ export async function person(headers) {
 
 ## The email header
 
-Some apps cannot verify a token and read a person from a plain request header. For them a site names one header ([record 0057](decisions/0057-an-unsigned-email-header.md)), off by default:
+Some apps cannot verify a token and read a person from a plain request header. For them a site names one header, off by default:
 
 ```yaml
 email_header: x-auth-request-email

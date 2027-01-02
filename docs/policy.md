@@ -1,12 +1,12 @@
 # Route policy
 
-Who may reach a route is decided by Cedar, as a library (`cedar-go`, in-process), on every check of a route that needs a session ([0007](decisions/0007-policy.md)). The code is `internal/policy`.
+Who may reach a route is decided by Cedar, as a library (`cedar-go`, in-process), on every check of a route that needs a session. The code is `internal/policy`.
 
 ## What a decision reads
 
 Only the session item the check has already read and the route of the site file. No extra read and no call out.
 
-The name and the email are those of the sign-in. The groups are those of the sign-in until a refresh brings a new ID token that session takes ([0055](decisions/0055-the-id-token-of-a-refresh.md)): its `groups` then replace them, and a token without the claim means no groups ([0082](decisions/0082-the-groups-follow-the-id-token-of-a-refresh.md)). So a removal from a group counts at the next refresh, if the issuer sends an ID token with current groups at a refresh; with no such token the groups of the sign-in stay. They stay too when session does not take the ID token (another `aud` or `azp`, an `iat` more than 5 minutes off, keys that could not be fetched), which the audit shows as a failed refresh with the reason `id_token`; one that differs in `auth_time` alone has the same record, and its groups are taken. On a site with exchange routes only, without `refresh_every_route`, a group that was removed and is restored later needs a sign-out and a new sign-in when the policy refuses the person every exchange route in between, because it refuses before any refresh. With [`refresh_every_route`](site-settings.md#the-sign-in-and-the-session) the next refresh is due when the access token ends; without it only an exchange route refreshes. Where a removal must count on every page, set it: without it, a person who opens no exchange route is never refreshed. A request or a stream that already runs is not checked again.
+The name and the email are those of the sign-in. The groups are those of the sign-in until a refresh brings a new ID token that session takes: its `groups` then replace them, and a token without the claim means no groups. So a removal from a group counts at the next refresh, if the issuer sends an ID token with current groups at a refresh; with no such token the groups of the sign-in stay. They stay too when session does not take the ID token (another `aud` or `azp`, an `iat` more than 5 minutes off, keys that could not be fetched), which the audit shows as a failed refresh with the reason `id_token`; one that differs in `auth_time` alone has the same record, and its groups are taken. On a site with exchange routes only, without `refresh_every_route`, a group that was removed and is restored later needs a sign-out and a new sign-in when the policy refuses the person every exchange route in between, because it refuses before any refresh. With [`refresh_every_route`](site-settings.md#the-sign-in-and-the-session) the next refresh is due when the access token ends; without it only an exchange route refreshes. Where a removal must count on every page, set it: without it, a person who opens no exchange route is never refreshed. A request or a stream that already runs is not checked again.
 
 | Cedar | Value |
 | --- | --- |
@@ -15,7 +15,7 @@ The name and the email are those of the sign-in. The groups are those of the sig
 | resource | `Route::"<route name>"`, with the attributes `site` and `mode`. A route's name is its `name` in the site file, else its match (`/api/`) |
 | context | `path` (without the query) and `method` |
 
-On a site of several issuers ([0034](decisions/0034-several-issuers-per-site.md)), `issuer` is the identifier of the session's issuer (the ID token's `iss`), so a policy keeps a route to one issuer's people:
+On a site of several issuers, `issuer` is the identifier of the session's issuer (the ID token's `iss`), so a policy keeps a route to one issuer's people:
 
 ```cedar
 permit (principal, action, resource == Route::"corp-only") when { principal.issuer == "https://issuer.example.com/realms/corp-staff" };
@@ -27,7 +27,7 @@ A route that does not need a session (`public`) is never asked about. Without a 
 
 ## The policy document
 
-The policy is a plain document of the source port, with no signature ([0051](decisions/0051-no-configuration-is-signed.md)): a JSON object of the schema (Cedar schema syntax) and the policies by id, which is the payload shape of atoom's policy bundle without the signed document around it. `cedar-go` has no templates, so a document with templates or links is refused. A document that is still a signed bundle (a JSON object with `payload` and `signatures`) is refused with a message that says so; publish its payload instead.
+The policy is a plain document of the source port, with no signature: a JSON object of the schema (Cedar schema syntax) and the policies by id, which is the payload shape of atoom's policy bundle without the signed document around it. `cedar-go` has no templates, so a document with templates or links is refused. A document that is still a signed bundle (a JSON object with `payload` and `signatures`) is refused with a message that says so; publish its payload instead.
 
 The schema of the entities above is `internal/policy.Schema`. The example payload, [examples/policy-bundle.json](../examples/policy-bundle.json), carries it:
 
@@ -49,7 +49,7 @@ policy:
 
 ## Loading
 
-session's loader (`internal/policy`) keeps the set: it reads the document through the source port, reads it with atoom's `ParseBundle`, compiles it with atoom's `Compile` and decides with the set's `Decide`. The loading rules of 0007 that are not about the signature stand:
+session's loader (`internal/policy`) keeps the set: it reads the document through the source port, reads it with atoom's `ParseBundle`, compiles it with atoom's `Compile` and decides with the set's `Decide`. The loading rules that are not about the signature stand:
 
 - the document is validated against its schema in strict mode, every policy checked against it;
 - the set is compiled once and swapped in atomically; a reload that fails keeps the last good set, and is logged; a cold start without a valid set refuses the site (503 `site_unavailable`);

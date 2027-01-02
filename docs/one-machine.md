@@ -263,7 +263,7 @@ All are in [deploy/one-machine/key-service](../deploy/one-machine/key-service), 
 | `ca.pem` (yours) | `/etc/session/key-service/`, 0644 | The authority of the service's certificate |
 | `token-serve`, `token-mint` (yours) | `/etc/session/key-service/`, 0400, each owned by its one user | The identity token of each caller. **Secret** |
 
-The minter is run again after a failure because the service may be locked for hours, and the hourly timer alone would leave an hour between tries. This keeps the rule of one attempt for each ring ([decision 0070](decisions/0070-a-start-waits-for-a-key-store-that-is-temporarily-not-available.md)): each run is a new run that makes one attempt and ends, and systemd is the scheduler that starts it, as the chart's `mint` job is started again by its `backoffLimit`.
+The minter is run again after a failure because the service may be locked for hours, and the hourly timer alone would leave an hour between tries. This keeps the rule of one attempt for each ring: each run is a new run that makes one attempt and ends, and systemd is the scheduler that starts it, as the chart's `mint` job is started again by its `backoffLimit`.
 
 ### Install this form
 

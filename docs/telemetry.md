@@ -10,8 +10,7 @@ With an address, `session serve` and `session mint` send to it over OTLP (`http/
 | Metrics | `/metrics` of `serve` | `/metrics`, and to the collector |
 | Traces | none | none, until `OTEL_TRACES_EXPORTER=otlp` |
 
-The audit records are another thing and go another way: `--audit-*` ([install.md](install.md)). The decision is [0071](decisions/0071-opentelemetry.md).
-
+The audit records are another thing and go another way: `--audit-*` ([install.md](install.md)).
 ## Settings
 
 The settings are the standard environment variables, and one flag.
@@ -78,7 +77,7 @@ Every metric below is on `/metrics` and goes to the collector under the same nam
 | `session_audit_disconnected` | none | 1 while the connection of `--audit-nats` is not up, otherwise 0. The other transports keep no connection of their own, so it is always 0 with them. While it is 1, a sign-in waits for up to 10 seconds, and is refused when the connection is away for longer. It is 1 for a moment at each ordinary reconnect. `/healthz` does not look at it |
 | `session_idle_refresh_failed_total`, `session_exchange_cache_write_failed_total` | `site` | Writes of the store that failed and cost no request |
 | `session_logout_revocation_failed_total`, `session_logout_skipped_late_total`, `session_logout_iat_ahead_total` | `site` | Logouts |
-| `session_logout_unfinished_total` | `site` | Logouts that were given up before the sessions had ended: the issuer's ([decision 0072](decisions/0072-session-finishes-the-issuers-logout-itself.md)) and the person's own ([decision 0074](decisions/0074-session-finishes-the-persons-logout-too.md)) |
+| `session_logout_unfinished_total` | `site` | Logouts that were given up before the sessions had ended: the issuer's and the person's own |
 | `session_site_up`, `session_move_unfinished` | `site`; none | 1 or 0 |
 | `session_items_skipped_total` | `site`, `kind` | Items of the store that a block left out ([key-rotation.md](key-rotation.md)) |
 | `session_site_inflight_refused_total`, `session_site_unavailable_total`, `session_no_site_total` | `site`; `site`; none | Requests refused before a check |

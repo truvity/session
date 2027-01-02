@@ -4,8 +4,8 @@ For the person who writes a site's configuration. A site has one YAML file, the 
 
 - [examples/site.yaml](../examples/site.yaml) is the full example, with comments.
 - `session check --site FILE` validates a file. The decoding is strict: an unknown key, a duplicate key, a second document or a value the check cannot serve is refused, and every problem is named.
-- session reads the file through the `source` port as the document `site` (the file `site.jws`), and the policy bundle as `policy-bundle` (`policy-bundle.jws`). Nothing is signed: the file is plain YAML ([sites](sites.md#the-site-file-is-plain-yaml)). On Lambda the site file and the policy bundle are the configuration layer ([0012](decisions/0012-lambda.md)).
-- Which store and key drivers run, and where the security-audit records go (`--audit-socket`, `--audit-nats`, `--audit-sqs` or `--audit-stdout`, [0024](decisions/0024-audit-transport-is-an-explicit-switch.md)), is a start-up setting, not part of the site file. So is the driver that holds the client's key. All flags: [the command line](reference/cli.md).
+- session reads the file through the `source` port as the document `site` (the file `site.jws`), and the policy bundle as `policy-bundle` (`policy-bundle.jws`). Nothing is signed: the file is plain YAML ([sites](sites.md#the-site-file-is-plain-yaml)). On Lambda the site file and the policy bundle are the configuration layer.
+- Which store and key drivers run, and where the security-audit records go (`--audit-socket`, `--audit-nats`, `--audit-sqs` or `--audit-stdout`), is a start-up setting, not part of the site file. So is the driver that holds the client's key. All flags: [the command line](reference/cli.md).
 - One installation can serve several sites, each with its own file: [several sites](sites.md#how-one-installation-serves-several-sites).
 
 ## Example
@@ -58,13 +58,13 @@ routes:
 | `signin` | Settings of the sign-in page and of the sign-out ([below](#the-sign-in-and-the-session)) |
 | `session` | The lifetimes of a session ([below](#the-sign-in-and-the-session)) |
 | `policy` | The route policy, optional ([below](#policy)) |
-| `error_page` | The name of a document of the source port: the HTML page a navigation gets when an exchange is refused ([0016](decisions/0016-exchange-client-and-identity-header.md)) |
+| `error_page` | The name of a document of the source port: the HTML page a navigation gets when an exchange is refused |
 | `email_header` | A plain header with the person's email, off by default ([below](#email-header)) |
 | `routes` | The route table ([below](#routes)) |
 
 ## Issuers
 
-A site has one issuer or more ([0034](decisions/0034-several-issuers-per-site.md)). With one issuer there is no sign-in page. The top-level `issuer`, `client` and `scopes` of before are refused.
+A site has one issuer or more. With one issuer there is no sign-in page. The top-level `issuer`, `client` and `scopes` of before are refused.
 
 | Key of an issuer | What it holds |
 | --- | --- |
@@ -72,16 +72,16 @@ A site has one issuer or more ([0034](decisions/0034-several-issuers-per-site.md
 | `label` | Required for an issuer that people sign in at, at most 64 characters. The sign-in page shows "Sign in with &lt;label&gt;" |
 | `issuer` | The issuer identifier: an `https` URL, unique. Its discovery document is read at start. It must offer PAR, unless the client's `par` is `unavailable` |
 | `client.id`, `client.auth` | The site's client at this issuer. `auth` is `private_key_jwt`. The key is the key port's purpose `client-assertion`, one key for every issuer, held by a start-up key driver |
-| `client.par` | `required` (the default), or `unavailable` for an issuer with no PAR endpoint, such as sluis v1. With `unavailable` the authorization request goes on the browser's URL. It is refused at start when the issuer's discovery offers PAR ([0033](decisions/0033-sluis-v1-as-an-issuer.md)) |
+| `client.par` | `required` (the default), or `unavailable` for an issuer with no PAR endpoint, such as sluis v1. With `unavailable` the authorization request goes on the browser's URL. It is refused at start when the issuer's discovery offers PAR |
 | `scopes` | With `openid` |
-| `resources` | Optional. Up to 8 `https` URLs, sent as `resource=` (RFC 8707) on the authorization request and on the redeeming of the code ([0043](decisions/0043-level-1-drop-in-for-envoy-gateways-oidc-filter.md)) |
-| `endpoints` | Optional. `authorization`, `token` and `end_session`: they replace the endpoints of the discovery document, which is still read at start (0043) |
+| `resources` | Optional. Up to 8 `https` URLs, sent as `resource=` (RFC 8707) on the authorization request and on the redeeming of the code |
+| `endpoints` | Optional. `authorization`, `token` and `end_session`: they replace the endpoints of the discovery document, which is still read at start |
 | `bearer` | Optional. How this issuer's access tokens look on a route that takes a bearer ([below](#routes-that-take-a-bearer)) |
 | `login` | `false` makes the issuer verify-only ([below](#verify-only-issuers)) |
 
 ### Verify-only issuers
 
-`login: false` ([0040](decisions/0040-bearer-callers-beside-browsers.md), as amended by [0041](decisions/0041-session-as-the-single-login-component.md)). Such an issuer only vouches for bearer tokens. An example is the issuer of a fleet of robots whose people sign in elsewhere.
+`login: false`. Such an issuer only vouches for bearer tokens. An example is the issuer of a fleet of robots whose people sign in elsewhere.
 
 **The entry** has an `id`, an `issuer` and the `bearer` settings (`bearer.typ` applies as for any issuer). It has no `client`, `scopes`, `label`, `resources` or `endpoints`: the site file is refused when it has one of them with `login: false`. The site's `signin` settings are still allowed. The `issuer` is an `https` URL, unique as any issuer. Its discovery document is read at start for its `jwks_uri`, and that is all that is read of it: no PAR, no ID token verifier, no client assertion.
 
@@ -107,11 +107,11 @@ The one key slot of a site is the anchor key, `client-assertion-a`, of a site na
 | Key | What it does |
 | --- | --- |
 | `signin.remember_choice` | A duration, off when unset. When set on a site of several issuers, the issuer a person signed in with is kept in the cookie `__Host-<site>-issuer` for that long. A login that names no issuer then goes to it without the page |
-| `signin.post_logout_redirect` | Where the issuer sends the browser after its end-session: a path of the site, an `https` URL, or `none` for no `post_logout_redirect_uri`. Unset is the site's root ([0043](decisions/0043-level-1-drop-in-for-envoy-gateways-oidc-filter.md)) |
+| `signin.post_logout_redirect` | Where the issuer sends the browser after its end-session: a path of the site, an `https` URL, or `none` for no `post_logout_redirect_uri`. Unset is the site's root |
 | `session.idle` | The idle lifetime. The default is 30 minutes |
 | `session.max` | The maximum lifetime. The default is 8 hours |
-| `session.refresh_every_route` | Off by default. `true` refreshes the sign-in token when it ends on every route with a session, not only on an exchange route. So a person the issuer no longer accepts loses access then ([0061](decisions/0061-a-site-may-refresh-the-sign-in-on-every-route.md)), and a change of the person's groups counts then, if the issuer answers a refresh with a new ID token ([0082](decisions/0082-the-groups-follow-the-id-token-of-a-refresh.md)). While the issuer fails a refresh for a while (429, 5xx, no answer), requests go on with the old token until it ends, then 503 ([0083](decisions/0083-a-temporary-failure-of-a-refresh.md)). On a site that uses groups, [test the issuer](#test-an-issuer-before-a-refresh-counts) first |
-| `session.persistent_cookie` | Off by default. Gives the session cookie an end date ([0062](decisions/0062-a-site-may-give-the-session-cookie-an-end-date.md)) |
+| `session.refresh_every_route` | Off by default. `true` refreshes the sign-in token when it ends on every route with a session, not only on an exchange route. So a person the issuer no longer accepts loses access then, and a change of the person's groups counts then, if the issuer answers a refresh with a new ID token. While the issuer fails a refresh for a while (429, 5xx, no answer), requests go on with the old token until it ends, then 503. On a site that uses groups, [test the issuer](#test-an-issuer-before-a-refresh-counts) first |
+| `session.persistent_cookie` | Off by default. Gives the session cookie an end date |
 
 ### Test an issuer before a refresh counts
 
@@ -128,7 +128,7 @@ Otherwise nothing is tested, whatever whoami shows:
 
 | What you see | What it means |
 | --- | --- |
-| `session_refreshes_total` with `outcome="error"` rose | The refresh failed, and the old groups stay. After a 429, a 5xx or no answer, the page still loads while the old access token has not ended, and answers 503 after that ([0083](decisions/0083-a-temporary-failure-of-a-refresh.md)). Another failure is a 503 at once. Wait at least 10 seconds and load the page again |
+| `session_refreshes_total` with `outcome="error"` rose | The refresh failed, and the old groups stay. After a 429, a 5xx or no answer, the page still loads while the old access token has not ended, and answers 503 after that. Another failure is a 503 at once. Wait at least 10 seconds and load the page again |
 | `session_refreshes_total` with `outcome="refused"` rose, and the page answered 503 | The issuer refused the refresh. The old groups stay |
 | The page answered 503 although `outcome="ok"` rose | Something failed after the issuer's answer, such as the store: the new groups may not be stored |
 | No count of the refreshes rose | No refresh was made: the token was not due yet, session pauses the refresh after a failed one (at most 10 seconds), or session failed before it asked the issuer, for example at the store |
@@ -150,7 +150,7 @@ Look at the audit records too. A failed `session.refresh` with the reason `id_to
 
 ## Policy
 
-`policy.document` is the name of the plain Cedar bundle document of the source port: a JSON object of a schema and the policies, with no signature and no key ([0051](decisions/0051-no-configuration-is-signed.md)). `policy.bundle` and `policy.verify_key`, the keys of the signed bundle, are refused. Without a policy, the route table decides alone. What a policy can read, and how it is loaded: [Policy](policy.md).
+`policy.document` is the name of the plain Cedar bundle document of the source port: a JSON object of a schema and the policies, with no signature and no key. `policy.bundle` and `policy.verify_key`, the keys of the signed bundle, are refused. Without a policy, the route table decides alone. What a policy can read, and how it is loaded: [Policy](policy.md).
 
 ## Routes
 
@@ -190,12 +190,11 @@ A route of mode `public` takes no caller mode other than `browser`. A route of m
 
 ### Routes that take a bearer
 
-What session checks in a token, and what it answers: [bearer callers](design.md#54-bearer-callers). To let an AI agent call a site, start with [agents](agents.md). The records are [0040](decisions/0040-bearer-callers-beside-browsers.md) and [0058](decisions/0058-agents-and-software-as-callers.md).
-
+What session checks in a token, and what it answers: [bearer callers](design.md#54-bearer-callers). To let an AI agent call a site, start with [agents](agents.md).
 | Key of the route | What it holds |
 | --- | --- |
 | `bearer.audience` | The token's `aud` must contain it exactly. It is a declared exchange client of the issuer, or the exact `https` resource URL. The site file is refused when it equals the `client.id` of any of the site's issuers |
-| `bearer.audiences` | Instead of `audience`: a list of at most 8, of which the token's `aud` must contain one ([0043](decisions/0043-level-1-drop-in-for-envoy-gateways-oidc-filter.md)) |
+| `bearer.audiences` | Instead of `audience`: a list of at most 8, of which the token's `aud` must contain one |
 | `bearer.max_ttl` | The cap on `exp - iat`: at most `15m`, which is the default |
 | `bearer.clients` | Optional: at most 64 exact client ids, the only clients whose tokens the route takes |
 | `bearer.issuers` | Optional: only these of the site's issuers |
@@ -223,17 +222,17 @@ The proxy sends `authorization` to the check (Envoy's `allowed_headers`, Envoy G
 
 For an audience such as `https://<host>/mcp` the metadata is at `/.well-known/oauth-protected-resource/mcp`, its `resource` is that URL, and the route's challenge names it.
 
-session serves the protected resource metadata of RFC 9728 at `/.well-known/oauth-protected-resource` on its sign-in listener, only for a site with a route that takes a bearer. It holds the site's origin as `resource`, the identifiers of the site's issuers as `authorization_servers`, and `["header"]` as `bearer_methods_supported`. A bearer audience that is an `https` URL of the site's host with a path has one more document, at that path after the well-known one, with the audience as `resource` ([0058](decisions/0058-agents-and-software-as-callers.md)).
+session serves the protected resource metadata of RFC 9728 at `/.well-known/oauth-protected-resource` on its sign-in listener, only for a site with a route that takes a bearer. It holds the site's origin as `resource`, the identifiers of the site's issuers as `authorization_servers`, and `["header"]` as `bearer_methods_supported`. A bearer audience that is an `https` URL of the site's host with a path has one more document, at that path after the well-known one, with the audience as `resource`.
 
 The proxy routes the well-known path and every path under it to session without a check, as it routes `/_session/`. session emits no `Access-Control-*` header, on that document or anywhere. A site that wants browser pages to read it sets CORS at the proxy for named origins.
 
 ### A 401 instead of a redirect
 
-A route that redirects an unauthenticated navigation (the default) or every unauthenticated request (`unauthenticated: redirect`) may name `deny_redirect.headers`: up to 16 header matchers, each with a `name` and one of `exact`, `prefix`, `suffix` or `regex` (RE2, the whole value). Any one that matches makes the answer the 401 with the login address instead. This is Envoy Gateway's `oidc.denyRedirect` ([0043](decisions/0043-level-1-drop-in-for-envoy-gateways-oidc-filter.md)). The proxy must send the headers they read to the check. [Migrating from Envoy Gateway's OIDC filter](migrating-from-envoy-gateway-oidc.md) says how `session from-securitypolicy` writes these from a policy.
+A route that redirects an unauthenticated navigation (the default) or every unauthenticated request (`unauthenticated: redirect`) may name `deny_redirect.headers`: up to 16 header matchers, each with a `name` and one of `exact`, `prefix`, `suffix` or `regex` (RE2, the whole value). Any one that matches makes the answer the 401 with the login address instead. This is Envoy Gateway's `oidc.denyRedirect`. The proxy must send the headers they read to the check. [Migrating from Envoy Gateway's OIDC filter](migrating-from-envoy-gateway-oidc.md) says how `session from-securitypolicy` writes these from a policy.
 
 ### The CSRF rule of a route
 
-A route may name `csrf`, its CSRF rule on the cookie path ([0049](decisions/0049-csrf-by-origin-alone-on-a-route-whose-upstream-has-its-own-forms.md)):
+A route may name `csrf`, its CSRF rule on the cookie path:
 
 - `header` (the default, also when the key is left out) is rule [S5](design.md#5-behaviour-contract) as it is.
 - `same-origin` keeps the `Origin` and `Sec-Fetch-Site` checks of S5 and drops the `X-Requested-With` header. Then a plain HTML form of the site's own pages can post to an upstream that serves its own forms and protects them itself (a hidden token, a cookie, a state parameter).
@@ -248,7 +247,7 @@ It is accepted on routes of mode `session`, `exchange` and `identity-header`. It
 
 ## Email header
 
-`email_header` ([0057](decisions/0057-an-unsigned-email-header.md)) names a plain request header, such as `x-auth-request-email`, that carries the signed-in person's email to an app that cannot verify the identity header. It is off by default.
+`email_header` names a plain request header, such as `x-auth-request-email`, that carries the signed-in person's email to an app that cannot verify the identity header. It is off by default.
 
 The name is in lower case, starts with `x-` and has at most 64 characters. A header of the proxy or of session is refused.
 

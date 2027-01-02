@@ -1,6 +1,6 @@
 # Migrating from Envoy Gateway's OIDC filter
 
-For a site that runs behind Envoy Gateway with a `SecurityPolicy` that has `oidc` (people), `jwt` (callers with a token), or both, and that moves to session. You keep your configuration, mostly, and a person sees the same behaviour (sign in at the issuer, come back to the page, stay signed in, sign out), with the tokens never in cookies. Records [0041](decisions/0041-session-as-the-single-login-component.md) and [0043](decisions/0043-level-1-drop-in-for-envoy-gateways-oidc-filter.md) give the reasons. It is not a byte-for-byte replacement. What stays different is listed below, and the generator's report lists what it could not carry over for your policy.
+For a site that runs behind Envoy Gateway with a `SecurityPolicy` that has `oidc` (people), `jwt` (callers with a token), or both, and that moves to session. You keep your configuration, mostly, and a person sees the same behaviour (sign in at the issuer, come back to the page, stay signed in, sign out), with the tokens never in cookies. It is not a byte-for-byte replacement. What stays different is listed below, and the generator's report lists what it could not carry over for your policy.
 
 ## What the generator does
 
@@ -50,9 +50,9 @@ What can be seen before the switch, on the site's own host, is session's own par
 
 ## State-changing requests
 
-session refuses a request with a method other than `GET`, `HEAD` and `OPTIONS` that has no `X-Requested-With: XMLHttpRequest`, with a 403 `csrf` ([record 0015](decisions/0015-envoy-http-mode-csrf-header-and-step-2-choices.md)). Envoy Gateway's `oidc` filter has no such rule, so a page that worked behind it can fail behind session. It is not only writes: a page that reads by `POST` (gRPC-web, Connect) shows nothing at all.
+session refuses a request with a method other than `GET`, `HEAD` and `OPTIONS` that has no `X-Requested-With: XMLHttpRequest`, with a 403 `csrf`. Envoy Gateway's `oidc` filter has no such rule, so a page that worked behind it can fail behind session. It is not only writes: a page that reads by `POST` (gRPC-web, Connect) shows nothing at all.
 
-A page of your own sends the header. For a page you do not write, the route key `csrf: same-origin` ([record 0049](decisions/0049-csrf-by-origin-alone-on-a-route-whose-upstream-has-its-own-forms.md)) drops the header and keeps the `Origin` and `Sec-Fetch-Site` checks. A script of the page itself passes them. It gives up the defence against a form injected into the upstream's own pages, so the site's owner sets it, for that route, and the generator never does. A page served with `Referrer-Policy: no-referrer` makes a plain form send `Origin: null`, which is refused.
+A page of your own sends the header. For a page you do not write, the route key `csrf: same-origin` drops the header and keeps the `Origin` and `Sec-Fetch-Site` checks. A script of the page itself passes them. It gives up the defence against a form injected into the upstream's own pages, so the site's owner sets it, for that route, and the generator never does. A page served with `Referrer-Policy: no-referrer` makes a plain form send `Origin: null`, which is refused.
 
 What some common upstreams send, read from their sources (none of them sends `X-Requested-With`):
 
@@ -67,17 +67,17 @@ What some common upstreams send, read from their sources (none of them sends `X-
 
 ## What stays different
 
-These hold for every policy; they are the migration notes of record 0041, not gaps.
+These hold for every policy; they are notes of the migration, not gaps.
 
-- **The client is registered again** with session's key set and `private_key_jwt` in place of a client secret (records 0005 and 0033).
-- **The callback is `https://<host>/_session/callback` and the logout is `POST /_session/logout`.** There is no `/oauth2/callback` alias and no `/logout` alias, and no `GET` logout: `GET /_session/signout` is a page whose button makes that `POST` ([record 0054](decisions/0054-a-sign-out-page.md)). 0004 keeps one prefix, `/_session/`, on every site.
-- **A front-end sends `X-Requested-With: XMLHttpRequest`** on every state-changing request, with an `Origin` or `Sec-Fetch-Site` of the site's own (record 0015).
+- **The client is registered again** with session's key set and `private_key_jwt` in place of a client secret.
+- **The callback is `https://<host>/_session/callback` and the logout is `POST /_session/logout`.** There is no `/oauth2/callback` alias and no `/logout` alias, and no `GET` logout: `GET /_session/signout` is a page whose button makes that `POST`. `session` keeps one prefix, `/_session/`, on every site.
+- **A front-end sends `X-Requested-With: XMLHttpRequest`** on every state-changing request, with an `Origin` or `Sec-Fetch-Site` of the site's own.
 - **No token is in a cookie.** One sealed session cookie, `__Host-<site>`, and two short-lived ones for the sign-in. The tokens stay in session's store.
 - **The app gets an identity header, not a token.** `X-Session-Identity` is a JWS signed by session with `sub`, `idp` and `groups`, verified against `/_session/jwks`. An app that needs a token for an API gets an exchange route: a token for that API's audience (RFC 8693), not the sign-in token.
 
 ## What session refuses
 
-Record 0041 refuses these, because they break 0001 and 0005. The generator names each, with its reason, and writes the rest.
+`session` refuses these, because each would put a token in the browser or a client secret on the server. The generator names each, with its reason, and writes the rest.
 
 | Field | Why |
 | --- | --- |
@@ -90,7 +90,7 @@ Record 0041 refuses these, because they break 0001 and 0005. The generator names
 
 ## The field table
 
-Each field of `oidc` and `jwt`, and what the generator does with it. "Built" means a setting of the site file that this change adds (record 0043).
+Each field of `oidc` and `jwt`, and what the generator does with it. "Built" means a setting of the site file that the level-1 work added.
 
 ### `oidc`
 
@@ -98,7 +98,7 @@ Each field of `oidc` and `jwt`, and what the generator does with it. "Built" mea
 | --- | --- | --- |
 | `provider.issuer` | `issuers[].issuer`; the discovery is read at start | carried |
 | `provider.authorizationEndpoint`, `tokenEndpoint`, `endSessionEndpoint` | `issuers[].endpoints.authorization`, `.token`, `.end_session` (built) | carried |
-| `provider.backendRefs`, `backendSettings` | an address override for the issuer | open (0041 lists it, not built) |
+| `provider.backendRefs`, `backendSettings` | an address override for the issuer | open (planned, not built) |
 | `clientID` | `issuers[].client.id`. `--client-id` with another id wins: a new client beside the old one | carried, or carried with a difference |
 | `clientIDRef` | the client id is in a Secret the generator does not read: `--client-id` | not carried |
 | `clientSecret` | `private_key_jwt` | **refused** |
@@ -134,7 +134,7 @@ Each field of `oidc` and `jwt`, and what the generator does with it. "Built" mea
 | `providers[].extractFrom.cookies`, `.params`, and the default's `access_token` query parameter | a token in a cookie or a URL is not read | not carried |
 | `optional`, `failOpen` | session fails closed; a route that takes no token is a `public` route | not carried |
 
-An issuer is a login issuer when the policy's `oidc` section signs people in through it. A `jwt` provider whose issuer is the `oidc` issuer stays that one entry: it signs people in and verifies bearers. A `jwt` provider whose issuer no `oidc` provider names becomes a verify-only entry ([record 0040's amendment of 2026-12-08](decisions/0040-bearer-callers-beside-browsers.md#amendment-of-2026-12-08-verify-only-issuers-the-audience-list-and-what-is-on-master), record 0041):
+An issuer is a login issuer when the policy's `oidc` section signs people in through it. A `jwt` provider whose issuer is the `oidc` issuer stays that one entry: it signs people in and verifies bearers. A `jwt` provider whose issuer no `oidc` provider names becomes a verify-only entry:
 
 ```yaml
   - id: robots
@@ -156,7 +156,7 @@ An earlier version of the generator wrote a login client for such a provider. Th
 | `cors` | kept as written |
 | `extAuth` (an existing one) | not carried: the new policy has session's |
 | `authorization` | not carried: its rules read the jwt filter's claims; say the same in session's route table and policy bundle ([docs/policy.md](policy.md)) |
-| `csrf` | not carried: session has its own rule (record 0015). A route whose upstream serves its own forms, which cannot send `X-Requested-With`, may set the route key `csrf: same-origin` in the site file (record 0049); the generator never writes it |
+| `csrf` | not carried: session has its own rule. A route whose upstream serves its own forms, which cannot send `X-Requested-With`, may set the route key `csrf: same-origin` in the site file; the generator never writes it |
 | `basicAuth`, `apiKeyAuth` | not carried: session offers one front door |
 | anything else | named in the report, not carried, never guessed |
 
@@ -195,4 +195,4 @@ The test inputs and the generator's output for them are under [internal/egcompat
 
 ## Not done
 
-Open points of record 0041 that stay open here: the address override, the default token lifetime, the key-set URI override and the local key set; several sites from several policies in one run (0039); a conformance scenario that runs the generated files through Envoy Gateway, which the suite does not run today.
+Points that stay open here: the address override, the default token lifetime, the key-set URI override and the local key set; several sites from several policies in one run; a conformance scenario that runs the generated files through Envoy Gateway, which the suite does not run today.

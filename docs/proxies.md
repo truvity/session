@@ -56,7 +56,7 @@ The configuration that the tests run is [examples/envoy/envoy.yaml](../examples/
 - `failure_mode_allow: false` and `status_on_error: ServiceUnavailable`.
 - `allowed_headers`: `cookie`, `authorization`, `accept`, `sec-fetch-mode`, `sec-fetch-site`, `origin`, `x-requested-with`.
 - A check timeout longer than session's store timeout plus its exchange timeout (1.5 s + 2 s by default; the example has 4 s). On an exchange route of a site with `refresh_every_route` it is twice the exchange timeout (4 s by default). A store that reads in time and writes slowly can add one store timeout, at most once a minute for each session.
-- A slow store adds more while a sign-in token is being refreshed ([0083](decisions/0083-a-temporary-failure-of-a-refresh.md)). Give the timeout more room where the store can be slow. With the default timeouts:
+- A slow store adds more while a sign-in token is being refreshed. Give the timeout more room where the store can be slow. With the default timeouts:
   - A check that waits for another check's refresh, on a route without an exchange: up to 6 s. The rare cases, a lock taken too late and released, or an ended pause found late, bring the limits to 8 s.
   - On an exchange route the exchange comes on top, with its own exchange timeout and store calls. Measured: 6.2 s with 0.7 s for each store call, 9.6 s with 1.4 s.
   - The check that refreshes takes longer still. It also writes the lock, then the new tokens, or after a temporary failure the mark of the pause.

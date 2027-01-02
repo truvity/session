@@ -20,7 +20,7 @@ Result: the checks pass and the command exits 0. What runs, and how a product ad
 
 ## A developer's local run
 
-`session serve --memory-store-loses-everything` needs no database and no `session mint`. It keeps everything in memory, makes its signing pairs itself, and **loses every session and key when it stops**.
+The program `session` is in each [release](https://github.com/truvity/session/releases), as an archive and as the image `ghcr.io/truvity/session`. `session serve --memory-store-loses-everything` needs no database and no `session mint`. It keeps everything in memory, makes its signing pairs itself, and **loses every session and key when it stops**.
 
 ### Before you start
 
@@ -31,8 +31,8 @@ Result: the checks pass and the command exits 0. What runs, and how a product ad
 It starts only when nothing shows a real installation:
 
 - `--config-dir` and `--audit-stdout`.
-- A root that is the [lab root](../decisions/0065-the-lab-root-on-a-developers-local-run.md) (`--root-key lab`), or on a KMS emulator (`--root-key awskms` with `--kms-endpoint` on the loopback).
-- Every listener on a loopback address: `--listen`, `--check-grpc`, `--check-http`, `--check-nginx` and `--admin`. Use a literal address, such as `127.0.0.1` or `[::1]`: a name, `localhost` included, is refused ([decision 0064](../decisions/0064-postgresql-and-a-memory-store-in-the-process.md)). `--listen` and `--check-grpc` listen on every address by default, so give both.
+- A root that is the lab root (`--root-key lab`), or on a KMS emulator (`--root-key awskms` with `--kms-endpoint` on the loopback).
+- Every listener on a loopback address: `--listen`, `--check-grpc`, `--check-http`, `--check-nginx` and `--admin`. Use a literal address, such as `127.0.0.1` or `[::1]`: a name, `localhost` included, is refused. `--listen` and `--check-grpc` listen on every address by default, so give both.
 - No Lambda, Kubernetes or ECS variable in the environment (`AWS_LAMBDA_FUNCTION_NAME`, `AWS_LAMBDA_RUNTIME_API`, `KUBERNETES_SERVICE_HOST`, `AWS_EXECUTION_ENV`, `ECS_CONTAINER_METADATA_URI`, `ECS_CONTAINER_METADATA_URI_V4`).
 
 The process is hardened as in a real installation: it locks its memory.

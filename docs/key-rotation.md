@@ -1,6 +1,6 @@
 # Signing keys: the root, the daily rings, rotation and revocation
 
-For operators of a deployment. What session needs for its signing keys, how `session mint` makes them, how a deployment moves a running site off the slots of earlier releases, how it revokes a key, and [how it rotates the data keys](#rotating-the-data-keys). The reasoning is in decision record [0052](decisions/0052-session-moves-to-wrapped-signing-rings-under-one-root-key-per-installation.md) (it supersedes [0038](decisions/0038-signing-key-rotation-on-the-token-blocks-ring.md) and [0050](decisions/0050-an-interim-with-no-spare-signing-slot.md) for the two signing purposes); the design is in [design.md](design.md#keys-and-sealing).
+For operators of a deployment. What session needs for its signing keys, how `session mint` makes them, how a deployment moves a running site off the slots of earlier releases, how it revokes a key, and [how it rotates the data keys](#rotating-the-data-keys). The design is in [design.md](design.md#keys-and-sealing).
 
 ## What the deployment provides
 
@@ -34,7 +34,7 @@ session serve ... --installation <name> --root-installation <env>/<vendor>-sessi
 ```
 
 - `--root-installation STRING` is the installation of the root's encryption context (above).
-- `--root-key awskms|awskms:KEY|socket` is the driver of the root. `awskms` is the key under `alias/<prefix>/<installation>/root`; `socket` is a key driver over `--key-socket` that declares the root purpose (`session purposes --root-for mint|serve` lists it). `lab` is atoom's lab root in `--key-dir`, accepted only with `--memory-store-loses-everything` ([0065](decisions/0065-the-lab-root-on-a-developers-local-run.md)). `software` is refused: the software driver inside session holds no root. atoom's `key/software` thin main holds one with `--lab-root`, for development and tests only.
+- `--root-key awskms|awskms:KEY|socket` is the driver of the root. `awskms` is the key under `alias/<prefix>/<installation>/root`; `socket` is a key driver over `--key-socket` that declares the root purpose (`session purposes --root-for mint|serve` lists it). `lab` is atoom's lab root in `--key-dir`, accepted only with `--memory-store-loses-everything`. `software` is refused: the software driver inside session holds no root. atoom's `key/software` thin main holds one with `--lab-root`, for development and tests only.
 - `--key wrapping=...` is as before. The four slots `client-assertion-a|b` and `identity-header-a|b` are retired for the wrapped rings: `--key identity-header-a=...` and `--key SLOT=none` for a retired slot are refused, and the message says the slot is retired. `--signing-slot` is not a flag any more: it is refused as an unknown flag. The one slot left is `client-assertion-a` of an **anchor** site (below).
 - `--anchor-client-assertion SITE` (repeatable) keeps one key of the key port for the client assertion of a site whose issuer holds the key inline (sluis v1). That key never rotates. It is a named exception: it ends when the issuer can read a key set (the flag is then dropped and the site moves onto the wrapped ring). The identity header of the site is wrapped like every site's.
 - `--overlap-key [SITE/]PURPOSE=awskms:KEY` publishes the public key of a retired slot of a site for the switch, as a key that signs nothing (below).
@@ -48,7 +48,7 @@ The same flags are given to every replica, to the Lambda authorizer, to `session
 
 ## Where the data keys lie
 
-session seals what it keeps in the store, and makes its keyed hashes, with data keys. The start-up setting `--data-keys` says where they lie ([decision 0073](decisions/0073-data-keys-under-the-root-and-a-key-service.md), proposed):
+session seals what it keeps in the store, and makes its keyed hashes, with data keys. The start-up setting `--data-keys` says where they lie (a design that is proposed):
 
 | Mode | Keys in the key store | For |
 | --- | --- | --- |
@@ -133,7 +133,7 @@ A missing `kms:GenerateDataKey` ends the first start of `serve` on an empty stor
 
 ## Moving to proven wraps and entries
 
-Version 0.12.0 moves to atoom 0.38.0, a security fix: please update. It is **breaking**. An installation that holds data of an earlier release moves once, in three stages ([decision 0068](decisions/0068-atoom-0.38.0-and-the-stages-of-the-move.md)). A new installation starts on the defaults and has nothing to do here.
+Version 0.12.0 moves to atoom 0.38.0, a security fix: please update. It is **breaking**. An installation that holds data of an earlier release moves once, in three stages. A new installation starts on the defaults and has nothing to do here.
 
 Until the move is complete, the update is not fully in effect. Do not leave an installation in an earlier stage longer than the stage asks.
 
@@ -187,7 +187,7 @@ The new generation joins the key set `pre_published`, signs from its start, and 
 
 ## When the key store is not available
 
-**At the start of `serve`** ([0070](decisions/0070-a-start-waits-for-a-key-store-that-is-temporarily-not-available.md)). `serve` waits for a key store that is away for a short time: a cloud KMS that throttles or is not reached, a self-hosted key service that is still sealed, a card that is busy or locked.
+**At the start of `serve`**. `serve` waits for a key store that is away for a short time: a cloud KMS that throttles or is not reached, a self-hosted key service that is still sealed, a card that is busy or locked.
 
 - It tries again after 1, 2, 4, 8 and then every 15 seconds, each pause longer by up to a quarter at random, until 2 minutes after the start began. One call gets 10 seconds.
 - While it waits it logs a warning at each pause, `the key store is not available, trying again`, with the site, the call, the purpose and the kind (`unavailable`, `no answer in time`, `connection lost`, `busy`, `locked`). It listens on nothing, so `/healthz` does not answer yet.
@@ -196,11 +196,11 @@ The new generation joins the key set `pre_published`, signs from its start, and 
 - **Calls.** A start makes at most 12 attempts, for all its sites together, and each has at most one failed call. With `awskms` the AWS SDK sends one failed call up to 3 times, so CloudTrail can show 36 failed requests. An attempt also repeats the calls that succeed for the site that waits: 9 to 11 for a site with both keys on KMS, 2 to 6 of them `Decrypt`.
 - A start opens the pair of the day of each ring, one `Decrypt` for each, also when nobody signs in that hour.
 
-**After the wait, the data keys of a sign-in** ([0079](decisions/0079-a-start-opens-the-data-keys-of-a-sign-in.md)). Before it listens, `serve` also opens the data keys that a sign-in uses, of each site that people sign in at, five keys side by side. For each such site that is, with wrapped data keys (the default), 10 `DeriveSharedSecret`, or 5 where there are no data keys yet; with the data keys under the root, 5 `Decrypt`, or 10 where there are none yet. This is best effort and takes at most 5 seconds for all sites together. A failure is the warning `a data key of a sign-in is not opened at the start`; the service starts, and the sign-in that needs the key opens it.
+**After the wait, the data keys of a sign-in**. Before it listens, `serve` also opens the data keys that a sign-in uses, of each site that people sign in at, five keys side by side. For each such site that is, with wrapped data keys (the default), 10 `DeriveSharedSecret`, or 5 where there are no data keys yet; with the data keys under the root, 5 `Decrypt`, or 10 where there are none yet. This is best effort and takes at most 5 seconds for all sites together. A failure is the warning `a data key of a sign-in is not opened at the start`; the service starts, and the sign-in that needs the key opens it.
 
 `session mint` does not wait for the key store: it makes its one attempt, as above. `session ring`, `session data-keys rotate`, `session site erase` and the start on AWS Lambda do not wait either.
 
-**The socket of a key driver is another thing** ([0076](decisions/0076-the-minter-waits-for-its-socket-and-key-store-is-a-word.md)). With `--root-key socket`, `mint` waits until the driver beside it listens, at most 30 seconds. That is a wait for a process in the same pod, not a retry of a call at the key store: nothing is sent, and the run still makes one attempt for each ring.
+**The socket of a key driver is another thing**. With `--root-key socket`, `mint` waits until the driver beside it listens, at most 30 seconds. That is a wait for a process in the same pod, not a retry of a call at the key store: nothing is sent, and the run still makes one attempt for each ring.
 
 **While `serve` runs** it does not wait. A data key is made or opened at its first use, and opened again after its 15 minutes in memory, so the key store gets calls while session serves, beside those of a start. Data keys and pairs that are open stay in memory for up to 15 minutes. So without the key store a sign-in that needs a key that is not in memory answers 503 at once: after 15 minutes, or sooner for the pair of a new day (00:00 UTC), the pseudonym key of a new month, a new data key after a rotation, and every signature of a site on an anchor key. Within 15 minutes signed-in people get 503 too. All of it recovers by itself when the store is back, and nothing has to be restarted. A `mint` job that gave up does not: the next run of the schedule does its work. The log and the counters name a data key that cannot be made or opened `key_store`. A signing pair that cannot be opened keeps its reasons: `identity`, `exchange` or `refresh`, and at sign-in the failed step at the issuer (`par` or `token`).
 
@@ -254,7 +254,7 @@ Keep every `--revoked-kid`. It matters most for an anchor key, which is not in t
 
 ## Rotating the data keys
 
-`session data-keys rotate` makes a new data key for everything that the sites seal: sessions, sign-ins and cached tokens ([decision 0077](decisions/0077-an-operator-rotates-the-data-keys.md)). New values use the new key. What is sealed already still opens, so nobody is signed out and no server is stopped. A server that runs takes the new key within 15 minutes.
+`session data-keys rotate` makes a new data key for everything that the sites seal: sessions, sign-ins and cached tokens. New values use the new key. What is sealed already still opens, so nobody is signed out and no server is stopped. A server that runs takes the new key within 15 minutes.
 
 **When.** Not on a schedule: atoom changes a data key by itself before it reaches its limit of use. Run it in two cases:
 
@@ -332,7 +332,7 @@ It also ends with an error, `nothing was rotated`, when a site has no data key a
 
 ## Hardening
 
-`serve`, `mint`, `authorizer` and `data-keys rotate` call atoom's `common/harden` after their flags are parsed and before they read anything, and do not start when a step fails: not dumpable, no core file, no debug endpoint, memory out of swap (`mlockall`, or no swap at all). No step is skipped. One refusal can be accepted: on AWS Lambda, `serve` and `authorizer` go on without "not dumpable" with `--allow-memory-read-by-same-user`, and every extension of the function can then read the process ([0066](decisions/0066-on-lambda-the-one-refused-hardening-step-may-be-accepted.md), [lambda.md](lambda.md)). The process needs `RLIMIT_MEMLOCK` unlimited or `CAP_IPC_LOCK`, or a node without swap. When swap appears at run time, `serve` stops (exit 70). `ring` and `site erase` open no pair and are not hardened. session has not been run on real AWS Lambda.
+`serve`, `mint`, `authorizer` and `data-keys rotate` call atoom's `common/harden` after their flags are parsed and before they read anything, and do not start when a step fails: not dumpable, no core file, no debug endpoint, memory out of swap (`mlockall`, or no swap at all). No step is skipped. One refusal can be accepted: on AWS Lambda, `serve` and `authorizer` go on without "not dumpable" with `--allow-memory-read-by-same-user`, and every extension of the function can then read the process ([lambda.md](lambda.md)). The process needs `RLIMIT_MEMLOCK` unlimited or `CAP_IPC_LOCK`, or a node without swap. When swap appears at run time, `serve` stops (exit 70). `ring` and `site erase` open no pair and are not hardened. session has not been run on real AWS Lambda.
 
 ## `session ring`
 
@@ -347,18 +347,18 @@ Each change of a ring, whichever instance or command made it, is one security-au
 
 ## Several sites in one installation
 
-With `--site` (decision record 0039) the rings are each site's own, and the scope of the root's context is the site's name.
+With `--site` the rings are each site's own, and the scope of the root's context is the site's name.
 
 - The rings are items under `<site>/token-ring-wrapped/`, and the node is `session/<site>`: a site's revocation and audit records touch that site only.
 - `--anchor-client-assertion SITE` and `--overlap-key SITE/PURPOSE=...` name a site; a `:KEY` needs `SITE/` when the installation has several sites, because a key is one site's.
 - `session ring show` prints the rings of every site; `--ring-site NAME` names one. `session ring revoke` needs `--ring-site` when the installation has several sites.
-- `--root-installation` is the installation's, one for all its sites. The wrapping key's purpose in the key port is `wrapping-<installation>` (decision record 0044).
+- `--root-installation` is the installation's, one for all its sites. The wrapping key's purpose in the key port is `wrapping-<installation>`.
 - A site that leaves the installation is offboarded with `session site erase` ([sites.md](sites.md#offboarding-a-site)). Its wrapped pairs are blobs in the store, not KMS keys: they go with its rings. An anchor key of the site is left to the deployment: schedule its deletion once the issuer no longer trusts its kid.
 
 ## Keys on a card
 
-Proposed by [record 0045](decisions/0045-keys-on-a-card-working-keys-sealed-to-every-nodes-card.md), not built, and written for the slots of 0038. Record 0052 changes the working keys it names: the signing keys are wrapped pairs under a root, so a node's key driver must hold one. atoom's software driver holds a root only as its lab root, which is for development and lab hosts.
+Proposed, not built, and written for the earlier signing slots. The working keys have changed since: the signing keys are wrapped pairs under a root, so a node's key driver must hold one. atoom's software driver holds a root only as its lab root, which is for development and lab hosts.
 
 ## Local runs
 
-On the key file driver (`--key-dir`) the wrapping key and an anchor key are files of their own, made at the first start. A developer's local run of `session serve` on the store in memory may keep the root in `--key-dir` too, with atoom's lab root (`--root-key lab`, not for real use; [0065](decisions/0065-the-lab-root-on-a-developers-local-run.md)). Otherwise the software driver inside session holds no root, so a local run uses AWS KMS, or a `key/software` driver of its own with `--lab-root` over `--key-socket`, as `just test-socket-drivers` does. `just test` runs the whole scheme over an in-process KMS (`internal/kmstest`).
+On the key file driver (`--key-dir`) the wrapping key and an anchor key are files of their own, made at the first start. A developer's local run of `session serve` on the store in memory may keep the root in `--key-dir` too, with atoom's lab root (`--root-key lab`, not for real use). Otherwise the software driver inside session holds no root, so a local run uses AWS KMS, or a `key/software` driver of its own with `--lab-root` over `--key-socket`, as `just test-socket-drivers` does. `just test` runs the whole scheme over an in-process KMS (`internal/kmstest`).

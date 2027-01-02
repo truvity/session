@@ -1,6 +1,6 @@
 # Let an AI agent call your site
 
-An AI agent, an MCP client or a robot has no browser. It calls your site with an access token of your issuer in `Authorization: Bearer`, and session checks it on every request. session keeps no session, cookie or refresh token for it. This works behind Envoy and nginx, not on API Gateway ([0040](decisions/0040-bearer-callers-beside-browsers.md), [0058](decisions/0058-agents-and-software-as-callers.md)).
+An AI agent, an MCP client or a robot has no browser. It calls your site with an access token of your issuer in `Authorization: Bearer`, and session checks it on every request. session keeps no session, cookie or refresh token for it. This works behind Envoy and nginx, not on API Gateway.
 
 ## What happens
 

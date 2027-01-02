@@ -82,4 +82,4 @@ curl -s http://127.0.0.1:9090/metrics | grep session_logout_unfinished_total
 - If the sign-out was a security matter, record that a session may have lived on, and for how long. The site file's `session.idle` and `session.max` give the upper limit.
 - If the store failed writes too, see [SessionStoreWriteFailed](sessionstorewritefailed.md).
 
-Sources: [the rule](../../../charts/session/templates/prometheusrule.yaml), [decision 0072](../../decisions/0072-session-finishes-the-issuers-logout-itself.md), [decision 0074](../../decisions/0074-session-finishes-the-persons-logout-too.md).
+Sources: [the rule](../../../charts/session/templates/prometheusrule.yaml).
