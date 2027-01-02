@@ -30,20 +30,21 @@ type slow struct {
 type slowCall struct {
 	write      bool
 	began, end time.Time
+	cut        bool // its caller gave up before the store answered
 }
 
 func (s *slow) take(ctx context.Context, write bool, d time.Duration) (func(), error) {
 	began := time.Now()
-	done := func() {
+	note := func(cut bool) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		s.calls = append(s.calls, slowCall{write, began, time.Now()})
+		s.calls = append(s.calls, slowCall{write, began, time.Now(), cut})
 	}
 	select {
 	case <-time.After(d):
-		return done, nil
+		return func() { note(false) }, nil
 	case <-ctx.Done():
-		done()
+		note(true)
 		return nil, connect.NewError(connect.CodeDeadlineExceeded, ctx.Err())
 	}
 }
@@ -98,6 +99,8 @@ func TestAWaitWithASlowStoreIsBounded(t *testing.T) {
 			for _, c := range wait {
 				from, to := c.began.Sub(began), c.end.Sub(began)
 				switch {
+				case !c.write && c.cut && from < limit && to <= limit+tolerance:
+					// A read of the wait that began just before the limit, which ended it.
 				case from >= limit-tolerance/3:
 					after = append(after, c)
 				case c.write && from > limit-margin+tolerance/3:
