@@ -25,3 +25,16 @@ const { title } = Astro.locals.starlightRoute.entry.data;
     overflow-wrap: anywhere;
   }
 </style>
+
+<style is:global>
+  /* The box of a wide table (scripts/lib/scroll.mjs): the box scrolls, and the table in it stays a table. */
+  .fam-scroll {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  .sl-markdown-content .fam-scroll > table {
+    display: table;
+    overflow: visible;
+    margin: 0;
+  }
+</style>

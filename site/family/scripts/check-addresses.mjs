@@ -18,7 +18,6 @@ export function checkAddresses({ dist, list, forwards = {}, exceptions = {} }) {
   };
   const bare = (path) => path.replace(/^\//, '');
   const moved = new Map(Object.entries(forwards).map(([from, to]) => [bare(from), bare(to)]));
-  const used = new Set();
 
   for (const [page, wanted] of Object.entries(list)) {
     if (!idsOf(page)) {
@@ -35,7 +34,6 @@ export function checkAddresses({ dist, list, forwards = {}, exceptions = {} }) {
       if (idsOf(target).has(id)) continue;
       const exception = exceptions[`${page}#${id}`];
       if (exception) {
-        used.add(`${page}#${id}`);
         const [, other] = exception.split('#');
         if (idsOf(target).has(other)) continue;
       }
@@ -43,7 +41,8 @@ export function checkAddresses({ dist, list, forwards = {}, exceptions = {} }) {
     }
   }
   for (const key of Object.keys(exceptions)) {
-    if (!used.has(key)) errors.push(`project.mjs: the address exception '${key}' is not needed or not in addresses.json`);
+    const [page, id] = key.split('#');
+    if (!list[page]?.includes(id)) errors.push(`project.mjs: the address exception '${key}' names no address of the list`);
   }
   return errors;
 

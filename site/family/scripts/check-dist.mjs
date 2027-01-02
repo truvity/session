@@ -40,6 +40,9 @@ export function checkDist({ dist, base, origin }) {
     if (!value || /^(mailto|tel|data|javascript):/i.test(value)) return;
     const resolved = new URL(value, at);
     if (resolved.origin !== origin) return;
+    // Another site of the same host (a sister project's): an address written in full whose path is not below our base. A path
+    // from the root or a relative one that leaves the base is a mistake.
+    if (ELSEWHERE.test(value) && !`${resolved.pathname}/`.startsWith(base)) return;
     const file = target(resolved.pathname);
     if (!file) {
       errors.push(`${from}: '${value}' leads to nothing`);

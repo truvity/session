@@ -1,8 +1,10 @@
 #!/usr/bin/env node
-// What is done to the built site: the forward pages of project.mjs, and the sitemap under its old name.
+// What is done to the built site: boxes that a keyboard can scroll, the forward pages of project.mjs, and the sitemap under
+// its old name.
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { context, isMain, report, walk } from './lib/dist.mjs';
+import { context, isMain, read, report, walk } from './lib/dist.mjs';
+import { scrollBoxes } from './lib/scroll.mjs';
 
 const attribute = (text) => text.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
 
@@ -30,6 +32,12 @@ export function forwardPage(to, canonical) {
 
 export function postbuild({ dist, base, origin, forwards = {} }) {
   const errors = [];
+  // Wide tables and code blocks get a box that a keyboard can scroll (lib/scroll.mjs).
+  for (const file of walk(dist).filter((f) => f.endsWith('.html'))) {
+    const html = read(dist, file);
+    const boxed = scrollBoxes(html);
+    if (boxed !== html) writeFileSync(join(dist, file), boxed);
+  }
   for (const [from, to] of Object.entries(forwards)) {
     const path = from.replace(/^\/|\/$/g, '');
     const target = to.replace(/^\/|\/$/g, '');
