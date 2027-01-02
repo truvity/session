@@ -9,6 +9,8 @@ copied; nothing here names a project, a path or a number of one.
    `site/astro.config.mjs` and `site/src/content.config.ts`.
 2. Write `site/project.mjs` (below) and your own front page, `site/src/pages/index.astro`.
 3. Keep `docs/` plain GitHub Markdown, with a menu in `docs/.nav.yaml`: every page has a line there or stands in `docs.leftOut`.
+   `CHANGELOG.md` becomes a page too, and the build fails without its line: `- Changelog: changelog.md` (no such file stands in
+   `docs/`).
 4. If you replace an old site, build it once, keep its addresses with
    `node family/scripts/list-addresses.mjs <old built site> > addresses.json`, and name the file in `project.mjs`.
 
@@ -16,9 +18,12 @@ copied; nothing here names a project, a path or a number of one.
 
 | Key | What |
 |---|---|
+| `name`, `sentence`, `sign`, `colours` | Your entry of `family.mjs`, spread into the file: `...family.audit`. |
 | `repository`, `branch` | The repository on GitHub; links to files with no page lead there. `branch` defaults to `master`. |
 | `site`, `base` | Where the site is: `https://example.github.io`, `/name`. |
-| `docs.source`, `docs.changelog`, `docs.menu` | Paths from `site/`: `../docs`, `../CHANGELOG.md`, `../docs/.nav.yaml`. |
+| `social` | The picture of a shared link (1200 x 630), from `site/`. Not needed when `public/assets/social.png` exists. |
+| `docs.source`, `docs.changelog`, `docs.menu` | Paths from `site/`: `../docs`, `../CHANGELOG.md`, `../docs/.nav.yaml`. A changelog that the repository does not keep (one that is made before the build) has no edit link; a link to `CHANGELOG.md` still goes to the changelog page. |
+| `docs.changelogPage` | The name of the changelog's page and of its menu line. Defaults to `changelog.md`. |
 | `docs.front` | The page of `docs/` that the front page replaces (`README.md`). |
 | `docs.leftOut` | Folders (`decisions/`) and files (`spike-*.md`) that are no pages. A link or a menu line to one goes to GitHub. |
 | `docs.descriptions` | Page path to the words a search engine shows. A page that is not here gets its first sentences; one with none fails. |

@@ -9,6 +9,7 @@
 // Everything of the project is in ../../project.mjs (family/README.md). Every mistake is collected and the run fails with all of
 // them: a link to a file that is not there, a page without a line in the menu or a line without a page, a page without a title or
 // a description.
+import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -33,6 +34,13 @@ export function leftOut(patterns) {
     return new RegExp(pattern.endsWith('/') ? `^${escaped}` : `^${escaped}$`);
   });
   return (path) => tests.some((test) => test.test(path));
+}
+
+// Whether a file is kept in the repository: a made one has no edit link. Where git cannot say (no checkout), it is.
+function tracked(repoRoot, path) {
+  if (path.startsWith('..')) return false;
+  const answer = spawnSync('git', ['-C', repoRoot, 'ls-files', '--error-unmatch', '--', path], { stdio: 'ignore' });
+  return answer.status !== 1;
 }
 
 function walk(dir, prefix = '') {
@@ -60,6 +68,7 @@ export function prepare({ project, repoRoot, siteDir }) {
   const descriptions = config.descriptions ?? {};
   const isLeftOut = leftOut(config.leftOut ?? []);
   const drawingsFolder = config.drawings ?? 'images';
+  const inRepository = (path) => tracked(repoRoot, path);
 
   const files = walk(join(repoRoot, source));
   const pages = new Set(files.filter((f) => f.endsWith('.md') && !isLeftOut(f)));
@@ -74,7 +83,8 @@ export function prepare({ project, repoRoot, siteDir }) {
 
   // The page of the site that shows this file of the repository, or null.
   function pageOf(path) {
-    if (path === changelog) return changelogPage;
+    // Also when docs.changelog is another file, such as one made from CHANGELOG.md for the site.
+    if (path === changelog || path === 'CHANGELOG.md') return changelogPage;
     if (path !== source && !path.startsWith(`${source}/`)) return null;
     let inside = path === source ? '' : path.slice(source.length + 1);
     if (statSync(join(repoRoot, path)).isDirectory()) inside = posix.join(inside, 'README.md');
@@ -237,7 +247,7 @@ export function prepare({ project, repoRoot, siteDir }) {
       description: p.description,
       // Without it Starlight makes its own address from the file name, which drops dots.
       ...(p.path && { slug: p.path.replace(/\/$/, '') }),
-      editUrl: `${repo}/edit/${branch}/${p.source}`,
+      ...(inRepository(p.source) && { editUrl: `${repo}/edit/${branch}/${p.source}` }),
     };
     const yaml = Object.entries(frontmatter).map(([k, v]) => `${k}: ${JSON.stringify(v)}`);
     mkdirSync(dirname(out), { recursive: true });
