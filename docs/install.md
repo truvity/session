@@ -191,7 +191,7 @@ First give your audit writer session's catalogue. Without it, the writer quarant
 docker run --rm ghcr.io/truvity/session:X.Y.Z catalogue --release X.Y.Z > audit-catalogue.json
 ```
 
-Put the file, unchanged, in your writer's source as the document `audit-catalogue`. atoom's file driver reads this document from the file `audit-catalogue.jws`, although it holds plain JSON. Do it again before each upgrade ([design, Audit](design.md#audit)).
+Put the file, unchanged, in your writer's source as the document `audit-catalogue`. atoom's file driver reads this document from the file `audit-catalogue.jws`, although it holds plain JSON. Do it again before an upgrade that changes the catalogue's actions or schemas. An audit writer older than 0.31.0 also refuses a record whose release is newer than the catalogue's: with such a writer, do it before each upgrade ([design, Audit](design.md#audit)).
 
 This is one complete settings file, [the example for DynamoDB and KMS](../examples/kubernetes/kms-dynamodb/values.yaml). Save it as `values.yaml`:
 

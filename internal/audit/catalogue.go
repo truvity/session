@@ -15,9 +15,9 @@ import (
 // fails while it differs from Catalogue.
 const CatalogueFile = "deploy/audit/audit-catalogue.json"
 
-// CatalogueRelease is the release of the committed catalogue. A writer refuses a record whose release is newer than the
-// catalogue's, and every build before the first tag is a pre-release of 0.0.0 (0.0.0-dev, 0.0.0-master.<commit>), which 0.0.0
-// covers. A tagged release's catalogue is `session catalogue --release X.Y.Z`: the same table with that release.
+// CatalogueRelease is the release of the committed catalogue, 0.0.0, so that the file does not change with each release. audit's
+// writer does not compare a record's release with it (audit record 0043, since writer 0.31.0): a record is judged by its action
+// and its schema. A tagged release's catalogue is `session catalogue --release X.Y.Z`: the same table with that release.
 const CatalogueRelease = "0.0.0"
 
 // CatalogueItem is the id of the catalogue's one item: the kind AuditCatalogue is a singleton for each project (audit record 0015).
