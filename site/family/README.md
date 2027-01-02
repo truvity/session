@@ -77,8 +77,8 @@ its place on a narrow screen. The words in `[]` are required: they are what a re
 
 ## Diagrams in pages
 
-A ```` ```mermaid ```` block is drawn when the site is built (`scripts/lib/diagrams.mjs`, in Chrome), in a wide and a narrow form,
-in the page's colours; the reader gets no script of Mermaid. The source stays in "The diagram as text". A colour that does not
+A ```` ```mermaid ```` block is drawn when the site is built (`scripts/lib/diagrams.mjs`, in Chrome), in a wide and a narrow form
+(a sequence diagram also in one with wide columns, shown where its box has the room), in the page's colours; the reader gets no script of Mermaid. The source stays in "The diagram as text". A colour that does not
 follow the page (one written in the diagram, say) stops the build.
 
 ## Changes

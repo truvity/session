@@ -62,6 +62,19 @@ test('a diagram that was not drawn fails, and so does a script of Mermaid', () =
   assert.match(errors, /_astro\/x.js: a script of Mermaid is shipped/);
 });
 
+test('a mermaid fence that stayed a code block fails', () => {
+  for (const fence of ['<pre><code class="language-mermaid">x</code></pre>', '<pre data-language="mermaid">x</pre>']) {
+    assert.match(errorsOf({ 'install/index.html': page(`<h2 id="how">x</h2>${fence}`) }), /install\/index.html has a mermaid fence that was not drawn/);
+  }
+});
+
+test('a drawn diagram with a colour variable in an SVG attribute fails; in a style it passes', () => {
+  const drawn = (rect) =>
+    errorsOf({ 'install/index.html': page(`<h2 id="how">x</h2><div class="diagram-forms" id="d"><svg>${rect}</svg></div></div><details class="diagram-text"></details>`) });
+  assert.equal(drawn('<rect style="fill: var(--a)"/>'), '');
+  for (const name of ['fill', 'stroke']) assert.match(drawn(`<rect ${name}="var(--a)"/>`), /colour variable in an SVG attribute/);
+});
+
 test('broken links and fragments fail', () => {
   const errors = errorsOf({ 'install/index.html': page('<h2 id="how">x</h2><a href="gone/">x</a><a href="/other/">x</a><a href="../#gone">x</a>') });
   assert.match(errors, /'gone\/' leads to nothing/);

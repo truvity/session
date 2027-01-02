@@ -16,6 +16,14 @@
   height: auto;
   margin: 0 auto;
 }
+/* The wide columns of a sequence: a part's line does not run through the words of a message. Mermaid's own rule, which has
+   an id, says "no stroke". */
+.diagram svg.dg-desk .messageText {
+  paint-order: stroke;
+  stroke: var(--ui-color-canvas) !important;
+  stroke-width: 6px !important;
+  stroke-linejoin: round;
+}
 .diagram-text {
   margin-block: -0.5rem 1rem;
   font-size: var(--ui-text-sm);
