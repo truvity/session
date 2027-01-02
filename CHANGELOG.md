@@ -3,7 +3,7 @@
 What changed in session, newest first. What is built and what is not is in the
 [design](docs/design.md#16-status-and-next-steps).
 
-## Unreleased
+## v0.17.3
 
 - **atoom 0.48.0** (before: 0.46.0), 0.47.0 included. Not breaking: no flag, right or value of session changes, and nothing has to be done to the data. **Move a driver that you run beside session (a sidecar on a socket: store, key, source or audit transport) to 0.48.0 in the same upgrade.** The chart's default moves only the store sidecar; set the image of each other one yourself. A 0.46.0 driver refuses nothing that this session sends. From atoom 0.47.0 on, a server refuses names it does not know, so at later upgrades move a server before its caller.
   - With `--audit-nats`, **a record that failed because there was no connection no longer arrives later.** Before, the NATS library could send it after the reconnect, so the log could hold a successful sign-in that was refused with 503. During a cut a best-effort record and the check that made it are still held for at most 1 second, and a sign-in for at most 10 seconds, as before; a reconnect within that time loses nothing. [How the connection behaves](docs/how-to/alerts/sessionauditdropped.md#how-the-connection-to-nats-behaves).
