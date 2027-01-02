@@ -120,7 +120,8 @@ func TestSessionsRecordHasThePseudonymOfTheVectors(t *testing.T) {
 		if got := hex.EncodeToString(p.input); got != c.InputHex {
 			t.Errorf("%s: input %s, want %s", c.Name, got, c.InputHex)
 		}
-		if p.label != audit.Label {
+		// The literal, not audit.Label: another label changes every pseudonym.
+		if p.label != "session-pseudonym-v1" {
 			t.Errorf("%s: label %q", c.Name, p.label)
 		}
 	}
