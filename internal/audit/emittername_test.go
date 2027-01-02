@@ -2,8 +2,11 @@ package audit_test
 
 import (
 	"context"
+	"crypto/md5" //nolint:gosec // the checksum of SQS
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"strconv"
 	"testing"
 
 	awssqs "github.com/aws/aws-sdk-go-v2/service/sqs"
@@ -26,7 +29,9 @@ type sentSQS struct {
 
 func (s *sentSQS) SendMessage(_ context.Context, in *awssqs.SendMessageInput, _ ...func(*awssqs.Options)) (*awssqs.SendMessageOutput, error) {
 	s.sent = append(s.sent, in)
-	return &awssqs.SendMessageOutput{}, nil
+	// The driver takes a send as stored only with an id and the MD5 of the body it sent.
+	sum := md5.Sum([]byte(*in.MessageBody)) //nolint:gosec // the checksum of SQS
+	return &awssqs.SendMessageOutput{MessageId: new(strconv.Itoa(len(s.sent))), MD5OfMessageBody: new(hex.EncodeToString(sum[:]))}, nil
 }
 
 // Decision 0081: the emitter that the in-process driver names is actor.user.uid of the record it carries, <component>@<scope>,
