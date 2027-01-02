@@ -1,10 +1,14 @@
 # Install session on Kubernetes
 
-At the end, session runs in your cluster, your proxy asks it about each request, and a person can sign in. The path below uses AWS: DynamoDB for the store and AWS KMS for the keys. [Without AWS](#without-aws-postgresql), the store can be PostgreSQL.
+At the end, session runs in your cluster, your proxy asks it about each request, and a person can sign in. The path below uses AWS: DynamoDB for the store and AWS KMS for the keys.
+
+For production, session needs AWS KMS today, wherever it runs. [PostgreSQL can replace DynamoDB](#without-aws-postgresql), not KMS.
 
 **Sign-ins need a queue for security records.** When the queue does not take a record, session refuses the sign-in with 503. The service starts and looks healthy all the same.
 
-A sign-in waits only until the queue has the record. It does not wait for a reader. You still need an audit writer, which reads the records from the queue and keeps them: without one, nobody stores them. session does not ship a writer. [truvity/audit](https://github.com/truvity/audit) is one. To read from SQS it needs atoom's SQS driver beside it, and that has not been tested together with session. You bring the queue and the writer.
+A sign-in waits only until the queue has the record. It does not wait for a reader. You still need an audit writer, which reads the records from the queue and keeps them: without one, nobody stores them. session does not ship a writer. [truvity/audit](https://github.com/truvity/audit) is one. To read from SQS it needs atoom's SQS driver beside it. You bring the queue and the writer.
+
+**No combination with a writer has been tested**, on AWS or elsewhere in this repository's tests. The SQS transport that this page uses is [not tested](explanation/how-it-is-tested.md#what-is-not-tested). The NATS transport is tested, without a writer (`just test-nats`).
 
 The queue on AWS is an SQS **FIFO** queue: its URL ends in `.fifo`, and session refuses another. session sends the message group and the deduplication id itself. The visibility timeout, the redrive policy and the encryption are your choice. The server needs `sqs:SendMessage` on it. If you encrypt the queue with a KMS key of your own, the server also needs `kms:GenerateDataKey` and `kms:Decrypt` on that key, and `session-infra` does not grant them: without them every sign-in is answered 503. Other transports: [one machine](one-machine.md#audit).
 
@@ -27,7 +31,7 @@ The charts are published with each release. The tests run them in a small cluste
 
 ## What an installation needs
 
-Every shape needs a [site file](#write-the-site-file), a [client at an issuer](#register-the-client-at-the-issuer), one store, a root key and a wrapping key, an audit transport with a writer, and a [proxy](proxies.md). The issuer must accept a client with a key (`private_key_jwt`). Tested with Keycloak 26.8, and by hand with sluis version 1 ([how it is tested](explanation/how-it-is-tested.md#sluis-version-1)). Other shapes: [One machine](one-machine.md), [AWS Lambda](lambda.md).
+Every shape needs a [site file](#write-the-site-file), a [client at an issuer](#register-the-client-at-the-issuer), one store, a root key and a wrapping key, an audit transport with a writer, and a [proxy](proxies.md). The issuer must accept a client with a key (`private_key_jwt`). Tested with Keycloak 26.8, and by hand with [sluis](https://sluis.id) version 1, another OpenID Connect issuer ([how it is tested](explanation/how-it-is-tested.md#sluis-version-1)). Other shapes: [One machine](one-machine.md), [AWS Lambda](lambda.md).
 
 ## Kubernetes with the charts: what must exist first
 
@@ -55,6 +59,8 @@ You also need an issuer where you may register a client, and the address of your
 7. [Connect the proxy](#connect-the-proxy).
 
 All names are examples: the namespace and the releases `session` and `session-infra`, the site `docs`, the host `docs.example.com`. Keep the release name `session`, so that the commands fit.
+
+The chart names its objects after the release when the release name contains `session`, and `RELEASE-session` otherwise. `helm get notes RELEASE -n NAMESPACE` prints commands with the real names.
 
 ### Choose the release and the names
 
@@ -89,9 +95,7 @@ The signer is a shared workflow in [truvity/ci-workflows](https://github.com/tru
 
 ### Write the site file
 
-Before you switch on `session.refresh_every_route` or a route of mode `exchange` for a site that uses groups, [test the issuer](site-settings.md#test-an-issuer-before-a-refresh-counts).
-
-Copy the text under `config.documents.site` from the [settings file](#kubernetes-with-the-chart) below into `site.yaml`. Set your host, your issuer and your client id. Set `site:` in the site file to your installation name: with one site, the chart `session` looks for the keys under that name (`alias/session/<site>/root` and `/wrapping`). All settings are in [Settings of a site](site-settings.md), with a full [example](../examples/site.yaml). Then check the file with the program in the image:
+Start from the text under `config.documents.site`, at the end of [the example settings file](../examples/kubernetes/kms-dynamodb/values.yaml): the file that [step 5](#kubernetes-with-the-chart) shows whole. Save that text, without its indent, as `site.yaml`. Set your host, your issuer and your client id. Set `site:` in the site file to your installation name: with one site, the chart `session` looks for the keys under that name (`alias/session/<site>/root` and `/wrapping`). All settings are in [Settings of a site](site-settings.md), with a full [example](../examples/site.yaml). Then check the file with the program in the image:
 
 ```sh
 docker run --rm -v "$PWD:/site:ro" ghcr.io/truvity/session:X.Y.Z check --site /site/site.yaml
@@ -103,6 +107,8 @@ Result:
 site file ok
 ```
 
+Two settings need a test of the issuer first, on a site that uses groups: `session.refresh_every_route` (refresh the sign-in token when it ends, on every route with a session) and an exchange route (a route of mode `exchange`, which gives your app a token made for one API). [Test the issuer](site-settings.md#test-an-issuer-before-a-refresh-counts) before you switch either on.
+
 ### Register the client at the issuer
 
 Make a confidential client with these values:
@@ -112,12 +118,12 @@ Make a confidential client with these values:
 | Client id | `session-docs`, or the `client.id` of your site file |
 | Redirect URI | `https://docs.example.com/_session/callback` |
 | Post-logout redirect URI | `https://docs.example.com/`, or what `signin.post_logout_redirect` says |
-| Back-channel logout URI | `https://docs.example.com/_session/backchannel-logout` |
+| Back-channel logout URI | `https://docs.example.com/_session/backchannel-logout`: the issuer tells session here, not through the browser, that a person signed out |
 | Client authentication | Signed JWT, with the key set at `https://docs.example.com/_session/jwks` |
 
-The issuer must be able to read the key set address. An issuer that cannot read a key set by URL needs an [anchor key](key-rotation.md#the-flags) (`--anchor-client-assertion`).
+The issuer must be able to read the key set address. An issuer that cannot read a key set by URL needs an [anchor key](key-rotation.md#the-flags) (`--anchor-client-assertion`): one fixed key for the client assertion, which the issuer holds itself.
 
-session uses pushed authorization requests (PAR). For an issuer without them, set `par: unavailable` under `client` in the site file.
+session uses pushed authorization requests (PAR): it sends the sign-in request to the issuer itself, not through the browser. For an issuer without them, set `par: unavailable` under `client` in the site file.
 
 Result: the issuer knows the client. It cannot read the key set yet, and that is fine.
 
@@ -298,7 +304,7 @@ Keep the CronJob running every hour. Without new pairs, sign-in stops within two
 
 The proxy reaches the Service `session.session.svc`: port 8080 for the paths under `/_session/`, port 9001 for Envoy's check over gRPC. Route `/_session/` to session, and point the check of all other requests at it. Follow [Connect your proxy](proxies.md).
 
-> **Warning:** adding or replacing the check on a route that serves traffic can let requests reach the app **with no check** for up to about 60 seconds. Read [the closed order](proxies.md#changing-the-policy-of-a-live-route-leaves-it-unchecked-for-a-while) first.
+> **Warning:** adding or replacing the check on a route that serves traffic can let requests reach the app **with no check** for up to about 60 seconds. [Take the app offline first](proxies.md#changing-the-policy-of-a-live-route-leaves-it-unchecked-for-a-while).
 
 Result: a browser that opens `https://docs.example.com/` is sent to your issuer.
 
@@ -367,9 +373,11 @@ kubectl -n session create job --from=cronjob/session-mint mint-now
 
 ## Other choices
 
-### Without AWS: PostgreSQL
+<a id="without-aws-postgresql"></a>
 
-PostgreSQL holds the store, **not the keys**. You still need a root key: on AWS KMS, or in a key driver over a socket. [No driver safe for production is tested yet](choose-installation.md#not-supported-yet). A [self-hosted key service](../examples/kubernetes/README.md#a-key-service) is **not production ready**. The software key driver of the [trial](how-to/development.md#a-trial-with-the-software-key-driver) is for trials only.
+### PostgreSQL in place of DynamoDB
+
+PostgreSQL holds the store, **not the keys**. You still need a root key: on AWS KMS, or in a key driver over a socket. [No driver safe for production is tested yet](choose-installation.md#not-supported-yet). A [self-hosted key service](../examples/kubernetes/README.md#a-key-service), a service of your own that keeps the root, is **not production ready**. The software key driver of the [trial](how-to/development.md#a-trial-with-the-software-key-driver) is for trials only.
 
 `session-infra` can make the database with [CloudNativePG](https://cloudnative-pg.io). The difference from the AWS files:
 
@@ -471,11 +479,17 @@ Without the chart, keep this order: store and keys, `session mint` once, `sessio
 
 Several sites: [Sites](sites.md). One site without signing pairs stops the start of the whole installation. There is no rotation of signing keys to run by hand ([keys](key-rotation.md)). New data keys are made by hand only [when release notes or an alert ask for it](key-rotation.md#rotating-the-data-keys). To remove session: [Uninstall](how-to/uninstall.md).
 
+<a id="envoy"></a><a id="envoy-gateway"></a><a id="changing-the-policy-of-a-live-route-leaves-it-unchecked-for-a-while"></a><a id="nginx"></a><a id="a-developers-local-run"></a><a id="a-trial-with-the-software-key-driver"></a><a id="what-stays-after-an-uninstall"></a>
+
+## Related pages
+
+- [Connect your proxy](proxies.md): Envoy, Envoy Gateway, nginx, and the warning about a live route.
+- [Run session for development](how-to/development.md): a run on your computer, and a trial in a cluster.
+- [Uninstall](how-to/uninstall.md): `helm uninstall` leaves the table, the keys and the database.
+
 ## Monitoring
 
-[Monitoring](monitoring.md) says how to turn on the scrape and the alerts, and where to look by symptom. Each alert has a runbook, a page that says what to do.
-
-The commands on this page are for a release `session` in the namespace `session`. The chart names its objects after the release when the release name contains `session`, and `RELEASE-session` otherwise; `helm get notes RELEASE -n NAMESPACE` prints commands with the real names.
+[Monitoring](monitoring.md) says how to turn on the scrape and the alerts, and where to look by symptom. Each alert has a runbook, a page that says what to do. The alerts of released charts link to the entries below.
 
 ### SessionDown
 
@@ -566,34 +580,6 @@ Runbook: [SessionItemsSkipped](how-to/alerts/sessionitemsskipped.md).
 Warning. An installation has run for 3 days in a stage of a move of its key formats.
 
 Runbook: [SessionMoveUnfinished](how-to/alerts/sessionmoveunfinished.md).
-
-## Envoy
-
-The rules for Envoy are now in [Connect your proxy](proxies.md#envoy). The check timeout must be longer than session's store timeout plus its exchange timeout.
-
-## Envoy Gateway
-
-The Envoy Gateway objects are now in [Connect your proxy](proxies.md#envoy-gateway).
-
-### Changing the policy of a live route leaves it unchecked for a while
-
-A change of the check on a route that serves traffic can let requests through unchecked. Read [the whole warning and the closed order](proxies.md#changing-the-policy-of-a-live-route-leaves-it-unchecked-for-a-while).
-
-## nginx
-
-The nginx configuration is now in [Connect your proxy](proxies.md#nginx).
-
-## A developer's local run
-
-The run with the memory store is now in [Run session for development](how-to/development.md#a-developers-local-run).
-
-## A trial with the software key driver
-
-The trial in a cluster, for development only, is now in [Run session for development](how-to/development.md#a-trial-with-the-software-key-driver).
-
-## What stays after an uninstall
-
-`helm uninstall` leaves the table, the keys and the database. See [Uninstall](how-to/uninstall.md#what-stays-after-an-uninstall).
 
 ## Sources
 
