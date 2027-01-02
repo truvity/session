@@ -236,7 +236,8 @@ func TestASlowNATSHoldsABestEffortRecordNoLongerThanItsTime(t *testing.T) {
 		if err := a.Emit(t.Context(), core.Event{Kind: core.EventDenied, Site: "docs", Route: "app", Reason: "policy"}); err == nil {
 			t.Errorf("%s: the record is said to have arrived", when)
 		}
-		if took := time.Since(began); took < limit || took > time.Second {
+		// A millisecond less is right too: the time left goes to the driver in whole milliseconds, rounded down.
+		if took := time.Since(began); took < limit-time.Millisecond || took > time.Second {
 			t.Errorf("%s: the check was held for %v", when, took)
 		}
 	}
