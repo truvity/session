@@ -10,7 +10,7 @@ With an address, `session serve` and `session mint` send to it over OTLP (`http/
 | Metrics | `/metrics` of `serve` | `/metrics`, and to the collector |
 | Traces | none | none, until `OTEL_TRACES_EXPORTER=otlp` |
 
-The audit records are another thing and go another way: `--audit-*` ([install.md](install.md)).
+The audit records are another thing and go another way: `--audit-*` ([Install session on Kubernetes](install.md)).
 ## Settings
 
 The settings are the standard environment variables, and one flag.
@@ -59,7 +59,7 @@ telemetry:
 
 ### Metrics
 
-Every metric below is on `/metrics` and goes to the collector under the same name. `site` is the name of the site. Where the other labels are words of a closed list, each series is there from the start, at 0. No label holds a person, an address, a path, a key id or a free text. The alerts of the chart are in [install.md](install.md#monitoring).
+Every metric below is on `/metrics` and goes to the collector under the same name. `site` is the name of the site. Where the other labels are words of a closed list, each series is there from the start, at 0. No label holds a person, an address, a path, a key id or a free text. The alerts of the chart are in [Monitoring](monitoring.md).
 
 | Metric | Labels | What |
 | --- | --- | --- |
@@ -79,7 +79,7 @@ Every metric below is on `/metrics` and goes to the collector under the same nam
 | `session_logout_revocation_failed_total`, `session_logout_skipped_late_total`, `session_logout_iat_ahead_total` | `site` | Logouts |
 | `session_logout_unfinished_total` | `site` | Logouts that were given up before the sessions had ended: the issuer's and the person's own |
 | `session_site_up`, `session_move_unfinished` | `site`; none | 1 or 0 |
-| `session_items_skipped_total` | `site`, `kind` | Items of the store that a block left out ([key-rotation.md](key-rotation.md)) |
+| `session_items_skipped_total` | `site`, `kind` | Items of the store that a block left out ([Signing keys](key-rotation.md)) |
 | `session_site_inflight_refused_total`, `session_site_unavailable_total`, `session_no_site_total` | `site`; `site`; none | Requests refused before a check |
 
 The ends of a sign-in, `session_signins_total`:
@@ -97,7 +97,7 @@ A sign-in that a person leaves at the issuer has no end: `session_signins_starte
 **`gone` is a caller that went away before what session waited for had answered.** A few are normal: a person closes the page. It is a word of its own because a client can cause it at will, and it is neither a failure nor a refusal; what was already decided or answered keeps its own word. Two rises mean more:
 
 - `session_signins_total` with `gone` and `par` or `token`: the issuer is slower than people, or the proxy, wait.
-- `session_checks_total` with `gone`: the proxy's timeout for a check is shorter than session's own. A store or an issuer that hangs then shows here and not as `store` or `exchange`, and the alert of the chart does not count it. [install.md](install.md#envoy) says how long the timeout must be. A proxy that sends its deadline along, as Envoy does over gRPC, may show as `store` instead.
+- `session_checks_total` with `gone`: the proxy's timeout for a check is shorter than session's own. A store or an issuer that hangs then shows here and not as `store` or `exchange`, and the alert of the chart does not count it. [Envoy](proxies.md#envoy) says how long the timeout must be. A proxy that sends its deadline along, as Envoy does over gRPC, may show as `store` instead.
 
 `session_check_duration_buckets_total` is a counter with the bucket in a label, not a histogram, and has no sum: a check can hold one signature, and a sum read twice would tell its exact time. For a quantile:
 
@@ -160,7 +160,7 @@ Nothing waits for it and nothing fails:
 
 ## On AWS Lambda
 
-**Nothing is sent, also with an address.** Lambda freezes the process between two requests, so what waits to be sent is late or lost, and to send before each answer would make each request wait for the collector. session says once, in a WARN line at the start, that an address is set and not used. The log on stderr reaches CloudWatch as before ([lambda.md](lambda.md)).
+**Nothing is sent, also with an address.** Lambda freezes the process between two requests, so what waits to be sent is late or lost, and to send before each answer would make each request wait for the collector. session says once, in a WARN line at the start, that an address is set and not used. The log on stderr reaches CloudWatch as before ([session on AWS Lambda](lambda.md)).
 
 ## Debug pages
 

@@ -76,7 +76,7 @@ These are not tested with this flow.
 
 ## The app
 
-The app verifies `X-Session-Identity` as for a person ([apps.md](apps.md#the-identity-header)). Two claims matter here:
+The app verifies `X-Session-Identity` as for a person ([the identity header](apps.md#the-identity-header)). Two claims matter here:
 
 - `sub` and `groups` are who is asking and what they may do. A robot's `sub` names the workload.
 - `client_id` is the client the token was given to. It is there for a bearer caller and never for a browser. Use it for a record of which software called, or to treat an agent's request differently from the person's own.

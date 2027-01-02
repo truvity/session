@@ -1,6 +1,6 @@
 # One machine, no cluster
 
-For operators: session as a systemd service on one Linux machine, with PostgreSQL on the same machine and nginx or Envoy in front. The files are in [deploy/one-machine](../deploy/one-machine). What every installation needs, whatever its shape, is in [install.md](install.md); the other shapes are in [choose-installation.md](choose-installation.md).
+For operators: session as a systemd service on one Linux machine, with PostgreSQL on the same machine and nginx or Envoy in front. The files are in [deploy/one-machine](../deploy/one-machine). What every installation needs, whatever its shape, is in [Install session on Kubernetes](install.md); the other shapes are in [Choosing an installation](choose-installation.md).
 
 ```
 browser ── https ──> nginx or Envoy ──> your app
@@ -12,7 +12,7 @@ browser ── https ──> nginx or Envoy ──> your app
 
 ## Choose the root first
 
-session signs with daily key pairs that are wrapped under one **root key** ([key-rotation.md](key-rotation.md)). Where that key lives is the one thing this shape cannot settle on the machine alone yet.
+session signs with daily key pairs that are wrapped under one **root key** ([Signing keys](key-rotation.md)). Where that key lives is the one thing this shape cannot settle on the machine alone yet.
 
 | Root | Flags | For production | What it needs |
 | --- | --- | --- | --- |
@@ -30,8 +30,8 @@ The rest of this guide is the AWS KMS root, but for [the self-hosted key service
 - A Linux machine with systemd and PostgreSQL. The unit files are written for systemd 250 or newer.
 - For the [key service form](#the-root-at-a-self-hosted-key-service), read that section in place of the AWS KMS line below. It needs a release **after 0.14.1**: the archives up to 0.14.1 lack the files of `key-service/`, and `session mint` of those releases does not wait for the socket of its driver.
 - **The one-machine archive of a [release](https://github.com/truvity/session/releases)**, `session-one-machine_<version>_linux_<arch>.tar.gz`: the binary and the files below. Install the binary as `/usr/local/bin/session`, owned by root, mode 0755. The archives up to 0.12.0 lack one file, [sysusers.conf](../deploy/one-machine/sysusers.conf): take it from the repository. Check the archive first: `sha256sum -c --ignore-missing SHA256SUMS`.
-- An issuer with a confidential client for session, `private_key_jwt`, PKCE S256 and pushed authorization requests ([install.md](install.md#register-the-client-at-the-issuer)). An issuer without pushed authorization requests needs `client.par: unavailable` in the site file.
-- In AWS KMS, the root under `alias/session/<site>/root` (with `--installation NAME`, `alias/session/NAME/root`), and two identities: one that may only make pairs under it (`mint`), one that may only open them (`serve`). The files as shipped hold an access key for each (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`), which belongs to an IAM user. The key spec, the calls and the encryption context are in [key-rotation.md](key-rotation.md#what-the-deployment-provides).
+- An issuer with a confidential client for session, `private_key_jwt`, PKCE S256 and pushed authorization requests ([Register the client](install.md#register-the-client-at-the-issuer)). An issuer without pushed authorization requests needs `client.par: unavailable` in the site file.
+- In AWS KMS, the root under `alias/session/<site>/root` (with `--installation NAME`, `alias/session/NAME/root`), and two identities: one that may only make pairs under it (`mint`), one that may only open them (`serve`). The files as shipped hold an access key for each (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`), which belongs to an IAM user. The key spec, the calls and the encryption context are in [what the deployment provides](key-rotation.md#what-the-deployment-provides).
 - A TLS certificate for the site, and a place for the audit records.
 
 ## The files
@@ -117,7 +117,7 @@ session does not store its security-audit records. `serve` sends each one to a t
 
 Watch `session_audit_dropped_total` on `http://127.0.0.1:9090/metrics`, and after the first start sign in once and see the record arrive at the writer. A later record that gets through carries the number lost since the process started; a restart forgets it.
 
-To send the metrics and the log to an OpenTelemetry collector, put its `OTEL_*` variables into `/etc/session/common.env` ([telemetry.md](telemetry.md)). A collector on the same machine may be `http://127.0.0.1:4318`.
+To send the metrics and the log to an OpenTelemetry collector, put its `OTEL_*` variables into `/etc/session/common.env` ([Telemetry](telemetry.md)). A collector on the same machine may be `http://127.0.0.1:4318`.
 
 ## Start: mint first
 
@@ -142,14 +142,14 @@ sh -c 'set -a; . /etc/session/common.env; . /etc/session/serve.env; set +a; set 
   exec runuser -u session -- /usr/local/bin/session ring show $SESSION_FLAGS $SESSION_SERVE_FLAGS'
 ```
 
-`session data-keys rotate` makes new data keys, after an update whose release notes ask for it: install the new binary, restart `session.service`, then run the command once. It locks its memory as `serve` does, so run it with `systemd-run`, as in [key-rotation.md](key-rotation.md#rotating-the-data-keys), and not with `runuser`.
+`session data-keys rotate` makes new data keys, after an update whose release notes ask for it: install the new binary, restart `session.service`, then run the command once. It locks its memory as `serve` does, so run it with `systemd-run`, as in [Rotating the data keys](key-rotation.md#rotating-the-data-keys), and not with `runuser`.
 
 ## In front: nginx or Envoy
 
 session is not a reverse proxy. The proxy ends TLS, sends `/_session/` to session, asks it before every other request, and only then calls your app. Keep the listeners of session and of the app on the loopback. Every local user of the machine can reach the loopback, so give no account on it to anyone who must not reach the app unchecked.
 
-- **nginx**: copy [examples/nginx/nginx.conf](../examples/nginx/nginx.conf) whole. Fill in `SESSION_CHECK_PORT=9002`, `SESSION_SIGNIN_PORT=8080` and your app's `SITE_PORT`; make the server listen on your public address with `ssl` and your certificate. Read [install.md](install.md#nginx).
-- **Envoy**: [examples/envoy/envoy.yaml](../examples/envoy/envoy.yaml), with session's gRPC check at `127.0.0.1:9001` and the sign-in paths at `127.0.0.1:8080`. Read [install.md](install.md#envoy). Remove `--check-nginx` from `serve.env`.
+- **nginx**: copy [examples/nginx/nginx.conf](../examples/nginx/nginx.conf) whole. Fill in `SESSION_CHECK_PORT=9002`, `SESSION_SIGNIN_PORT=8080` and your app's `SITE_PORT`; make the server listen on your public address with `ssl` and your certificate. Read [nginx](proxies.md#nginx).
+- **Envoy**: [examples/envoy/envoy.yaml](../examples/envoy/envoy.yaml), with session's gRPC check at `127.0.0.1:9001` and the sign-in paths at `127.0.0.1:8080`. Read [Envoy](proxies.md#envoy). Remove `--check-nginx` from `serve.env`.
 
 With nginx, set `--check-grpc=` in `serve.env` in place of `--check-grpc 127.0.0.1:9001`.
 
@@ -163,12 +163,12 @@ With the AWS KMS root, a disk, a backup or a snapshot of the machine holds:
 
 - the two AWS identities in `serve.env` and `mint.env`. The root key itself never leaves KMS;
 - the database, with the sessions and the wrapped signing pairs;
-- the **wrapping key**, a file in `/var/lib/session/keys`, which opens what the database seals. To keep no key on the disk, make an `ECC_NIST_P384` key agreement key under `alias/session/<site>/wrapping` (with `--installation NAME`, `alias/session/NAME/wrapping`), add `--key wrapping=awskms` to `SESSION_SERVE_FLAGS`, and give `serve`'s identity the calls of [key-rotation.md](key-rotation.md#what-the-deployment-provides).
+- the **wrapping key**, a file in `/var/lib/session/keys`, which opens what the database seals. To keep no key on the disk, make an `ECC_NIST_P384` key agreement key under `alias/session/<site>/wrapping` (with `--installation NAME`, `alias/session/NAME/wrapping`), add `--key wrapping=awskms` to `SESSION_SERVE_FLAGS`, and give `serve`'s identity the calls of [what the deployment provides](key-rotation.md#what-the-deployment-provides).
 
 **Until you revoke the two AWS identities, the thief can unwrap the signing pairs** in the copy, and sign as your site. A pair that was unwrapped stays usable as long as your key set publishes it, so all of these steps are needed, in this order:
 
 1. Deactivate both identities at AWS, make new ones and put them in `serve.env` and `mint.env`.
-2. Revoke **every** kid that `ring show` lists, the ones not yet active too, then mint ([key-rotation.md](key-rotation.md#a-compromise)). For each kid:
+2. Revoke **every** kid that `ring show` lists, the ones not yet active too, then mint ([A compromise](key-rotation.md#a-compromise)). For each kid:
 
     ```
     sh -c 'set -a; . /etc/session/common.env; . /etc/session/serve.env; set +a; set -f
@@ -346,7 +346,7 @@ When the service is back, the drivers listen within 10 seconds and `serve` answe
 
 ### An outage while it runs
 
-What is open in memory stays for up to 15 minutes. A sign-in that needs a key that is not in memory answers 503 at once. For 15 minutes after a start of `serve` there is none, but only after a start without the warning `a data key of a sign-in is not opened at the start`, not across a new UTC day or month, and never on a site with an anchor key ([the exceptions](key-rotation.md#when-the-key-store-is-not-available)). Within 15 minutes signed-in people get 503 too ([key-rotation.md](key-rotation.md#when-the-key-store-is-not-available)). Everything recovers by itself when the service is back, and nothing has to be restarted. The log and the counters say `key_store`. A `mint` that fails is in a restart loop, not in the state `failed`: watch the age of the last successful mint, not only failed units.
+What is open in memory stays for up to 15 minutes. A sign-in that needs a key that is not in memory answers 503 at once. For 15 minutes after a start of `serve` there is none, but only after a start without the warning `a data key of a sign-in is not opened at the start`, not across a new UTC day or month, and never on a site with an anchor key ([the exceptions](key-rotation.md#when-the-key-store-is-not-available)). Within 15 minutes signed-in people get 503 too ([when the key store is not available](key-rotation.md#when-the-key-store-is-not-available)). Everything recovers by itself when the service is back, and nothing has to be restarted. The log and the counters say `key_store`. A `mint` that fails is in a restart loop, not in the state `failed`: watch the age of the last successful mint, not only failed units.
 
 ### A thief of the disk, while the token is a plain file
 

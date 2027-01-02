@@ -25,7 +25,7 @@ The report is the contract of the migration. A field that session [refuses](#wha
 ## The order of the move
 
 1. **Run the generator and read `report.md`.** Decide each "refused", "not carried" and "open" line before anything else. Check `site.yaml`: the routes, the `deny_redirect` matchers, the audience of a bearer route.
-2. **Install session for the site.** Start it with the site file (see [the README](../README.md) and [examples/site.yaml](../examples/site.yaml)). It needs the keys of [docs/key-rotation.md](key-rotation.md). The issuer's `typ` for access tokens (`bearer.typ`) and its PAR support (`client.par`) are things Envoy Gateway never asked, and the generator cannot read from the policy: the report says which to check.
+2. **Install session for the site.** Start it with the site file (see [the README](../README.md) and [examples/site.yaml](../examples/site.yaml)). It needs the keys of [Signing keys](key-rotation.md). The issuer's `typ` for access tokens (`bearer.typ`) and its PAR support (`client.par`) are things Envoy Gateway never asked, and the generator cannot read from the policy: the report says which to check.
 3. **Register the client again** at each issuer, from `client-registration.txt`. The client signs in with a key of session's, not a secret. The simplest road is a new client beside the old one, and the new client's id as `--client-id` (and `client.id` in the site file). Nothing changes for the people on the old filter.
 4. **Change the apps**: a sign-out link becomes a `POST` to `/_session/logout`, or a link to the sign-out page `/_session/signout`; a front-end sends `X-Requested-With: XMLHttpRequest` on every state-changing request, or its route sets `csrf: same-origin` ([State-changing requests](#state-changing-requests)); an app that read the sign-in token moves to an exchange route or to the signed identity header `X-Session-Identity` (below). An app that reads a header the policy made from a claim (`claimToHeaders`) gets it no longer.
 5. **Apply `session-routes.yaml`, prove the sign-in, and switch the policy**: replace the `SecurityPolicy` with `extauth-securitypolicy.yaml` (`kubectl replace`, not a merge into the old object, or `oidc` stays). The policy is attached to what the old one was. [Proving it, and going back](#proving-it-and-going-back) says what can be seen before the switch and what cannot.
@@ -35,7 +35,7 @@ The report is the contract of the migration. A field that session [refuses](#wha
 
 **The two policies cannot both run on one target.** Envoy Gateway accepts one `SecurityPolicy` for a target, the oldest, and marks a later one `Conflicted`. So a check policy that is applied as a second object beside the `oidc` policy does nothing while the old one is there, and a sign-in on the site's pages is still Envoy Gateway's. A policy on one rule of a route (`sectionName`) is a different target from the whole route and wins over it for that rule: a check policy on a rule, beside an `oidc` policy on the whole route, is the switch.
 
-**A switch on a route that is serving traffic is not atomic.** For up to about a minute on each gateway pod, requests on connections that were already open can reach the app with no check. [install.md](install.md#changing-the-policy-of-a-live-route-leaves-it-unchecked-for-a-while) says why, and the order that closes it. It applies to the switch below and to a rollback.
+**A switch on a route that is serving traffic is not atomic.** For up to about a minute on each gateway pod, requests on connections that were already open can reach the app with no check. [Connect your proxy](proxies.md#changing-the-policy-of-a-live-route-leaves-it-unchecked-for-a-while) says why, and how to switch with the app offline. It applies to the switch below and to a rollback.
 
 What can be seen before the switch, on the site's own host, is session's own part. `/_session/` has a route of its own with no policy, so `https://<host>/_session/login` signs a person in and `https://<host>/_session/whoami` then shows who it is. That proves the client at the issuer, the callback, the store and the keys. It does not prove the check in front of the app. For that there are two ways:
 
@@ -155,7 +155,7 @@ An earlier version of the generator wrote a login client for such a provider. Th
 | `targetRefs`, `targetRef`, `targetSelectors`, `mergeType` | kept as written in the new policy |
 | `cors` | kept as written |
 | `extAuth` (an existing one) | not carried: the new policy has session's |
-| `authorization` | not carried: its rules read the jwt filter's claims; say the same in session's route table and policy bundle ([docs/policy.md](policy.md)) |
+| `authorization` | not carried: its rules read the jwt filter's claims; say the same in session's route table and policy bundle ([Route policy](policy.md)) |
 | `csrf` | not carried: session has its own rule. A route whose upstream serves its own forms, which cannot send `X-Requested-With`, may set the route key `csrf: same-origin` in the site file; the generator never writes it |
 | `basicAuth`, `apiKeyAuth` | not carried: session offers one front door |
 | anything else | named in the report, not carried, never guessed |

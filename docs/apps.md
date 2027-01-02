@@ -1,6 +1,6 @@
 # For an app behind session
 
-What an app gets from session, what its front end calls, and how its back end verifies who is asking. Operators: [install.md](install.md).
+What an app gets from session, what its front end calls, and how its back end verifies who is asking. Operators: [Install session on Kubernetes](install.md).
 
 The app holds no token and no session. The proxy asks session about every request, and session answers for the browser's cookie.
 

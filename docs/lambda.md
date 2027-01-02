@@ -202,13 +202,13 @@ The authorizer also opens the day's signing pair at its cold start, so that the 
 
 ## What a deployment still has to supply
 
-- **The stages of the move**, when the installation holds data of an earlier release ([key-rotation.md](key-rotation.md#moving-to-proven-wraps-and-entries)): `--wraps` and `--entries` go into `SESSION_FLAGS` of both functions and into the flags of `mint`. The authorizer's role writes to the store as `serve`'s does, under `<site>/seal-wrapped/` and `<site>/token-ring-wrapped/`.
-- **`session mint` on a schedule.** The signing keys are made by `session mint` ([key-rotation.md](key-rotation.md)). It is a command that runs once and ends, not a Lambda handler, and no zip here runs it: run the binary on a scheduler of your own, with its own role.
+- **The stages of the move**, when the installation holds data of an earlier release ([moving to proven wraps and entries](key-rotation.md#moving-to-proven-wraps-and-entries)): `--wraps` and `--entries` go into `SESSION_FLAGS` of both functions and into the flags of `mint`. The authorizer's role writes to the store as `serve`'s does, under `<site>/seal-wrapped/` and `<site>/token-ring-wrapped/`.
+- **`session mint` on a schedule.** The signing keys are made by `session mint` ([Signing keys](key-rotation.md)). It is a command that runs once and ends, not a Lambda handler, and no zip here runs it: run the binary on a scheduler of your own, with its own role.
 - **The table, the keys, the queue, the roles and the API.** There is no CloudFormation or other template here; [the roles' rights](#the-roles) are above.
 - **The sign-in function between invocations.** Lambda freezes an execution environment, so the timers of `session serve` (the policy refresh and the rings' reconcile, every 60 seconds) run only while a request is served. The authorizer runs no reconcile. How a ring behaves in a function with no timer has not been tested.
 - **The data keys at a cold start of the sign-in function.** It is `session serve`, so it opens the data keys that a sign-in uses before it listens, at most 5 seconds and best effort. A slow cold start can so pass Lambda's 10 s limit of the init phase, and Lambda then starts the init again inside the invocation. Not measured on AWS Lambda.
 - **A key store that is not available at a cold start.** The functions do not wait for it: a site whose load needs it is not served, a start with no site to serve fails, and Lambda starts the function again. Elsewhere `session serve` waits up to 2 minutes.
-- **Monitoring.** On Lambda session sends no telemetry, also when the address of a collector is set, and says so once at its start; nothing scrapes `/metrics` there ([telemetry.md](telemetry.md#on-aws-lambda)). What is left is the log in CloudWatch and AWS's own metrics of the functions, the table, the keys and the queue.
+- **Monitoring.** On Lambda session sends no telemetry, also when the address of a collector is set, and says so once at its start; nothing scrapes `/metrics` there ([telemetry on AWS Lambda](telemetry.md#on-aws-lambda)). What is left is the log in CloudWatch and AWS's own metrics of the functions, the table, the keys and the queue.
 
 ## The test
 
