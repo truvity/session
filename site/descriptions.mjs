@@ -1,7 +1,10 @@
 // What a search engine shows under a page's title, by the page's path in docs/ ("changelog.md" for CHANGELOG.md). A page that is
 // not here gets its first sentences.
 export default {
-  'README.md': 'session signs people in to the websites behind your gateway, at the OpenID Connect issuer you already have, and keeps their tokens on the server.',
+  'README.md': 'session signs people in to the websites behind your gateway, at the OpenID Connect issuer you already have, and keeps their access and refresh tokens on the server.',
+  'how-to/development.md': 'Run session for development, with the sign-in stack, a run on your computer or a trial in a cluster.',
+  'examples.md': 'What goes in and what comes out of session, with made-up data, from a policy to a site file, a yes or no, an identity header and an audit record.',
+  'how-it-works.md': 'A request, the sign-in and the sign-out of session, where keys and tokens live, and what happens when a part is down.',
   'when-to-take-something-else.md': 'For whom session is the wrong choice, what to take instead, and what session costs.',
   'choose-installation.md': 'Which store, root key and place to take for session, what each needs, how far it is tested, and what to do when the store is lost.',
   'install.md': 'Install session on Kubernetes in seven steps, with the Helm charts, a complete settings file, the first start and the alerts.',
