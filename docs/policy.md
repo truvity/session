@@ -49,7 +49,7 @@ policy:
 
 ## Loading
 
-session's loader (`internal/policy`) keeps the set: it reads the document through the source port, reads it with atoom's `ParseBundle`, compiles it with atoom's `Compile` and decides with the set's `Decide`. The loading rules that are not about the signature stand:
+session's loader (`internal/policy`) keeps the set: it reads the document through the source port, reads it with atoom's `ParseBundle`, compiles it with atoom's `Compile` and decides with the set's `Decide`. The loading rules:
 
 - the document is validated against its schema in strict mode, every policy checked against it;
 - the set is compiled once and swapped in atomically; a reload that fails keeps the last good set, and is logged; a cold start without a valid set refuses the site (503 `site_unavailable`);
