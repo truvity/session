@@ -52,10 +52,19 @@ export function checkAddresses({ dist, list, forwards = {}, exceptions = {} }) {
   }
 }
 
-if (isMain(import.meta)) {
-  const { siteDir, project, dist } = await context();
-  const list = JSON.parse(readFileSync(join(siteDir, 'addresses.json'), 'utf8'));
+// The check of one site: project.addresses names its list, from the site's folder. A site that replaces no older one names none;
+// a list that is named and not there is a failure.
+export function checkSite({ siteDir, project, dist }) {
+  if (!project.addresses) return { errors: [], summary: 'project.mjs names no list of old addresses, nothing to check' };
+  const file = join(siteDir, project.addresses);
+  if (!existsSync(file)) return { errors: [`project.mjs names ${project.addresses}, which does not exist`], summary: '' };
+  const list = JSON.parse(readFileSync(file, 'utf8'));
   const errors = checkAddresses({ dist, list, forwards: project.forwards, exceptions: project.addressExceptions });
   const ids = Object.values(list).reduce((n, v) => n + v.length, 0);
-  report('addresses', errors, `${Object.keys(list).length} pages and ${ids} ids are all there`);
+  return { errors, summary: `${Object.keys(list).length} pages and ${ids} ids are all there` };
+}
+
+if (isMain(import.meta)) {
+  const { errors, summary } = checkSite(await context());
+  report('addresses', errors, summary);
 }

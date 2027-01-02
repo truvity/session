@@ -27,6 +27,10 @@ function colourSheet(project) {
     const colours = id === project.name ? project.colours : sister.colours;
     if (colours) pair(`--fam-${id}`, colours, id === 'quota' ? 'side' : 'accent');
   }
+  // The fill of a neighbouring project in a drawing (tokens.css, --dg-neighbour): quota's, unless project.mjs names another.
+  const neighbour = family[project.neighbour ?? 'quota'].colours;
+  pair('--fam-neighbour', neighbour, 'side');
+  pair('--fam-neighbour-text', neighbour, 'onSide');
   return `:root {\n${lines.join('\n')}\n}\n`;
 }
 

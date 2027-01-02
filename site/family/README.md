@@ -9,8 +9,8 @@ copied; nothing here names a project, a path or a number of one.
    `site/astro.config.mjs` and `site/src/content.config.ts`.
 2. Write `site/project.mjs` (below) and your own front page, `site/src/pages/index.astro`.
 3. Keep `docs/` plain GitHub Markdown, with a menu in `docs/.nav.yaml`: every page has a line there or stands in `docs.leftOut`.
-4. Before you replace an old site, build it once and keep its addresses:
-   `node family/scripts/list-addresses.mjs <old built site> > addresses.json`.
+4. If you replace an old site, build it once, keep its addresses with
+   `node family/scripts/list-addresses.mjs <old built site> > addresses.json`, and name the file in `project.mjs`.
 
 ## project.mjs
 
@@ -25,7 +25,9 @@ copied; nothing here names a project, a path or a number of one.
 | `docs.release` | The pattern of a release's heading, if yours differs from `## v1.2.3` or `## v1.2.3 - 2027-01-02`. |
 | `docs.drawings` | The folder of `docs/` whose SVG files go into the page itself. Defaults to `images`. |
 | `forwards` | Old address to new address. The old one keeps working, with its `#fragment`. |
+| `addresses` | The list of the old site's addresses, from `site/`. Not named: nothing is checked. |
 | `addressExceptions` | `"page#old-id": "page#new-id"`, each one by name. |
+| `neighbour` | Below. |
 
 ## Drawings
 
@@ -36,12 +38,14 @@ its place on a narrow screen. The words in `[]` are required: they are what a re
   `data-standalone` is not well-formed XML, and the file then shows nothing as a picture on GitHub.
 - The build fails on a file that is not well-formed XML, on a selector in another `<style>` that does not begin with the id of the
   root, on `script`, `foreignObject`, an event attribute or an address on another host, and on an id that a page has twice.
-- The colours in the page are the properties `--dg-*`.
+- The colours in the page are the properties `--dg-*` of `styles/tokens.css`. `neighbour: 'audit'` in `project.mjs` names the
+  project whose colour fills a neighbour's part (quota's without it).
 
 ## The build
 
 `npm ci --ignore-scripts`, then `npm run build`: `prepare.mjs` (docs to pages, menu, newest release), `astro build`, `postbuild.mjs`
 (forward pages, `sitemap.xml`), `check-dist.mjs` (links, fragments, other hosts, titles, descriptions, social tags, sitemap) and
-`check-addresses.mjs` (nothing of `addresses.json` is gone). `npm test` runs the tests of these scripts.
+`check-addresses.mjs` (nothing of `addresses.json` is gone). `npm test` runs the tests of these scripts
+(by hand: `node --test 'family/scripts/*.test.mjs'`).
 
 The packages that the scripts of this folder need are `yaml`, `parse5`, `saxes`, `github-slugger` and `mermaid`.

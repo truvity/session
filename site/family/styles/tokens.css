@@ -44,6 +44,25 @@
   --ui-width-text: 62ch;
   --ui-size-target: 44px;
   --ui-size-focus: 2px;
+
+  /* The drawings of docs/images/ inside a page (scripts/lib/svg.mjs). "strong" is a part of this project. */
+  --dg-page: var(--ui-color-canvas);
+  --dg-text: var(--ui-color-text);
+  --dg-line: var(--dg-text);
+  --dg-box: var(--dg-page);
+  --dg-box-line: var(--dg-text);
+  --dg-planned-line: var(--dg-text);
+  --dg-strong: var(--ui-color-side);
+  --dg-strong-text: var(--ui-color-on-side);
+  --dg-neighbour: var(--fam-neighbour);
+  --dg-neighbour-text: var(--fam-neighbour-text);
+  /* a driver of atoom */
+  --dg-driver: light-dark(#cdebd9, #1f4d3a);
+  --dg-driver-text: var(--dg-text);
+  /* the circle of a step's number, the number, and the circle's ring */
+  --dg-step: var(--dg-text);
+  --dg-step-text: var(--dg-page);
+  --dg-step-ring: var(--dg-page);
 }
 :root[data-theme='light'] { color-scheme: light; }
 :root[data-theme='dark'] { color-scheme: dark; }
