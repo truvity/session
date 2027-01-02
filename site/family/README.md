@@ -88,4 +88,10 @@ its place on a narrow screen. The words in `[]` are required: they are what a re
 - `node family/scripts/social.mjs`: the picture of a shared link. `check-dist.mjs` fails when it is missing.
 - `node family/scripts/shots.mjs [--out DIR] [PATH ...]`: pictures, wide and phone, light and dark.
 
-The packages that this folder needs are those of `package.json`.
+The packages that this folder needs are those of `package.json`. Its `overrides` give svgo `css-select` 7.0.0 and `css-what`
+8.1.0, because svgo's own pins bring known faults (css-what: GHSA-2xp8-p559-r942, GHSA-4x64-245j-54h4, GHSA-9j36-46c5-8qff;
+domutils under css-select: GHSA-42h4-gpjh-8xhf, GHSA-5pwf-qwq7-cwxj, GHSA-67qx-9g9r-35qr, GHSA-f3vc-4w2g-4762,
+GHSA-pvqx-4ghw-x6gp, GHSA-qx47-vpjg-465w; osv-scanner, January 2027). Drop them when `osv-scanner` is clean without them.
+
+The build writes `assets/third-party.txt`, the licences of what the site sends to a browser (`licences.mjs`), and the footer
+links it. A package with no licence file stops the build. Mermaid's ELK layout is left out (`elk-absent.mjs`).
