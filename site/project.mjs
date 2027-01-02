@@ -27,5 +27,9 @@ export default {
 
   // The addresses of the site before this one (family/scripts/check-addresses.mjs), and those kept under another name.
   addresses: 'addresses.json',
-  addressExceptions: { 'how-to/trial/#before-you-start_1': 'how-to/trial/#before-you-start-1' },
+  addressExceptions: {
+    'how-to/trial/#before-you-start_1': 'how-to/trial/#before-you-start-1',
+    // The page has a new title (how-to/development.md), and the title's id with it.
+    'how-to/trial/#try-session-without-a-cloud-key': 'how-to/development/#run-session-for-development',
+  },
 };

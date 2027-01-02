@@ -52,6 +52,14 @@ test('broken links and fragments fail', () => {
   assert.match(errors, /'..\/#gone' has no such #fragment/);
 });
 
+test('a link is our own only when origin and base match: a sister site of the same host is another site', () => {
+  const link = (href) => errorsOf({ 'install/index.html': page(`<h2 id="how">x</h2><a href="${href}">x</a>`) });
+  assert.equal(link('https://acme.example/sister/'), '');
+  assert.equal(link('https://acme.example/thing-two/#x'), '');
+  assert.match(link('https://acme.example/thing/gone/'), /leads to nothing/);
+  assert.match(link('/sister/'), /leads to nothing/);
+});
+
 test('loading from another host fails', () => {
   const body = '<img src="https://e.example/a.png"><div style="background:url(//e.example/b.png)"></div><h2 id="how">x</h2>';
   const errors = errorsOf({
@@ -99,5 +107,5 @@ test('a lost page or id fails, unless it is a named exception', () => {
   assert.deepEqual(checkAddresses({ dist, list: listAddresses(dist) }), []);
   assert.equal(checkAddresses({ dist, list: { 'gone/': [], 'install/': ['how_1'] } }).length, 2);
   assert.deepEqual(checkAddresses({ dist, list: { 'install/': ['how_1'] }, exceptions: { 'install/#how_1': 'install/#how' } }), []);
-  assert.match(checkAddresses({ dist, list: {}, exceptions: { 'a/#b': 'a/#c' } })[0], /not needed/);
+  assert.match(checkAddresses({ dist, list: {}, exceptions: { 'a/#b': 'a/#c' } })[0], /names no address/);
 });
