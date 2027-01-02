@@ -1,10 +1,10 @@
-// The checks of a built site, against made-up builds: node --test family/scripts/
+// The checks of a built site, against made-up builds: node --test 'family/scripts/*.test.mjs'
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
-import { checkAddresses } from './check-addresses.mjs';
+import { checkAddresses, checkSite } from './check-addresses.mjs';
 import { checkDist } from './check-dist.mjs';
 import { listAddresses } from './list-addresses.mjs';
 import { postbuild } from './postbuild.mjs';
@@ -81,6 +81,16 @@ test('a forward keeps the fragment, works without script and passes', () => {
   const forwards = { '/old/': '/install/' };
   assert.deepEqual(checkAddresses({ dist, list: { 'old/': ['how'] }, forwards }), []);
   assert.match(checkAddresses({ dist, list: { 'old/': ['why'] }, forwards })[0], /'old\/#why' is gone/);
+});
+
+test('a site with no list of old addresses has nothing to check; a named list that is missing fails', () => {
+  const dist = build();
+  const none = checkSite({ siteDir: dist, project: {}, dist });
+  assert.deepEqual(none.errors, []);
+  assert.match(none.summary, /nothing to check/);
+  assert.match(checkSite({ siteDir: dist, project: { addresses: 'old.json' }, dist }).errors[0], /old.json, which does not exist/);
+  writeFileSync(join(dist, 'old.json'), '{"install/":["how"]}');
+  assert.deepEqual(checkSite({ siteDir: dist, project: { addresses: 'old.json' }, dist }).errors, []);
 });
 
 test('a lost page or id fails, unless it is a named exception', () => {

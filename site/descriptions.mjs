@@ -6,7 +6,6 @@ export default {
   'choose-installation.md': 'Which store, root key and place to take for session, what each needs, how far it is tested, and what to do when the store is lost.',
   'install.md': 'Install session on Kubernetes in seven steps, with the Helm charts, a complete settings file, the first start and the alerts.',
   'proxies.md': 'Connect Envoy, Envoy Gateway or nginx to session, what does not work, and how to change the check of a live route.',
-  'how-to/trial.md': 'Try session without a cloud key, with the sign-in stack, a run on your computer or a trial in a cluster.',
   'how-to/move-to-the-chart.md': 'Move an installation that runs from your own manifests to the Helm chart, side by side, without signing people out, and go back.',
   'how-to/small-service.md': 'Put sign-in at your provider in front of a small internal service, with the site file, the code that reads the identity header and how fast access ends.',
   'how-to/uninstall.md': 'Remove session, what stays after an uninstall, and how to remove the data and keys for good.',

@@ -25,6 +25,7 @@ export default {
   // Old address -> new address. A forward page keeps the #fragment.
   forwards: { '/how-to/trial/': '/how-to/development/' },
 
-  // Addresses of addresses.json that are kept under another name.
+  // The addresses of the site before this one (family/scripts/check-addresses.mjs), and those kept under another name.
+  addresses: 'addresses.json',
   addressExceptions: { 'how-to/trial/#before-you-start_1': 'how-to/trial/#before-you-start-1' },
 };

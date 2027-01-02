@@ -1,4 +1,4 @@
-// One test for each rule of prepare.mjs, with made-up pages: node --test family/scripts/
+// One test for each rule of prepare.mjs, with made-up pages: node --test 'family/scripts/*.test.mjs'
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -238,6 +238,12 @@ test('a release heading with a date, below "Unreleased", which stays on the page
   const { page, site } = run({ 'CHANGELOG.md': '# Changelog\n\nWhat changed.\n\n## Unreleased\n\n- Soon.\n\n## v0.36.0 - 2027-01-02\n\n## v0.35.0\n' });
   assert.deepEqual([site.version, site.date], ['0.36.0', '2027-01-02']);
   assert.match(page('changelog.md'), /## Unreleased/);
+});
+
+test('a release heading without a date, and with one', () => {
+  const read = (heading) => run({ 'CHANGELOG.md': `# Changelog\n\nWhat changed.\n\n${heading}\n\n- A thing.\n` }).site;
+  assert.deepEqual([read('## v0.9.0').version, read('## v0.9.0').date], ['0.9.0', null]);
+  assert.deepEqual([read('## v0.9.0 - 2027-01-02').version, read('## v0.9.0 - 2027-01-02').date], ['0.9.0', '2027-01-02']);
 });
 
 test('the pattern of a release heading is the project\'s', () => {
