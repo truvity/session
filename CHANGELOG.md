@@ -5,7 +5,7 @@ What changed in session, newest first. What is built and what is not is in the
 
 ## Unreleased
 
-- The website is built with Astro Starlight (`site/`) in place of MkDocs, from the same Markdown of `docs/`. Its addresses stay, but for the trial page, which forwards to the development page. Building it needs Node (in `devbox.json`). Not breaking: nothing of session itself changes.
+- For contributors: the website is now built from `docs/` with Astro Starlight (`site/`), and needs Node (in `devbox.json`). Not breaking: nothing of session itself changes.
 
 ## v0.17.2
 
