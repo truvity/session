@@ -3,7 +3,7 @@
 // themselves (ALWAYS). A package with no licence text stops the build.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const FILE = 'assets/third-party.txt';
@@ -15,7 +15,16 @@ const LICENCE = /^(licen[cs]e|copying|notice)([-.].*)?$/i;
 
 const packageOf = (id) => /^\0?(.*\/node_modules\/(?:@[^/]+\/)?[^/?]+)/.exec(id)?.[1];
 
-export function licenceText(dirs, root) {
+// Where a package is, looked for as Node looks: in node_modules here and above.
+function find(name, from) {
+  for (let at = from; ; at = dirname(at)) {
+    const found = join(at, 'node_modules', name);
+    if (existsSync(found)) return found;
+    if (at === dirname(at)) return undefined;
+  }
+}
+
+export function licenceText(dirs) {
   const parts = new Map();
   const missing = [];
   for (const dir of dirs) {
@@ -26,8 +35,8 @@ export function licenceText(dirs, root) {
         .filter((f) => LICENCE.test(f.name))
         .flatMap((f) => (f.isDirectory() ? readdirSync(join(d, f.name)).map((n) => join(d, f.name, n)) : [join(d, f.name)]));
     let files = filesOf(dir);
-    const other = SAME_AS[about.name] && join(root, 'node_modules', SAME_AS[about.name]);
-    if (!files.length && other && existsSync(other)) files = filesOf(other);
+    const other = SAME_AS[about.name] && find(SAME_AS[about.name], dir);
+    if (!files.length && other) files = filesOf(other);
     if (!files.length) {
       missing.push(`${about.name} ${about.version} (${about.license ?? 'no licence named'})`);
       continue;
@@ -69,11 +78,11 @@ export function licences(root) {
       'astro:config:setup': ({ updateConfig }) => updateConfig({ vite: { plugins: [collect] } }),
       'astro:build:done': async ({ dir }) => {
         for (const name of ALWAYS) {
-          const at = join(rootDir, 'node_modules', name);
-          if (existsSync(at)) dirs.add(at);
+          const at = find(name, rootDir);
+          if (at) dirs.add(at);
         }
         await mkdir(new URL('assets/', dir), { recursive: true });
-        await writeFile(new URL(FILE, dir), licenceText(dirs, rootDir));
+        await writeFile(new URL(FILE, dir), licenceText(dirs));
       },
     },
   };
