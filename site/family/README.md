@@ -53,7 +53,7 @@ copied; nothing here is the text of one project.
 
 `FrontPage` is the frame (the header, search, theme switch and menu of every page). Inside it, in this order:
 `FrontHero` (sentence, what it does, state; the version comes from the changelog), `Split` (two headings and the drawing),
-`Proofs` (three claims with what proves each), `Fit` (yes, when; no, when), `Example` (what goes in and comes out, then
+`Proofs` (three claims with what tests each, after the word "Tested:"; `label` changes it), `Fit` (yes, when; no, when), `Example` (what goes in and comes out, then
 install), `Where` (the family, one line each) and `FrontFooter`. `ids` and `id` props keep the anchors of an old start page.
 
 The state words are `released`, `in test` and `planned`, each with a line of its own form, so that colour is not needed.

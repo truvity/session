@@ -66,7 +66,7 @@ routes:
     items={[
       { claim: 'The cookie holds only a session id. No access or refresh token in the browser.', proof: 'on each pull request, browser tests sign in through Envoy and nginx and read the cookie from the browser.' },
       { claim: 'When the store does not answer, a request that needs a session is refused.', proof: 'a browser test takes the store away and expects a 503.' },
-      { claim: 'A sign-out at the issuer ends the session here too, when the issuer sends back-channel logouts.', proof: 'a back-channel logout is the issuer telling session directly, and the browser tests run one against a test Keycloak.' },
+      { claim: 'A sign-out at the issuer ends the session here too, when the issuer sends back-channel logouts.', proof: 'the browser tests run a back-channel logout, in which the issuer tells session directly, against a test Keycloak.' },
     ]}
   >
     <p>Relying-party test plans of the OpenID Foundation run on each pull request too. This is not a certification. <span translate="no">session</span> holds no client secret. <a href={base + 'how-it-works/'}>How it works</a>, and <a href={base + 'explanation/how-it-is-tested/'}>how it is tested</a>, with what the tests do not prove.</p>
